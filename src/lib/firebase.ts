@@ -42,15 +42,19 @@ export const ensureAnonymousSession = async () => {
   }
 };
 
-export const signIn = async () => {
+/** Resolves to whether they actually ended up signed in, so callers don't act on a closed popup. */
+export const signIn = async (): Promise<boolean> => {
   try {
+    // Until the saved session is restored, an anonymous visitor looks like nobody, and their
+    // votes would be left behind on the old uid instead of being linked.
+    await auth.authStateReady();
     const current = auth.currentUser;
     // Upgrade the anonymous session in place so the user keeps everything they already
     // suggested and voted on, rather than silently starting over under a new uid.
     if (current?.isAnonymous) {
       try {
         await linkWithPopup(current, googleProvider);
-        return;
+        return true;
       } catch (error: any) {
         // The Google account is already a user here. Nothing to merge onto — sign in to the
         // existing account instead and leave the anonymous contributions where they are.
@@ -59,9 +63,13 @@ export const signIn = async () => {
       }
     }
     await signInWithPopup(auth, googleProvider);
-  } catch (error) {
+    return true;
+  } catch (error: any) {
+    // Closing the popup is a decision, not a failure.
+    if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') return false;
     console.error("Login failed:", error);
     toast.error("Sign in failed. Please try again or check your browser settings.");
+    return false;
   }
 };
 

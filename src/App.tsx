@@ -129,12 +129,13 @@ import {
   LEADERS_ONLY_ENABLED, LEADERS_ONLY_FORCED,
   LEADERS_TOP_FRACTION, LEADERS_MIN_ROWS,
 } from './lib/leadersOnly';
-import LandingHero from './components/LandingHero';
 import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
 import { StatsTabSelector, StatsTabButton } from './components/ui/StatsTable';
 import { enrichEventsWithGameTime, getScoreboardName } from './lib/statsComputations';
 import { fetchHiddenPlayerIds, setPlayerHidden } from './lib/hiddenPlayers';
+import { usePersistentList } from './lib/usePersistentList';
+import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
@@ -298,6 +299,7 @@ export interface DraftEvent {
   subPlayerId?: string | null;
   color?: string | null;
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
+  editingEventId?: string; // Set when this draft is a change to an event already on the timeline
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -810,6 +812,18 @@ function isModernSeason(seasonName: string): boolean {
   return false;
 }
 
+
+/**
+ * Who should have the quadball after everything in `past`: the other side once a team has
+ * scored or turned it over, otherwise whoever acted last.
+ */
+function inferPossessionTeam(past: GameEvent[], homeTeamId: string, awayTeamId: string): string | null {
+  const plays = ['goal', 'shot', 'attempt', 'miss_ko', 'turnover', 'quadball_start', 'takeaway'];
+  const last = [...past].sort((a, b) => a.videoTime - b.videoTime).reverse().find(e => e.teamId && plays.includes(e.type));
+  if (!last) return null;
+  if (last.type !== 'goal' && last.type !== 'turnover') return last.teamId!;
+  return last.teamId === homeTeamId ? awayTeamId : homeTeamId;
+}
 
 // --- Substitution Position Resolution ---
 
@@ -5939,6 +5953,13 @@ function parseScopeParam(raw: string | null | undefined): CompletionScope {
   return 'public';
 }
 
+type StatsSubView = 'quadball' | 'beaters' | 'seekers';
+
+/** Anything unrecognised (old links carry `sport=gamecast`) lands on the main table, not a blank page. */
+function parseSportParam(raw: string | null): StatsSubView {
+  return raw === 'beaters' || raw === 'seekers' ? raw : 'quadball';
+}
+
 function parseHashRoute(hashFull: string): {
   view: RouteView | null;
   playerId: string | null;
@@ -5968,23 +5989,6 @@ function parseHashRoute(hashFull: string): {
 
 export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [hasSeenLanding, setHasSeenLanding] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const hash = window.location.hash;
-      if (hash && hash.length > 2 && hash !== '#/') {
-        return true;
-      }
-      return sessionStorage.getItem('hasSeenLanding') === 'true';
-    }
-    return false;
-  });
-
-  const handleBypassLanding = () => {
-    setHasSeenLanding(true);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('hasSeenLanding', 'true');
-    }
-  };
   const [videos, setVideos] = useState<Video[]>([]);
   const [games, setGames] = useState<Game[]>([]);
   const [currentVideo, setCurrentVideo] = useState<Video | null>(null);
@@ -6101,7 +6105,7 @@ export default function App() {
   };
 
   // Stats Filter State
-  const [statsSubView, setStatsSubView] = useState<'quadball' | 'beaters' | 'seekers' | 'gamecast'>((initialParams.get('sport') as any) || 'quadball');
+  const [statsSubView, setStatsSubView] = useState<StatsSubView>(parseSportParam(initialParams.get('sport')));
   const [statsFilter, setStatsFilter] = useState<CompletionScope>(parseScopeParam(initialParams.get('scope') || initialParams.get('verify')));
   const [statsTeamIds, setStatsTeamIds] = useState<string[]>(splitParam(initialParams, 'teams'));
   const [statsSearch, setStatsSearch] = useState<string>(initialParams.get('q') || '');
@@ -6124,7 +6128,7 @@ export default function App() {
       if (route.playerId) setActivePlayerId(route.playerId);
 
       if (route.isStats) {
-        setStatsSubView((params.get('sport') as any) || 'quadball');
+        setStatsSubView(parseSportParam(params.get('sport')));
         setStatsLeagueDivs(splitParam(params, 'leagues'));
         setStatsSelectedYears(splitParam(params, 'years'));
         setStatsTournamentIds(splitParam(params, 'events'));
@@ -6305,14 +6309,11 @@ export default function App() {
   const [outWatchPanels, setOutWatchPanels] = useState<WatchPanelKey[]>([]);
   const [eventsListFilterMode, setEventsListFilterMode] = useState<'now' | 'all'>('now');
   const [eventsFilterSet, setEventsFilterSet] = useState<string>('all');
-  const [draftEvents, setDraftEvents] = useState<DraftEvent[]>([]);
+  const [draftEvents, setDraftEvents] = usePersistentList<DraftEvent>(currentVideo ? `qr_drafts:${currentVideo.id}` : null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [commandPaletteQuery, setCommandPaletteQuery] = useState('');
   const [commandPaletteSelectedIndex, setCommandPaletteSelectedIndex] = useState(0);
-  const [isListening, setIsListening] = useState(false);
-  const [voiceCommandText, setVoiceCommandText] = useState('');
-  const [voiceStatusMessage, setVoiceStatusMessage] = useState('');
-  const [pins, setPins] = useState<Pin[]>([]);
+  const [pins, setPins] = usePersistentList<Pin>(currentVideo ? `qr_pins:${currentVideo.id}` : null);
   const [watchLeagueId, setWatchLeagueId] = useState<string>('all');
   const [watchDivision, setWatchDivision] = useState<string>('all');
   const [trackerYearId, setTrackerYearId] = useState<string>('all');
@@ -6507,6 +6508,7 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setIsAuthReady(true);
+      setSignedInHint(!!u && !u.isAnonymous);
       // Signed out, or a first-time visitor: drop into a silent anonymous session so voting
       // and suggesting work without a sign-in wall.
       if (!u) void ensureAnonymousSession();
@@ -7023,17 +7025,7 @@ export default function App() {
         const cTeam = getControlTeamAtTime(computeControlPeriods(past), vTime);
         inferredTeamId = cTeam === currentGame.homeTeamId ? currentGame.awayTeamId : currentGame.homeTeamId;
       } else if (['goal', 'shot', 'attempt', 'miss_ko', 'turnover', 'assist'].includes(type)) {
-        const lastQ = past.slice().reverse().find(e => ['goal', 'shot', 'attempt', 'miss_ko', 'turnover', 'quadball_start', 'takeaway'].includes(e.type as string) && e.teamId);
-        if (lastQ) {
-          if (['goal', 'turnover'].includes(lastQ.type)) {
-            inferredTeamId = lastQ.teamId === currentGame.homeTeamId ? currentGame.awayTeamId : currentGame.homeTeamId;
-          } else if ((lastQ.type as string) === 'takeaway') {
-            // if someone stole the ball, they possess it!
-            inferredTeamId = lastQ.teamId;
-          } else {
-            inferredTeamId = lastQ.teamId;
-          }
-        }
+        inferredTeamId = inferPossessionTeam(past, currentGame.homeTeamId, currentGame.awayTeamId);
       }
     }
 
@@ -7173,258 +7165,18 @@ export default function App() {
     };
   }, [isCommandPaletteOpen, commandPaletteResults, commandPaletteSelectedIndex]);
 
-  const findRosterPlayer = (
-    searchStr: string,
-    teamId?: string | null
-  ): { player: Player; number: string; teamId: string } | null => {
-    if (!currentGame) return null;
-    const cleanStr = searchStr.trim().toLowerCase();
-    if (!cleanStr) return null;
-
-    const candidates: { rp: RosterPlayer & { player: Player }; teamId: string }[] = [];
-    if (!teamId || teamId === currentGame.homeTeamId) {
-      homeRosterPlayers.forEach(rp => candidates.push({ rp, teamId: currentGame.homeTeamId }));
-    }
-    if (!teamId || teamId === currentGame.awayTeamId) {
-      awayRosterPlayers.forEach(rp => candidates.push({ rp, teamId: currentGame.awayTeamId }));
-    }
-
-    const matchByNumber = candidates.find(c => c.rp.number === cleanStr);
-    if (matchByNumber) {
-      return { player: matchByNumber.rp.player, number: matchByNumber.rp.number, teamId: matchByNumber.teamId };
-    }
-
-    const matchByLastName = candidates.find(
-      c => c.rp.player.lastName.toLowerCase() === cleanStr || 
-           c.rp.player.lastName.toLowerCase().includes(cleanStr)
-    );
-    if (matchByLastName) {
-      return { player: matchByLastName.rp.player, number: matchByLastName.rp.number, teamId: matchByLastName.teamId };
-    }
-
-    const matchByFirstName = candidates.find(
-      c => c.rp.player.firstName.toLowerCase() === cleanStr ||
-           (c.rp.player.preferredName && c.rp.player.preferredName.toLowerCase() === cleanStr) ||
-           c.rp.player.firstName.toLowerCase().includes(cleanStr)
-    );
-    if (matchByFirstName) {
-      return { player: matchByFirstName.rp.player, number: matchByFirstName.rp.number, teamId: matchByFirstName.teamId };
-    }
-
-    return null;
-  };
-
-  const parseNlpCommand = (commandText: string) => {
-    if (!currentGame) {
-      setVoiceStatusMessage("No active game to log events!");
-      return;
-    }
-
-    const text = commandText.toLowerCase().trim();
-    const vTime = player ? (function(){ try { return player.getCurrentTime(); } catch(e){ return 0; }})() : 0;
-
-    let detectedType: EventType | null = null;
-    let targetTeamId: string | null = null;
-    let targetPlayerId: string | null = null;
-    let assistedByPlayerId: string | null = null;
-    let subPlayerId: string | null = null;
-    let cardColor: string | null = null;
-
-    if (text.includes("home")) {
-      targetTeamId = currentGame.homeTeamId;
-    } else if (text.includes("away")) {
-      targetTeamId = currentGame.awayTeamId;
-    }
-
-    if (text.startsWith("goal") || text.includes("scored")) {
-      detectedType = 'goal';
-      let scorerQuery = text
-        .replace("goal", "")
-        .replace("scored", "")
-        .replace("home", "")
-        .replace("away", "")
-        .replace("assist", "")
-        .split("for")[0]
-        .trim();
-
-      if (text.includes("assist")) {
-        const parts = text.split("assist");
-        scorerQuery = parts[0]
-          .replace("goal", "")
-          .replace("scored", "")
-          .replace("home", "")
-          .replace("away", "")
-          .trim();
-        const assistQuery = parts[1]
-          .replace("by", "")
-          .replace("home", "")
-          .replace("away", "")
-          .trim();
-        
-        const assistPlayer = findRosterPlayer(assistQuery, targetTeamId);
-        if (assistPlayer) {
-          assistedByPlayerId = assistPlayer.player.id;
-          if (!targetTeamId) targetTeamId = assistPlayer.teamId;
-        }
-      }
-
-      const scorerPlayer = findRosterPlayer(scorerQuery, targetTeamId);
-      if (scorerPlayer) {
-        targetPlayerId = scorerPlayer.player.id;
-        if (!targetTeamId) targetTeamId = scorerPlayer.teamId;
-      }
-    }
-    else if (text.startsWith("turnover") || text.includes("turn over")) {
-      detectedType = 'turnover';
-      const playerQuery = text
-        .replace("turnover", "")
-        .replace("turn over", "")
-        .replace("home", "")
-        .replace("away", "")
-        .trim();
-      const p = findRosterPlayer(playerQuery, targetTeamId);
-      if (p) {
-        targetPlayerId = p.player.id;
-        targetTeamId = p.teamId;
-      }
-    }
-    else if (text.includes("card")) {
-      detectedType = 'card';
-      if (text.includes("yellow")) cardColor = 'yellow';
-      else if (text.includes("red")) cardColor = 'red';
-      else if (text.includes("blue")) cardColor = 'blue';
-
-      const playerQuery = text
-        .replace("card", "")
-        .replace("yellow", "")
-        .replace("red", "")
-        .replace("blue", "")
-        .replace("home", "")
-        .replace("away", "")
-        .trim();
-      const p = findRosterPlayer(playerQuery, targetTeamId);
-      if (p) {
-        targetPlayerId = p.player.id;
-        targetTeamId = p.teamId;
-      }
-    }
-    else if (text.startsWith("foul") || text.includes("fouled")) {
-      detectedType = 'foul';
-      const playerQuery = text
-        .replace("foul", "")
-        .replace("fouled", "")
-        .replace("home", "")
-        .replace("away", "")
-        .trim();
-      const p = findRosterPlayer(playerQuery, targetTeamId);
-      if (p) {
-        targetPlayerId = p.player.id;
-        targetTeamId = p.teamId;
-      }
-    }
-    else if (text.startsWith("sub") || text.includes("substitution") || text.includes("replace")) {
-      detectedType = 'sub_out';
-      let inQuery = '';
-      let outQuery = '';
-
-      if (text.includes("in for")) {
-        const parts = text.split("in for");
-        inQuery = parts[0].replace("sub", "").replace("in", "").replace("out", "").trim();
-        outQuery = parts[1].trim();
-      } else if (text.includes("for")) {
-        const parts = text.split("for");
-        inQuery = parts[0].replace("sub", "").replace("in", "").replace("out", "").trim();
-        outQuery = parts[1].trim();
-      } else if (text.includes("replace")) {
-        const parts = text.split("with");
-        outQuery = parts[0].replace("replace", "").trim();
-        inQuery = parts[1].trim();
-      }
-
-      const outPlayer = findRosterPlayer(outQuery, targetTeamId);
-      const inPlayer = findRosterPlayer(inQuery, targetTeamId);
-
-      if (outPlayer) {
-        targetPlayerId = outPlayer.player.id;
-        targetTeamId = outPlayer.teamId;
-      }
-      if (inPlayer) {
-        subPlayerId = inPlayer.player.id;
-        if (!targetTeamId) targetTeamId = inPlayer.teamId;
-      }
-    }
-
-    if (!detectedType) {
-      setVoiceStatusMessage(`Could not recognize event type from: "${commandText}"`);
-      return;
-    }
-
-    const inferredTeam = targetTeamId || currentGame.homeTeamId;
-
-    const newDraft: DraftEvent = {
-      id: crypto.randomUUID(),
-      type: detectedType,
-      videoTime: vTime,
-      gameTime: gameTime,
-      teamId: inferredTeam,
-      playerId: targetPlayerId || null,
-      relatedEventId: null,
-      assistedByPlayerId: assistedByPlayerId || null,
-      position: null,
-      subPlayerId: subPlayerId || null,
-      color: cardColor || null
-    };
-
-    setDraftEvents(prev => [newDraft, ...prev]);
-    setVoiceStatusMessage(`Staged: ${detectedType.toUpperCase()} at ${formatTime(vTime)}!`);
-    toast.success(`Staged ${detectedType.toUpperCase()} event!`);
-  };
-
-  const toggleSpeechRecognition = () => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      toast.error("Speech Recognition is not supported by your browser. Please type commands manually below.");
-      return;
-    }
-
-    if (isListening) {
-      setIsListening(false);
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.lang = 'en-US';
-
-      recognition.onstart = () => {
-        setIsListening(true);
-        setVoiceStatusMessage("Listening... Speak now!");
-      };
-
-      recognition.onerror = (e: any) => {
-        console.error("Speech Recognition Error:", e);
-        setIsListening(false);
-        setVoiceStatusMessage(`Error: ${e.error || 'Failed to capture speech'}`);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
-
-      recognition.onresult = (event: any) => {
-        const resultText = event.results[0][0].transcript;
-        setVoiceCommandText(resultText);
-        parseNlpCommand(resultText);
-      };
-
-      recognition.start();
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to start microphone listener.");
-    }
-  };
+  /**
+   * Every change to an existing event goes through here. `events` is one array on one
+   * document, so a plain read-then-write puts back a stale copy and erases whatever anyone
+   * else tagged in between. A transaction re-reads and retries instead.
+   */
+  const mutateEvents = (gameId: string, change: (events: GameEvent[]) => GameEvent[]) =>
+    runTransaction(db, async (tx) => {
+      const ref = doc(db, 'gameEvents', gameId);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('This game has no recorded events.');
+      tx.update(ref, { events: change((snap.data().events || []) as GameEvent[]) });
+    });
 
   const handleDeleteRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
@@ -7440,16 +7192,8 @@ export default function App() {
     }
 
     try {
-      const gameEventsRef = doc(db, 'gameEvents', currentVideo.gameId);
-      const snap = await getDoc(gameEventsRef);
-      if (snap.exists()) {
-        const evs = snap.data().events || [];
-        const newEvs = evs.filter((ev: any) => ev.id !== eventId);
-        await updateDoc(gameEventsRef, { events: newEvs });
-        toast.success('Event permanently deleted');
-      } else {
-        toast.error('Game events not found');
-      }
+      await mutateEvents(currentVideo.gameId, evs => evs.filter(ev => ev.id !== eventId));
+      toast.success('Event permanently deleted');
     } catch (error) {
       toast.error('Failed to delete event');
       console.error("Delete Error:", error);
@@ -7482,25 +7226,12 @@ export default function App() {
       position: (exactDbEvent.position as PositionType) || null,
       subPlayerId: exactDbEvent.subPlayerId || null,
       color: exactDbEvent.color || null,
+      editingEventId: exactDbEvent.id,
     };
 
-    // Delete the original event from Firestore
-    try {
-      const gameEventsRef = doc(db, 'gameEvents', currentVideo.gameId);
-      const snap = await getDoc(gameEventsRef);
-      if (snap.exists()) {
-        const evs = snap.data().events || [];
-        const newEvs = evs.filter((ev: any) => ev.id !== eventId);
-        await updateDoc(gameEventsRef, { events: newEvs });
-      }
-    } catch (error) {
-      toast.error('Failed to remove original event for editing.');
-      console.error("Edit Error:", error);
-      return;
-    }
-
-    // Add the draft and switch to the record panel
-    setDraftEvents(prev => [editDraft, ...prev]);
+    // The original stays on the timeline until the edit is saved, so discarding the draft
+    // (or closing the tab) leaves the event exactly as it was.
+    setDraftEvents(prev => [editDraft, ...prev.filter(d => d.editingEventId !== exactDbEvent.id)]);
     setRightPanelTab('record');
 
     // Seek to the event's timestamp
@@ -7511,7 +7242,7 @@ export default function App() {
       }
     } catch (e) {}
 
-    toast.success('Event moved to drafts for editing');
+    toast.success('Editing — save to update the event, or discard to leave it as it was.');
   };
 
   const handleUpdateEventPlayerId = async (eventId: string, newPlayerId: string) => {
@@ -7528,13 +7259,7 @@ export default function App() {
     }
 
     try {
-      const gameEventsRef = doc(db, 'gameEvents', currentVideo.gameId);
-      await updateDoc(gameEventsRef, {
-        events: arrayRemove(exactDbEvent)
-      });
-      await updateDoc(gameEventsRef, {
-        events: arrayUnion({ ...exactDbEvent, playerId: newPlayerId })
-      });
+      await mutateEvents(currentVideo.gameId, evs => evs.map(e => (e.id === eventId ? { ...e, playerId: newPlayerId } : e)));
       toast.success('Event updated');
     } catch (error) {
       toast.error('Failed to update event');
@@ -7587,9 +7312,46 @@ export default function App() {
     }
   };
 
+  /** Writes an edited event back in place, keeping its id, author, votes and links. */
+  const handleSaveEdit = async (draft: DraftEvent) => {
+    if (!currentVideo || !draft.type || !draft.editingEventId) return;
+    const { gameId } = currentVideo;
+    try {
+      await mutateEvents(gameId, evs => {
+        if (!evs.some(e => e.id === draft.editingEventId)) throw new Error('That event was deleted while you were editing it.');
+        return evs.map(e => (e.id !== draft.editingEventId ? e : {
+          ...e,
+          type: draft.type!,
+          videoTime: draft.videoTime,
+          teamId: draft.teamId || null,
+          playerId: draft.playerId || null,
+          position: draft.type === 'sub_out' ? null : (draft.position || null),
+          color: draft.color || null,
+        } as GameEvent));
+      });
+      setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
+      toast.success('Event updated');
+      // Extras picked during the edit are new events in their own right.
+      if (draft.type === 'goal' && draft.assistedByPlayerId) {
+        await handleAddEvent('assist', draft.assistedByPlayerId, undefined, draft.editingEventId, draft.teamId || null, null, draft.videoTime, draft.gameTime);
+      }
+      if (draft.type === 'sub_out' && draft.subPlayerId) {
+        const position = (draft.playerId && activePlayerPositions.get(draft.playerId)) || 'chaser';
+        await handleAddEvent('sub_in', draft.subPlayerId, undefined, draft.editingEventId, draft.teamId || null, position, draft.videoTime, draft.gameTime);
+      }
+    } catch (error) {
+      // The draft is still in the queue, so nothing is lost.
+      handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
+    }
+  };
+
   const handleSaveDraftEvent = (draft: DraftEvent, chainNext: boolean = false) => {
     if (!draft.type) {
       toast.error("Please select an event type");
+      return;
+    }
+    if (draft.editingEventId) {
+      void handleSaveEdit(draft);
       return;
     }
 
@@ -7661,6 +7423,12 @@ export default function App() {
       draft.gameTime,
       draft.color || null
     ).then((primaryEventId) => {
+      // The row left the queue optimistically; a rejected write has to put it back.
+      if (!primaryEventId) {
+        setDraftEvents(prev => [draft, ...prev.filter(d => d.id !== draft.id)]);
+        return;
+      }
+
       if (draft.type === 'goal' && draft.assistedByPlayerId && primaryEventId) {
         handleAddEvent(
           'assist',
@@ -7763,11 +7531,6 @@ export default function App() {
           player.playVideo();
         }
       } catch (e) {}
-      // Focus the YouTube iframe so arrow keys work
-      setTimeout(() => {
-        const iframe = document.querySelector('iframe[src*="youtube"]') as HTMLIFrameElement;
-        if (iframe) iframe.focus();
-      }, 100);
     }
   };
 
@@ -8391,63 +8154,28 @@ export default function App() {
       return;
     }
 
+    // Voting the same way twice takes the vote back.
+    const withVote = (e: GameEvent): GameEvent => {
+      const had = (isAccurate ? e.upvoterIds : e.downvoterIds)?.includes(voterId);
+      const upvoterIds = (e.upvoterIds || []).filter(id => id !== voterId);
+      const downvoterIds = (e.downvoterIds || []).filter(id => id !== voterId);
+      if (!had) (isAccurate ? upvoterIds : downvoterIds).push(voterId);
+      return {
+        ...e, upvoterIds, downvoterIds, upvotes: upvoterIds.length, downvotes: downvoterIds.length,
+        votes: upvoterIds.length - downvoterIds.length, lastVoteAt: new Date().toISOString(),
+      } as GameEvent;
+    };
+
     // Optimistic local update
-    setEvents(prev => prev.map(e => {
-      if (e.id !== eventId) return e;
-      let upvoters = [...(e.upvoterIds || [])];
-      let downvoters = [...(e.downvoterIds || [])];
-      const hadUpvote = upvoters.includes(voterId);
-      const hadDownvote = downvoters.includes(voterId);
-      const oldVote = hadUpvote ? true : hadDownvote ? false : null;
-      upvoters = upvoters.filter(id => id !== voterId);
-      downvoters = downvoters.filter(id => id !== voterId);
-      if (oldVote !== isAccurate) {
-        if (isAccurate) upvoters.push(voterId);
-        else downvoters.push(voterId);
-      }
-      return { ...e, upvoterIds: upvoters, downvoterIds: downvoters, upvotes: upvoters.length, downvotes: downvoters.length, votes: upvoters.length - downvoters.length, lastVoteAt: new Date().toISOString() };
-    }));
+    setEvents(prev => prev.map(e => (e.id === eventId ? withVote(e) : e)));
 
     try {
-      const gameRef = doc(db, 'gameEvents', currentVideo.gameId);
-      const gameSnap = await getDoc(gameRef);
-      if (!gameSnap.exists()) { toast.error('Game events doc not found'); return; }
-
-      const gameData = gameSnap.data();
-      const currentEvents = (gameData.events || []) as GameEvent[];
-      const eventIndex = currentEvents.findIndex(e => e.id === eventId);
-
-      if (eventIndex === -1) { toast.error('Event not found in game doc'); return; }
-
-      const evt = { ...currentEvents[eventIndex] };
-      let upvoters = [...(evt.upvoterIds || [])];
-      let downvoters = [...(evt.downvoterIds || [])];
-
-      const hadUpvote = upvoters.includes(voterId);
-      const hadDownvote = downvoters.includes(voterId);
-      const oldVote = hadUpvote ? true : hadDownvote ? false : null;
-
-      upvoters = upvoters.filter(id => id !== voterId);
-      downvoters = downvoters.filter(id => id !== voterId);
-
-      if (oldVote !== isAccurate) {
-        if (isAccurate) upvoters.push(voterId);
-        else downvoters.push(voterId);
-      }
-
-      evt.upvoterIds = upvoters;
-      evt.downvoterIds = downvoters;
-      evt.upvotes = upvoters.length;
-      evt.downvotes = downvoters.length;
-      evt.votes = evt.upvotes - evt.downvotes;
-      // Lets the activity board surface a game that only got votes, not new events — the
-      // array field itself can't be queried by timestamp, so this is the cheapest signal
-      // available without restructuring events as documents. See RecentEventsView.
-      (evt as any).lastVoteAt = new Date().toISOString();
-
-      currentEvents[eventIndex] = evt;
-
-      await updateDoc(gameRef, { events: currentEvents });
+      await mutateEvents(currentVideo.gameId, evs => {
+        if (!evs.some(e => e.id === eventId)) throw new Error('That event was just removed.');
+        // lastVoteAt lets the activity board surface a game that only got votes, not new
+        // events — the array field itself can't be queried by timestamp. See RecentEventsView.
+        return evs.map(e => (e.id === eventId ? withVote(e) : e));
+      });
     } catch (error) {
       console.error('Vote failed:', error);
       toast.error('Vote failed — check console');
@@ -9114,7 +8842,6 @@ export default function App() {
     return active;
   }, [manualActivePlayerIds, activeTrackingEvents, currentTime]);
 
-
   // --- Watch tab: the panel bodies -------------------------------------------
   // Each body renders into a positioned parent (the panel shell supplies
   // `relative`), so a body is identical whether it is showing inside the tab
@@ -9149,10 +8876,10 @@ export default function App() {
                         const currentDodgeballTeamId = getControlTeamAtTime(computeControlPeriods(pastEvents), currentTime);
 
                         return (
-                          <div className={cn("bg-white border rounded py-1.5 px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
+                          <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
                             {/* Left: Home */}
-                            <div className="flex items-center justify-end flex-1 w-0 gap-2">
-                              <p className="text-[10px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: homeColor }}>{homeName}</p>
+                            <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
+                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: homeColor }}>{homeName}</p>
                               <div className="flex items-center gap-1 shrink-0">
                                 <p className="text-xl font-mono font-bold" style={{ color: homeColor }}>{liveScores.home}</p>
                                 {currentDodgeballTeamId === currentGame.homeTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
@@ -9160,7 +8887,7 @@ export default function App() {
                             </div>
 
                             {/* Center: Clock & Win Cond */}
-                            <div className="flex flex-col items-center justify-center shrink-0 border-x border-gray-100 px-2.5 min-w-[84px]">
+                            <div className="flex flex-col items-center justify-center shrink-0 border-x border-gray-100 px-1.5 sm:px-2.5 min-w-[72px] sm:min-w-[84px]">
                               <p className="text-xs font-mono font-bold text-gray-800 bg-gray-100 px-2 py-0.5 rounded shadow-inner leading-none">{formatTime(gameTime)}</p>
                               {winCond.winner ? (
                                 <p className="text-[8px] font-bold text-yellow-600 uppercase tracking-widest mt-1 truncate">
@@ -9174,16 +8901,16 @@ export default function App() {
                             </div>
 
                             {/* Right: Away */}
-                            <div className="flex items-center justify-start flex-1 w-0 gap-2">
+                            <div className="flex items-center justify-start flex-1 w-0 gap-1.5 sm:gap-2">
                               <div className="flex items-center gap-1 shrink-0">
                                 {currentDodgeballTeamId === currentGame.awayTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
                                 <p className="text-xl font-mono font-bold" style={{ color: awayColor }}>{liveScores.away}</p>
                               </div>
-                              <p className="text-[10px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: awayColor }}>{awayName}</p>
+                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: awayColor }}>{awayName}</p>
                             </div>
 
-                            <div className="pl-2 ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
-                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
+                            <div className="pl-1 sm:pl-2 sm:ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
+                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
                                 {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                               </button>
                               <button onClick={() => handleGameProfileClick(currentGame.id)} className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View Box Score">
@@ -9219,7 +8946,12 @@ export default function App() {
                               const diff = Math.abs(t - currentTime);
                               if (diff < bestDiff) { bestDiff = diff; nearest = card; }
                             });
-                            if (nearest) (nearest as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            if (!nearest) return;
+                            // Scroll the feed alone. scrollIntoView moves every scrollable ancestor too,
+                            // which on a phone pushes the video off the top of the screen.
+                            const card = (nearest as HTMLElement).getBoundingClientRect();
+                            const feed = container.getBoundingClientRect();
+                            container.scrollBy({ top: card.top - feed.top - (feed.height - card.height) / 2, behavior: 'smooth' });
                           }}
                           className="flex items-center gap-1 px-3 py-1 rounded text-[10px] font-bold transition-all border bg-white text-gray-500 border-gray-200 hover:text-red-500 hover:border-red-300 shadow-sm shrink-0"
                           title="Scroll to event nearest current time"
@@ -9726,66 +9458,6 @@ export default function App() {
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
 
-                    {/* Voice & NLP Event Logger (Hidden for production deploy) */}
-                    {/*
-                    <div className="bg-slate-900 text-white rounded-2xl p-4 mb-4 shadow-lg border border-slate-800 relative overflow-hidden transition-all duration-300 hover:shadow-emerald-950/20">
-                      <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
-                      
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-2">
-                          <span className="flex h-2 w-2 relative">
-                            {isListening ? (
-                              <>
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                                <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
-                              </>
-                            ) : (
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 animate-pulse"></span>
-                            )}
-                          </span>
-                          <h4 className="text-[11px] font-bold uppercase tracking-widest text-slate-300">Voice & NLP Event Logger</h4>
-                        </div>
-                        <button
-                          onClick={toggleSpeechRecognition}
-                          className={cn(
-                            "flex items-center justify-center p-2 rounded-xl transition-all duration-300 active:scale-95",
-                            isListening 
-                              ? "bg-red-500 text-white shadow-md shadow-red-500/30 animate-pulse" 
-                              : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/20 hover:scale-105"
-                          )}
-                          title="Click to dictate an event"
-                        >
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
-                          </svg>
-                        </button>
-                      </div>
-
-                      <form onSubmit={(e) => { e.preventDefault(); if (voiceCommandText.trim()) { parseNlpCommand(voiceCommandText); setVoiceCommandText(''); } }} className="flex gap-2">
-                        <input
-                          type="text"
-                          value={voiceCommandText}
-                          onChange={(e) => setVoiceCommandText(e.target.value)}
-                          placeholder='Try: "goal home 10, assist 5" or "sub 12 in for 8"'
-                          className="flex-1 bg-slate-800/90 text-white border border-slate-700/80 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/50 transition-all font-medium placeholder-slate-500"
-                        />
-                        <button
-                          type="submit"
-                          className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/80 px-3 py-2 rounded-xl text-xs font-semibold hover:text-white transition-all active:scale-95 shadow-sm"
-                        >
-                          Send
-                        </button>
-                      </form>
-
-                      {voiceStatusMessage && (
-                        <div className="mt-2.5 text-[10px] font-medium text-slate-400 bg-slate-800/40 rounded-lg py-1.5 px-2.5 border border-slate-800/50 flex items-center gap-1.5 animate-pulse">
-                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                          <span>{voiceStatusMessage}</span>
-                        </div>
-                      )}
-                    </div>
-                    */}
-
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
                       {(() => {
@@ -9935,7 +9607,7 @@ export default function App() {
                                     title="Shift timestamp forward 1 second"
                                     className="h-5 w-5 flex items-center justify-center rounded bg-gray-200 hover:bg-gray-300 active:scale-95 text-gray-700 text-[10px] font-bold transition-all select-none"
                                   >+</button>
-                                  <span className="text-xs font-bold text-gray-600 ml-1">Pending Log</span>
+                                  <span className="text-xs font-bold text-gray-600 ml-1">{draft.editingEventId ? 'Editing saved event' : 'Pending Log'}</span>
                                 </div>
                               </div>
 
@@ -10676,7 +10348,6 @@ export default function App() {
   };
 
   if (!isAuthReady) return <div className="min-h-screen bg-white flex items-center justify-center text-gray-900">Loading...</div>;
-  if (!isSignedIn && !hasSeenLanding) return <LandingHero onProceed={() => { handleBypassLanding(); setView('stats'); }} onSignIn={() => handleBypassLanding()} />;
 
   return (
     <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", (view === 'tracker' && currentVideo) ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
@@ -10708,10 +10379,10 @@ export default function App() {
       {/* Header */}
       <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", (view === 'tracker' && currentVideo) ? "shrink-0" : "sticky top-0")}>
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <img src="/quadball-logo.svg" alt="Quadball Reference Logo" className="w-10 h-10 object-contain drop-shadow-sm" />
-            <h1 className="hidden sm:block text-xl font-bold tracking-tight text-red-900">Quadball Reference</h1>
-          </div>
+          <a href="#/home" className="flex items-center gap-3 min-w-0 rounded-lg">
+            <img src="/quadball-logo.svg" alt="" className="w-10 h-10 object-contain drop-shadow-sm" />
+            <span className="text-base sm:text-xl font-bold tracking-tight text-red-900 truncate">Quadball Reference</span>
+          </a>
 
           {/* Desktop nav */}
           <div className="hidden md:flex items-center gap-4">
@@ -10800,7 +10471,7 @@ export default function App() {
                   <LogOut className="w-5 h-5 text-gray-500" />
                 </button>
               ) : (
-                <button onClick={signIn} className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg font-medium transition-all active:scale-95">
+                <button onClick={signIn} className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-all active:scale-95">
                   <LogIn className="w-4 h-4" />
                   Sign In
                 </button>
@@ -10922,7 +10593,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={cn("mx-auto transition-all w-full", (view === 'tracker' && currentVideo) ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
+      <main className={cn("mx-auto w-full", (view === 'tracker' && currentVideo) ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
         {view === 'info' ? (
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
@@ -11251,7 +10922,7 @@ export default function App() {
         ) : view === 'stats' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
             {/* Data source indicator */}
-            <div className="flex items-center gap-3 mb-2 text-[10px] font-mono text-gray-400">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-[10px] font-mono text-gray-400">
               <span className={demoData ? 'text-amber-500' : 'text-green-500'}>● {demoData ? 'Demo CSV' : 'Firestore'}</span>
               <span>{dashboardEvents.length.toLocaleString()} events</span>
               <span>{statsPlayers.length} players</span>

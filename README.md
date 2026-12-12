@@ -33,6 +33,15 @@ npm run dev                  # http://localhost:3000
 | `npm run lint` | Typecheck (`tsc --noEmit`) |
 | `npm run test:rules` | Firestore security rules against the emulator |
 | `npm run test:migration` | Privacy migration against the emulator |
+| `npm run capture-landing` | Re-shoot the landing page previews (dev server running, Chrome installed) |
+
+The emulator commands need Java 21 or newer.
+
+## Landing page
+
+Every word lives in [copy.ts](src/components/landing/copy.ts). The previews are screenshots of
+the real app, so re-run `npm run capture-landing` after changing how the stats or watch pages
+look, or when a player opts out of the public pages.
 
 ## Deploying
 

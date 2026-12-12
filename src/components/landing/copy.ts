@@ -1,0 +1,96 @@
+/**
+ * Every word on the landing page, in one place so it can be edited without touching layout.
+ * Images come from `npm run capture-landing`; `image` is the file name in public/landing.
+ */
+export interface Shot {
+  image: string;
+  title: string;
+  body: string;
+  href: string;
+  alt: string;
+  /** The layout doesn't exist on a phone, so there is no phone screenshot of it. */
+  wideOnly?: boolean;
+}
+
+export const HERO = {
+  title: 'Quadball stats, tied to the video they came from',
+  body: 'Watch a game and the numbers keep up with it. Every goal, turnover and catch on this site is tagged to the second it happened, so you can check any stat against the tape.',
+  primary: 'Browse the stats',
+  secondary: 'Watch a game',
+};
+
+export const WATCH = {
+  title: 'One game, set up how you like it',
+  body: 'Keep it to a single panel, or pull panels out until the whole game is in front of you.',
+  shots: [
+    {
+      image: 'watch-events', title: 'Events', href: '#/tracker',
+      body: 'A running log of the game. Tap any event to jump the video there.',
+      alt: 'Watch page with game video beside the event log',
+    },
+    {
+      image: 'watch-players', title: 'Players', href: '#/tracker',
+      body: 'Who is on the pitch right now, by position, with their line so far.',
+      alt: 'Watch page with both teams’ on-pitch lineups beside the video',
+    },
+    {
+      image: 'watch-momentum', title: 'Momentum', href: '#/tracker',
+      body: 'The score as a race, with runs, lead changes and dodgeball control.',
+      alt: 'Watch page with a score-over-time chart beside the video',
+    },
+    {
+      image: 'watch-multiview', title: 'Side by side', href: '#/tracker',
+      body: 'Give panels their own space and see the lineup, chart and log together.',
+      alt: 'Watch page with players, momentum and events panels open at once',
+      wideOnly: true,
+    },
+  ] as Shot[],
+};
+
+export const STATS = {
+  title: 'Numbers for every position',
+  body: 'Quadball, dodgeball and flag play each get their own tables, because they are different jobs.',
+  shots: [
+    {
+      image: 'stats-quadball', title: 'Quadball', href: '#/stats',
+      body: 'Goals, assists, shooting, turnovers and plus/minus for chasers and keepers.',
+      alt: 'Quadball leaderboard sorted by points',
+    },
+    {
+      image: 'stats-dodgeball', title: 'Dodgeball', href: '#/stats?sport=beaters',
+      body: 'Beaters rated as pairs, solo or by team: control time and what happened during it.',
+      alt: 'Beater pairs table with control time and plus/minus',
+    },
+    {
+      image: 'stats-flag', title: 'Flag', href: '#/stats?sport=seekers',
+      body: 'Catches, catch rate, and how long each one took from the release.',
+      alt: 'Seeker table with catches and average catch time',
+    },
+    {
+      image: 'stats-profile', title: 'Player pages', href: '#/stats',
+      body: 'Season totals and a game log for every player. Pick a name in any table.',
+      alt: 'A player page with season stats and a game log',
+    },
+  ] as Shot[],
+};
+
+export const RECORD = {
+  title: 'Help tag a game',
+  body: 'Hit a button when something happens and the moment is saved against the video. Fill in who did it while play rolls on, then save.',
+  shot: {
+    image: 'watch-record', title: 'Record', href: '#/tracker',
+    body: 'Events wait in a queue until you save them, so you can fix the player or the time first.',
+    alt: 'Watch page with the Record panel open and a goal ready to save',
+  } as Shot,
+  points: [
+    { title: 'Start anywhere', body: 'Tag ten minutes of one game if that is all you have time for. Someone else can pick it up.' },
+    { title: 'Get corrected, not deleted', body: 'Anyone can vote on an event or suggest a fix, with no account needed.' },
+    { title: 'Publish a side at a time', body: 'Once a team’s events are finished, its stats count, even if the other side isn’t done.' },
+  ],
+};
+
+export const CLOSING = {
+  title: 'Got a game on YouTube?',
+  body: 'Sign in with Google to start tagging. Reading the stats never needs an account.',
+  button: 'Sign in with Google',
+};

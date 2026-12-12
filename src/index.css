@@ -1,8 +1,24 @@
 @import "tailwindcss";
 
 @layer base {
+  /* Tailwind v4 made a bare `border` the text colour. This app was written for v3's light
+     gray, so without this every uncoloured border renders near-black. */
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
   body {
     background-color: var(--color-gray-50);
     color: var(--color-gray-900);
   }
+}
+
+/* Progress bar on the landing page's previews; its end advances to the next one. */
+@keyframes landing-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
