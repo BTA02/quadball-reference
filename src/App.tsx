@@ -55,6 +55,7 @@ import {
   SlidersHorizontal,
   Minimize2,
   Columns2,
+  Copy,
   Merge,
   Layers,
   PanelRightOpen
@@ -87,6 +88,7 @@ import {
 import { auth, db, signIn, logOut, ensureAnonymousSession, handleFirestoreError, OperationType } from './lib/firebase';
 import { userLabel } from './lib/userLabel';
 import { cn } from './lib/utils';
+import { findPreviousRoster } from './lib/rosterCopy';
 import {
   TEAM_COMPLETION_LABELS,
   TEAM_COMPLETION_VALUES,
@@ -899,6 +901,7 @@ interface ManagementViewProps {
   onAddPlayerToRoster: (rosterId: string, playerId: string, number: string) => void;
   onRemovePlayerFromRoster: (rosterId: string, playerId: string) => void;
   onCreateRoster: (teamId: string, seasonId: string) => Promise<string | void | null>;
+  onCopyRoster: (fromRosterId: string, toRosterId: string) => Promise<{ copied: number; alreadyOnRoster: number } | null>;
   onEditTeamEmails: (id: string, memberUids: string[]) => void;
   onDeleteTeam: (id: string) => void;
   onDeleteGame: (id: string, tag?: string | null) => void;
@@ -1479,7 +1482,7 @@ function UnifiedRosterEditor({
   teams, seasons, players, rosters, rosterPlayers, leagues: leaguesProp = [],
   selectedRosterId, setSelectedRosterId,
   onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster,
-  onCreateRoster, onDeleteRoster
+  onCreateRoster, onDeleteRoster, onCopyRoster
 }: any) {
   const [teamSelection, setTeamSelection] = useState('');
   const [seasonSelection, setSeasonSelection] = useState('');
@@ -1513,6 +1516,36 @@ function UnifiedRosterEditor({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const selectedRoster = rosters.find((r: any) => r.id === selectedRosterId);
+
+  // Most players carry over year to year, so offer the team's last roster as a starting point.
+  const [isCopying, setIsCopying] = useState(false);
+  const previousRoster = useMemo(
+    () => findPreviousRoster(selectedRoster, rosters, seasons),
+    [selectedRoster, rosters, seasons],
+  );
+  const previousSeason = previousRoster && seasons.find((s: any) => s.id === previousRoster.seasonId);
+  const previousSeasonName = previousSeason ? getSeasonDisplayName(previousSeason, leaguesProp) : '';
+
+  const handleCopyPrevious = async () => {
+    if (!selectedRoster || !previousRoster || isCopying) return;
+    setIsCopying(true);
+    try {
+      const result = await onCopyRoster(previousRoster.id, selectedRoster.id);
+      if (!result) return; // Error handled inside onCopyRoster
+      const { copied, alreadyOnRoster } = result;
+      if (copied > 0) {
+        toast.success(`Copied ${copied} player${copied === 1 ? '' : 's'} from ${previousSeasonName}`, {
+          description: alreadyOnRoster > 0 ? `${alreadyOnRoster} already on this roster, left unchanged.` : undefined,
+        });
+      } else if (alreadyOnRoster > 0) {
+        toast.info(`Everyone from ${previousSeasonName} is already on this roster.`);
+      } else {
+        toast.info(`The ${previousSeasonName} roster has no players to copy.`);
+      }
+    } finally {
+      setIsCopying(false);
+    }
+  };
 
   // Compute matching players for the dropdown
   const matchingPlayers = useMemo(() => {
@@ -1811,8 +1844,22 @@ function UnifiedRosterEditor({
             {/* Current Roster */}
             <div className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col flex-1">
               <div className="p-4 bg-gray-100 font-bold border-b border-gray-200 flex items-center justify-between shrink-0">
-                <span>Players in Roster</span>
-                <span className="text-xs bg-gray-200 text-gray-600 px-2 py-1 rounded-full">{rosterPlayers.length}</span>
+                <div className="flex items-center gap-2">
+                  <span>Players in Roster</span>
+                  <span className="text-xs bg-gray-200 text-gray-600 px-2 py-1 rounded-full">{rosterPlayers.length}</span>
+                </div>
+                {previousRoster && (
+                  <button
+                    type="button"
+                    onClick={handleCopyPrevious}
+                    disabled={isCopying}
+                    title={`Add everyone from this team's ${previousSeasonName} roster, with their jersey numbers. Players already here are left unchanged.`}
+                    className="flex items-center gap-1.5 bg-white hover:bg-red-50 border border-gray-200 hover:border-red-300 text-red-600 font-bold text-xs px-3 py-1.5 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {isCopying ? 'Copying...' : `Copy from ${previousSeasonName}`}
+                  </button>
+                )}
               </div>
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto custom-scrollbar flex-1">
                 {rosterPlayers.map((rp: any) => (
@@ -2523,6 +2570,7 @@ function ManagementView({
   onAddPlayerToRoster,
   onRemovePlayerFromRoster,
   onCreateRoster,
+  onCopyRoster,
   onEditTeamEmails,
   onDeleteTeam,
   onDeleteGame,
@@ -4630,6 +4678,7 @@ function ManagementView({
             onAddPlayerToRoster={onAddPlayerToRoster}
             onRemovePlayerFromRoster={onRemovePlayerFromRoster}
             onCreateRoster={onCreateRoster}
+            onCopyRoster={onCopyRoster}
             onDeleteRoster={onDeleteRoster}
           />
         ) : activeTab === 'merge' ? (
@@ -5411,7 +5460,7 @@ function CreateView({
   moderatorUids, onMakeModerator,
   searchQuery, setSearchQuery, newVideoData, setNewVideoData, isAddingGame, setIsAddingGame, onAddGame,
   onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster,
-  onCreateRoster, onDeleteRoster, onEditPlayer, onDeletePlayer,
+  onCreateRoster, onCopyRoster, onDeleteRoster, onEditPlayer, onDeletePlayer,
   activeTab: activeTabProp,
   setActiveTab: setActiveTabProp
 }: any) {
@@ -5533,6 +5582,7 @@ function CreateView({
           onAddPlayerToRoster={onAddPlayerToRoster}
           onRemovePlayerFromRoster={onRemovePlayerFromRoster}
           onCreateRoster={onCreateRoster}
+          onCopyRoster={onCopyRoster}
           onDeleteRoster={onDeleteRoster}
         />
       ) : activeTab === 'teams' ? (
@@ -8043,6 +8093,36 @@ export default function App() {
       return docRef.id;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'rosters');
+      return null;
+    }
+  };
+
+  /** Adds one roster's players to another, keeping jersey numbers. Never touches players already there. */
+  const handleCopyRoster = async (fromRosterId: string, toRosterId: string) => {
+    try {
+      const [fromSnap, toSnap] = await Promise.all([
+        getDocs(collection(db, 'rosters', fromRosterId, 'players')),
+        getDocs(collection(db, 'rosters', toRosterId, 'players')),
+      ]);
+      // Match on the playerId field: imported rosters don't use it as the document id.
+      const existing = new Set(toSnap.docs.map(d => d.data().playerId));
+      const numbers = new Map<string, string>();
+      let alreadyOnRoster = 0;
+      fromSnap.docs.forEach(d => {
+        const { playerId, number } = d.data();
+        if (!playerId) return;
+        if (existing.has(playerId)) alreadyOnRoster++;
+        else numbers.set(playerId, String(number ?? ''));
+      });
+
+      const batch = writeBatch(db);
+      numbers.forEach((number, playerId) => {
+        batch.set(doc(db, 'rosters', toRosterId, 'players', playerId), { playerId, number, createdAt: serverTimestamp() });
+      });
+      await batch.commit();
+      return { copied: numbers.size, alreadyOnRoster };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `rosters/${toRosterId}/players`);
       return null;
     }
   };
@@ -11107,6 +11187,7 @@ export default function App() {
             onAddPlayerToRoster={handleAddPlayerToRoster}
             onRemovePlayerFromRoster={handleRemovePlayerFromRoster}
             onCreateRoster={handleCreateRoster}
+            onCopyRoster={handleCopyRoster}
             onEditTeamEmails={handleEditTeamEmails}
             onDeleteTeam={handleDeleteTeam}
             onDeleteGame={handleDeleteGame}
@@ -11156,6 +11237,7 @@ export default function App() {
             onAddPlayerToRoster={handleAddPlayerToRoster}
             onRemovePlayerFromRoster={handleRemovePlayerFromRoster}
             onCreateRoster={handleCreateRoster}
+            onCopyRoster={handleCopyRoster}
             onDeleteRoster={handleDeleteRoster}
             onEditPlayer={handleEditPlayer}
             onDeletePlayer={handleDeletePlayer}
