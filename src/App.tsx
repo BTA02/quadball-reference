@@ -135,6 +135,9 @@ import { StatsTabSelector, StatsTabButton } from './components/ui/StatsTable';
 import { enrichEventsWithGameTime, getScoreboardName } from './lib/statsComputations';
 import { fetchHiddenPlayerIds, setPlayerHidden } from './lib/hiddenPlayers';
 import { usePersistentList } from './lib/usePersistentList';
+import { stretchOf, youtubeIdOf, type HelperResult } from './lib/trackingHelper';
+import AutoTrackPanel, { type QueueableGame } from './components/AutoTrackPanel';
+import TrackOverlay from './components/TrackOverlay';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
@@ -6313,6 +6316,7 @@ export default function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [commandPaletteQuery, setCommandPaletteQuery] = useState('');
   const [commandPaletteSelectedIndex, setCommandPaletteSelectedIndex] = useState(0);
+  const [playerTracks, setPlayerTracks] = useState<{ videoId: string; tracks: NonNullable<HelperResult['tracks']> } | null>(null);
   const [pins, setPins] = usePersistentList<Pin>(currentVideo ? `qr_pins:${currentVideo.id}` : null);
   const [watchLeagueId, setWatchLeagueId] = useState<string>('all');
   const [watchDivision, setWatchDivision] = useState<string>('all');
@@ -6991,6 +6995,51 @@ export default function App() {
       handleFirestoreError(error, OperationType.WRITE, 'events');
       return null;
     }
+  };
+
+  // --- Results from the tracking helper (admin only) ---
+  const handleDraftFound = (found: { type: 'goal' | 'flag_catch'; t: number; teamId: string }[]) => {
+    setDraftEvents(prev => [...prev, ...found.map(({ type, t, teamId }): DraftEvent => ({
+      id: crypto.randomUUID(), type, videoTime: t, teamId, playerId: null, relatedEventId: null,
+      assistedByPlayerId: null, position: null, subPlayerId: null,
+    }))].sort((a, b) => a.videoTime - b.videoTime));
+  };
+
+  const handleSaveFoundClock = async (found: { type: 'gameStart' | 'gamePause'; t: number }[]) => {
+    if (!user || !currentVideo) return;
+    const { gameId, id: videoId } = currentVideo;
+    const added = found.map(({ type, t }) => ({
+      id: crypto.randomUUID(), videoId, gameId, userId: user.uid, type, videoTime: t, gameTime: null,
+      createdAt: new Date().toISOString(), votes: 0, upvotes: 0, downvotes: 0, upvoterIds: [], downvoterIds: [],
+      status: 'unverified' as const, playerId: null, teamId: null, subPlayerId: null, relatedEventId: null, position: null, color: null,
+    }));
+    try {
+      await setDoc(doc(db, 'gameEvents', gameId), { events: arrayUnion(...added) }, { merge: true });
+      const ids = new Set<string>(added.map(e => e.id));
+      toast.success(`Saved ${added.length} clock events`, {
+        duration: 10000,
+        action: { label: 'Undo', onClick: () => void mutateEvents(gameId, evs => evs.filter(e => !ids.has(e.id))).catch(() => toast.error("Couldn't undo that.")) },
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'events');
+    }
+  };
+
+  /** Every game with a video. One sharing its upload needs a start and end, so if it has no tags to say where, it's run from its own page. */
+  const loadQueueableGames = async (): Promise<QueueableGame[]> => {
+    const snap = await getDocs(collection(db, 'gameEvents'));
+    const tags = new Map<string, GameEvent[]>(snap.docs.map(d => [d.id, d.data().events || []]));
+    const uploads = new Map<string, number>();
+    for (const v of videos) { const id = youtubeIdOf(v.youtubeId); if (id) uploads.set(id, (uploads.get(id) ?? 0) + 1); }
+    return videos.flatMap(v => {
+      const youtubeId = youtubeIdOf(v.youtubeId);
+      if (!youtubeId) return [];
+      const shared = uploads.get(youtubeId) !== 1, own = tags.get(v.gameId) ?? [], stretch = stretchOf(own, shared);
+      if (shared && stretch.from === undefined) return [];
+      const game = games.find(g => g.id === v.gameId), name = (id?: string) => teams.find(t => t.id === id)?.name;
+      const title = v.title || [name(game?.homeTeamId), name(game?.awayTeamId)].filter(Boolean).join(' vs ') || v.id;
+      return [{ request: { videoId: v.id, gameId: v.gameId, youtubeId, title, ...stretch }, tagged: own.some(e => e.type === 'goal') }];
+    }).sort((a, b) => a.request.title.localeCompare(b.request.title));
   };
 
   const togglePlayerActive = (playerId: string) => {
@@ -9455,8 +9504,38 @@ export default function App() {
     </div>
   );
 
+  const renderAutoTrack = () => {
+    const youtubeId = youtubeIdOf(currentVideo?.youtubeId);
+    if (!isAdmin || !currentVideo || !currentGame || !youtubeId) return null;
+    const info = (id: string, fallback: string) => {
+      const team = teams.find(t => t.id === id);
+      return { id, name: team ? getScoreboardName(team) : fallback, names: [team?.name, team?.nickname] };
+    };
+    return (
+      <AutoTrackPanel
+        key={currentVideo.id}
+        game={{ videoId: currentVideo.id, gameId: currentVideo.gameId, youtubeId, title: currentVideo.title || '' }}
+        sharedUpload={videos.some(v => v.id !== currentVideo.id && youtubeIdOf(v.youtubeId) === youtubeId)}
+        home={info(currentGame.homeTeamId, 'Home')}
+        away={info(currentGame.awayTeamId, 'Away')}
+        saved={events.filter(e => e.status !== 'rejected')}
+        drafts={draftEvents}
+        now={() => { try { return player?.getCurrentTime() ?? 0; } catch { return 0; } }}
+        seek={t => player?.seekTo(t)}
+        formatTime={formatTime}
+        onDraft={handleDraftFound}
+        onSaveClock={handleSaveFoundClock}
+        otherGames={loadQueueableGames}
+        tracks={playerTracks?.videoId === currentVideo.id ? playerTracks.tracks : null}
+        onTracks={tracks => setPlayerTracks(tracks && { videoId: currentVideo.id, tracks })}
+      />
+    );
+  };
+
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
+
+                    {renderAutoTrack()}
 
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
@@ -11385,15 +11464,7 @@ export default function App() {
             <div className="flex flex-col gap-2 shrink-0 lg:shrink lg:min-h-0 lg:flex-1 lg:min-w-[320px]">
               <div data-tour="video-player" className="rounded-2xl overflow-hidden shadow-2xl border border-gray-200 flex items-center justify-center relative bg-black aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0">
                 {(() => {
-                  const url = currentVideo?.youtubeId || '';
-                  let validId = '';
-                  if (url && !url.includes('unknown')) {
-                    if (url.length === 11) validId = url;
-                    else {
-                      const m = url.match(/(?:v=|\/v\/|embed\/|youtu\.be\/|shorts\/|\/u\/\w\/|watch\?v=)([\w-]{11})/);
-                      if (m) validId = m[1];
-                    }
-                  }
+                  const validId = youtubeIdOf(currentVideo?.youtubeId);
 
                   if (!validId) {
                     return (
@@ -11419,6 +11490,9 @@ export default function App() {
                     />
                   );
                 })()}
+                {player && playerTracks && playerTracks.videoId === currentVideo?.id && (
+                  <TrackOverlay key={playerTracks.videoId} player={player} videoId={playerTracks.videoId} tracks={playerTracks.tracks} />
+                )}
               </div>
 
               {/* Scoreboard and transport stay on screen in every arrangement. They

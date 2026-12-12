@@ -1,0 +1,17 @@
+{
+  "name": "quadball-tracking-helper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx server.ts"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "onnxruntime-node": "^1.31.1",
+    "tesseract.js": "^7.0.0",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

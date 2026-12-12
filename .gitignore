@@ -17,3 +17,6 @@ firebase-adminsdk-*.json
 downloaded_game_video.mp4
 ai_extracted_events*.json
 _fetch_players_tmp.mjs
+
+# Computer-vision pipeline: sampled frames, downloaded videos, datasets, weights
+cv/data/

@@ -25,6 +25,7 @@
   },
   "exclude": [
     "src/scratch",
+    "cv",
     "scripts"
   ]
 }
