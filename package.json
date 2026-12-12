@@ -12,7 +12,8 @@
     "extract-stats": "tsx scripts/extract_stats_gemini.ts",
     "extract-stats-claude": "node scripts/agent-extractor/extract_stats_claude.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-rules-check 'node scripts/test_firestore_rules.mjs'",
-    "test:migration": "firebase emulators:exec --only firestore,auth --project demo-rules-check 'node scripts/test_privacy_migration.mjs'"
+    "test:migration": "firebase emulators:exec --only firestore,auth --project demo-rules-check 'node scripts/test_privacy_migration.mjs'",
+    "capture-landing": "node scripts/capture_landing.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
@@ -48,6 +49,7 @@
     "firebase-admin": "^14.3.0",
     "firebase-tools": "^15.19.1",
     "google-auth-library": "^11.0.2",
+    "puppeteer-core": "^24.43.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",

@@ -176,7 +176,7 @@ export function StatsTabButton({
     <button
       onClick={onClick}
       className={cn(
-        'px-3 py-1 font-medium transition-colors',
+        'px-2 sm:px-3 py-1 font-medium transition-colors',
         active ? activeClass : inactiveClass,
         !isFirst && 'border-l border-gray-200'
       )}
