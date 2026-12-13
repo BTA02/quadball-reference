@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Cpu, Download, ListPlus, Loader2, Upload, X } from 'lucide-react';
+import { Check, Cpu, Download, ListPlus, Loader2, MapPin, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   guessLeftTeam, helperCancel, helperJobs, helperResult, helperStart, parseResults, stretchOf,
   type FoundEvent, type HelperJob, type HelperRequest, type HelperResult,
 } from '../lib/trackingHelper';
+import { coveredBy, parsePredictions, playerFor, watchFrom, type PredictedSub, type Predictions, type RosterEntry } from '../lib/subPredictions';
 
 interface TeamInfo { id: string; name: string; names: (string | undefined)[] }
-interface Tagged { type: string | null; videoTime: number; teamId?: string | null }
+interface Tagged { type: string | null; videoTime: number; teamId?: string | null; playerId?: string | null }
 export interface QueueableGame { request: HelperRequest; tagged: boolean }
 
 interface Props {
@@ -21,6 +22,9 @@ interface Props {
   onSaveClock: (found: { type: 'gameStart' | 'gamePause'; t: number }[]) => Promise<void>;
   otherGames: () => Promise<QueueableGame[]>;
   tracks: HelperResult['tracks']; onTracks: (tracks: HelperResult['tracks']) => void;
+  roster: { home: RosterEntry[]; away: RosterEntry[] };
+  onDraftSubs: (found: { type: 'sub_in' | 'sub_out'; t: number; teamId: string; playerId: string | null }[]) => void;
+  onPin: (times: number[]) => void;
 }
 
 // Seconds. Operators can put a goal up more than a minute late, and each tag only accounts for one goal.
@@ -42,6 +46,7 @@ export default function AutoTrackPanel(props: Props) {
   const [left, setLeft] = useState<'home' | 'away' | null>(null);
   const [ignored, setIgnored] = useState<FoundEvent[]>([]);
   const [others, setOthers] = useState<QueueableGame[] | null>(null);
+  const [subs, setSubs] = useState<Predictions | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const job = jobs?.find(j => j.videoId === game.videoId);
@@ -87,10 +92,20 @@ export default function AutoTrackPanel(props: Props) {
   };
   const upload = async (file: File | undefined) => {
     if (!file) return;
+    const text = await file.text();
+    // Substitutions predicted by the sports-cv tracker (cv/FORMAT.md), or the helper's own results.
     try {
-      const mine = parseResults(await file.text()).find(r => r.videoId === game.videoId);
+      const predicted = parsePredictions(text);
+      if (predicted) {
+        if (predicted.videoId !== game.videoId) toast.error('Those predictions are for a different video. Open that game and load them there.');
+        else { setSubs(predicted); toast.success(`Loaded ${predicted.subs.length} predicted substitution events`); }
+        return;
+      }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Couldn't read that predictions file."); return; }
+    try {
+      const mine = parseResults(text).find(r => r.videoId === game.videoId);
       if (mine) show(mine); else toast.error('That file is for a different game. Open that game and load it there.');
-    } catch { toast.error("That isn't a results file from the helper."); }
+    } catch { toast.error("That isn't a results file from the helper or a predictions file."); }
   };
 
   const teamOf = useCallback((side: 0 | 1 | null) => (left === null || side === null ? null : (side === 0) === (left === 'home') ? home : away), [left, home, away]);
@@ -206,8 +221,83 @@ export default function AutoTrackPanel(props: Props) {
           {clock.length > 0 && <button onClick={() => void props.onSaveClock(clock as { type: 'gameStart' | 'gamePause'; t: number }[])} className={`${quiet} self-start`}>Save {clock.length} clock event{clock.length === 1 ? '' : 's'}</button>}
         </div>
       )}
+      {subs && <SubReview subs={subs} home={home} away={away} roster={props.roster} tagged={[...saved, ...drafts]}
+        seek={props.seek} formatTime={formatTime} onDraft={props.onDraftSubs} onPin={props.onPin} onClose={() => setSubs(null)} />}
       {result?.tracks && <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!props.tracks} onChange={e => props.onTracks(e.target.checked ? result.tracks : null)} /> Show player boxes on the video</label>}
     </section>
+  );
+}
+
+// Below this, a sub involves nobody the tracker could identify: mostly one player's fragments
+// looking like a new arrival. Shown only on request, as filler to pin or ignore.
+const IDENTIFIED = 0.15;
+
+/** Predicted subs not yet tagged: watch the stretch they could have happened in, then draft, pin or ignore. */
+function SubReview({ subs, home, away, roster, tagged, seek, formatTime, onDraft, onPin, onClose }: {
+  subs: Predictions; home: TeamInfo; away: TeamInfo; roster: Props['roster']; tagged: Tagged[];
+  seek: (t: number) => void; formatTime: (t: number) => string;
+  onDraft: Props['onDraftSubs']; onPin: Props['onPin']; onClose: () => void;
+}) {
+  const [filler, setFiller] = useState(false);
+  const [done, setDone] = useState<Set<PredictedSub>>(new Set());
+  const team = (e: PredictedSub) => (e.team === 'home' ? home : away);
+  const player = (e: PredictedSub) => playerFor(e.number, roster[e.team]);
+  // Match over every prediction, handled ones too, so a draft made from one prediction is used up by it.
+  const covered = useMemo(() => coveredBy(subs.subs, tagged, e => team(e).id, player), [subs, tagged, roster]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const open = subs.subs.filter(e => !done.has(e) && !covered.has(e));
+  const shown = open.filter(e => filler || (e.confidence ?? 1) >= IDENTIFIED);
+  const hidden = open.length - shown.length;
+  const finish = (list: PredictedSub[]) => setDone(prev => new Set([...prev, ...list]));
+  const draft = (list: PredictedSub[]) => {
+    onDraft(list.map(e => ({ type: e.type, t: e.t, teamId: team(e).id, playerId: player(e) })));
+    finish(list);
+  };
+  const pin = (list: PredictedSub[]) => { onPin([...new Set(list.map(e => Math.round(e.t * 10) / 10))]); finish(list); };
+  const named = shown.filter(e => e.number), unnamed = shown.filter(e => !e.number);
+  const who = (e: PredictedSub) => {
+    if (!e.number) return 'someone';
+    return player(e) ? `#${e.number}` : `#${e.number} (not on the roster)`;
+  };
+  return (
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3">
+      <div className="flex items-center gap-2">
+        <h5 className="font-bold text-gray-900">Substitutions</h5>
+        <span>{subs.subs.length - open.length} of {subs.subs.length} handled</span>
+        <button onClick={onClose} aria-label="Close substitutions" className="ml-auto p-1"><X className="w-3 h-3" /></button>
+      </div>
+      <p>Each one happened somewhere in its window. The time is the tracker's best guess; click it to watch from the start of the window.</p>
+      <label className="inline-flex items-center gap-2"><input type="checkbox" checked={filler} onChange={e => setFiller(e.target.checked)} />
+        Also show filler: subs involving nobody the tracker could identify{!filler && hidden > 0 && ` (${hidden} hidden)`}</label>
+      {shown.length > 0 ? (
+        <>
+          <ul className="flex flex-col max-h-72 overflow-y-auto rounded border border-gray-200 bg-white divide-y divide-gray-100">
+            {shown.map((e, i) => {
+              const wide = e.window && e.window[1] - e.window[0] > 2.5;
+              return (
+                <li key={i} className="flex items-center gap-2 px-2 py-1">
+                  <button onClick={() => seek(watchFrom(e))} title="Watch from the start of the window" className="font-mono underline min-h-7 shrink-0">{formatTime(e.t)}</button>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate"><b>{e.type === 'sub_out' ? 'Off' : 'On'}</b> {who(e)} <span className="text-gray-500">{team(e).name}</span></div>
+                    <div className="text-[11px] text-gray-500">
+                      {wide && <span title="It happened somewhere in here">{formatTime(e.window![0])}–{formatTime(e.window![1])}</span>}
+                      {wide && e.confidence !== undefined && ' · '}
+                      {e.confidence !== undefined && <span title="Tracker's confidence">{Math.round(e.confidence * 100)}% sure</span>}
+                    </div>
+                  </div>
+                  <button onClick={() => draft([e])} aria-label="Add as a draft" title="Add as a draft" className="p-1.5"><Check className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => pin([e])} aria-label="Add a sub pin" title="Add a sub pin (a marker to come back to)" className="p-1.5"><MapPin className="w-3.5 h-3.5" /></button>
+                  <button onClick={() => finish([e])} aria-label="Ignore" title="Ignore" className="p-1.5"><X className="w-3.5 h-3.5" /></button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            {named.length > 0 && <button onClick={() => draft(named)} className={primary}>Add {named.length} with a number as drafts</button>}
+            {unnamed.length > 0 && <button onClick={() => pin(unnamed)} className={quiet}><MapPin className="w-3.5 h-3.5" /> Pin {unnamed.length} without a number</button>}
+          </div>
+        </>
+      ) : <p>{open.length ? 'Only filler is left. Tick the box above to see it.' : 'Nothing left to review.'}</p>}
+    </div>
   );
 }
 

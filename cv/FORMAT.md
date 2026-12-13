@@ -40,6 +40,21 @@ Only that stretch is scored. Send six `sub_in` events at `t: 0` for who is on as
 the lineup score starts from an empty pitch. A crossing with no readable number can leave
 `number` out: it counts under "any player" and as an unknown person on the pitch.
 
+### Optional fields for review
+
+`score.py` ignores these; the Auto-track panel uses them (Watch → a game → Record → Auto-track →
+**Load results** takes a predictions file too).
+
+| Field | |
+|---|---|
+| `window` | `[earliest, latest]` the event can have happened, same clock as `t`. A sub seen on camera has a narrow one; a sub inferred off camera spans from the leaver's last sighting to the newcomer's first |
+| `person` | The tracker's own id for whoever it was, shared by all their events |
+| `marker` | `true` when something happened but the tracker can't say who. The panel offers these as sub pins |
+
+A clip file the panel should read also needs `videoId` and `clipStart` (seconds into the upload
+where the clip begins). In the panel, subs below 15% confidence are filler, hidden until asked for,
+and each saved tag or draft inside a sub's window (±15 s) accounts for one prediction, which is then left out.
+
 `make_gt.py` picks the clips. It writes `cv/data/gt/<clip>.csv` for reading and
 `cv/data/gt/clips.json`, which `score.py` uses to line clip time up with the upload.
 

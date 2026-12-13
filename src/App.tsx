@@ -7005,6 +7005,20 @@ export default function App() {
     }))].sort((a, b) => a.videoTime - b.videoTime));
   };
 
+  // Substitutions the sports-cv tracker predicted: drafts to check (player filled in when its number was read).
+  const handleDraftSubsFound = (found: { type: 'sub_in' | 'sub_out'; t: number; teamId: string; playerId: string | null }[]) => {
+    setDraftEvents(prev => [...prev, ...found.map(({ type, t, teamId, playerId }): DraftEvent => ({
+      id: crypto.randomUUID(), type, videoTime: t, teamId, playerId, relatedEventId: null,
+      assistedByPlayerId: null, position: null, subPlayerId: null,
+    }))].sort((a, b) => a.videoTime - b.videoTime));
+  };
+
+  // Ones it couldn't name become sub pins: markers to come back to.
+  const handlePinSubsFound = (times: number[]) => {
+    if (!currentVideo) return;
+    setPins(prev => [...prev, ...times.map(time => ({ id: crypto.randomUUID(), videoId: currentVideo.id, time, type: 'sub' as PinType }))]);
+  };
+
   const handleSaveFoundClock = async (found: { type: 'gameStart' | 'gamePause'; t: number }[]) => {
     if (!user || !currentVideo) return;
     const { gameId, id: videoId } = currentVideo;
@@ -9528,6 +9542,12 @@ export default function App() {
         otherGames={loadQueueableGames}
         tracks={playerTracks?.videoId === currentVideo.id ? playerTracks.tracks : null}
         onTracks={tracks => setPlayerTracks(tracks && { videoId: currentVideo.id, tracks })}
+        roster={{
+          home: homeRosterPlayers.map(r => ({ playerId: r.playerId, number: r.number })),
+          away: awayRosterPlayers.map(r => ({ playerId: r.playerId, number: r.number })),
+        }}
+        onDraftSubs={handleDraftSubsFound}
+        onPin={handlePinSubsFound}
       />
     );
   };
@@ -9725,6 +9745,9 @@ export default function App() {
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.homeTeamId)?.nickname || teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Team'} / No Player -</option>
                                       {homeRosterPlayers
                                         .filter(rp => {
+                                          // Never hide the player this draft already names (e.g. filled in by Auto-track):
+                                          // a select that can't show its value reads as "No Player" but saves the player.
+                                          if (rp.playerId === draft.playerId) return true;
                                           if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
@@ -9800,6 +9823,9 @@ export default function App() {
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.awayTeamId)?.nickname || teams.find(t => t.id === currentGame?.awayTeamId)?.name || 'Team'} / No Player -</option>
                                       {awayRosterPlayers
                                         .filter(rp => {
+                                          // Never hide the player this draft already names (e.g. filled in by Auto-track):
+                                          // a select that can't show its value reads as "No Player" but saves the player.
+                                          if (rp.playerId === draft.playerId) return true;
                                           if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
