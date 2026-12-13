@@ -18,6 +18,31 @@ on-screen scoreboards, and follows people with the stock RF-DETR Nano, from a bu
 Watch page. The phases below replace that stock model with one that knows quadball: positions,
 balls, and games with no scoreboard.
 
+## Scoring a tracker
+
+Every tagged game doubles as an answer key. [FORMAT.md](FORMAT.md) describes both files.
+
+```bash
+node cv/export_truth.mjs                    # answer keys, from the live database (read-only)
+python cv/make_gt.py                        # 90s test clips with known subs, and how to download them
+python cv/score.py predictions/             # how good was that run?
+python cv/score.py --heldout predictions/   # final exam: never tune against these
+python -m unittest discover cv
+```
+
+`cv/data/` is never in git, so a new computer builds its own. From the repo root:
+
+```bash
+npm install
+node cv/export_truth.mjs
+python cv/make_gt.py --clip f3ca695f-a37e-4d84-9ca4-fdc63d33cc44 6946.9 7036.9   # the first test clip
+```
+
+The last command prints the `yt-dlp` line that downloads the clip.
+
+The number to watch is **right players on pitch**: of all the player-time while the clock ran,
+how much had the right person on. Naming the starters and never spotting a sub gets about 45%.
+
 ## Phase 1: detector
 
 ### 1. Sample frames to label

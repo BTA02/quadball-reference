@@ -20,3 +20,4 @@ _fetch_players_tmp.mjs
 
 # Computer-vision pipeline: sampled frames, downloaded videos, datasets, weights
 cv/data/
+__pycache__/
