@@ -12,9 +12,12 @@
  * Read-only: it never saves an event. The Record panel is unlocked by patching one line
  * of the dev-served App.tsx inside this browser only; drafts stay in this browser's own profile.
  *
+ * The video panel is left empty: no game footage goes into these images. The game is a
+ * USQ one (CAPTURE_GAME, CAPTURE_TIME override it).
+ *
  * Needs Google Chrome installed (CHROME_PATH overrides the location).
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,13 +29,11 @@ const FACTS = path.join(ROOT, 'src/components/landing/facts.json');
 const BASE = process.env.CAPTURE_URL || 'http://localhost:3000';
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
-// The game every watch-page shot uses. Anything in the Completed Games list works.
-const GAME = process.env.CAPTURE_GAME || 'Titans vs Prowl';
-// A still from that game, named <youtubeId>_<milliseconds>.jpg by cv/sample_frames.mjs.
-// Headless Chrome paints YouTube's video as a black box, so the tracker is parked on this
-// exact moment and the matching frame is laid over the player.
-const FRAME = process.env.CAPTURE_FRAME || path.join(ROOT, 'cv/data/sample/images/train/v8F6s5dkCuk_22181099.jpg');
-const FRAME_TIME = Number(path.basename(FRAME).match(/_(\d+)\.jpg$/)?.[1]) / 1000;
+// The game every watch-page shot uses: its full button text in the game list, or a prefix
+// of it. Keep it a USQ game from a small tournament; the shots are public marketing.
+const GAME = process.env.CAPTURE_GAME || 'Heat vs Boom TrainSpace City - Game 1';
+// Where in the game the shots are parked, in video seconds.
+const GAME_TIME = Number(process.env.CAPTURE_TIME || 1500);
 
 const onlyArg = process.argv.indexOf('--only');
 const only = onlyArg > -1 ? new Set(process.argv[onlyArg + 1].split(',')) : null;
@@ -52,6 +53,8 @@ const browser = await puppeteer.launch({
   userDataDir: path.join(tmpdir(), 'quadball-capture-profile'),
   args: [
     '--mute-audio', '--hide-scrollbars',
+    // e.g. CHROME_ARGS=--no-sandbox when running as root in a container.
+    ...(process.env.CHROME_ARGS || '').split(' ').filter(Boolean),
   ],
 });
 
@@ -60,6 +63,36 @@ async function open(hash, viewport) {
   await page.setViewport(viewport);
   await page.bringToFront();
   await page.evaluateOnNewDocument(() => {
+    // No game footage in the shots: YouTube is replaced by a stand-in player that paints an
+    // empty panel and only keeps time, so the app's seek and sync code still runs.
+    window.YT = {
+      PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 },
+      Player: function (el, opts = {}) {
+        const host = typeof el === 'string' ? document.getElementById(el) : el;
+        const blank = document.createElement('div');
+        blank.style.cssText = 'width:100%;height:100%;background:#1f2937';
+        host.replaceWith(blank);
+        let time = 0;
+        const api = {
+          getIframe: () => blank,
+          getCurrentTime: () => time,
+          seekTo: t => { time = t; },
+          getDuration: () => 3600,
+          getPlayerState: () => 2,
+          getPlaybackRate: () => 1,
+          getVolume: () => 0,
+          isMuted: () => true,
+          getVideoLoadedFraction: () => 1,
+          getAvailablePlaybackRates: () => [1],
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          destroy: () => {},
+        };
+        const player = new Proxy(api, { get: (o, k) => (k in o ? o[k] : () => {}) });
+        setTimeout(() => opts.events?.onReady?.({ target: player, data: null }), 50);
+        return player;
+      },
+    };
     // Drafts outlive a reload, so drop the goal the last run left in the queue.
     Object.keys(localStorage).filter(k => k.startsWith('qr_drafts:')).forEach(k => localStorage.removeItem(k));
     // Headless Chrome stalls smooth scrolling whenever it isn't painting.
@@ -174,16 +207,8 @@ async function captureWatch(viewport, suffix) {
   await click(page, GAME, { prefix: true });
   await page.waitForFunction(() => [...document.querySelectorAll('button')].filter(b => b.textContent.trim().startsWith('Seek')).length > 10, { timeout: 30000 });
   await wait(4000);
-  await page.evaluate(t => { window.__player.mute(); window.__player.seekTo(t, true); }, FRAME_TIME);
-  await page.waitForFunction(t => Math.abs(window.__player.getCurrentTime() - t) < 2, { timeout: 15000 }, FRAME_TIME);
-  const still = `data:image/jpeg;base64,${(await readFile(FRAME)).toString('base64')}`;
-  await page.evaluate(async src => {
-    const img = document.createElement('img');
-    img.src = src;
-    img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover';
-    await img.decode();
-    document.querySelector('[data-tour="video-player"]').append(img);
-  }, still);
+  await page.evaluate(t => window.__player.seekTo(t, true), GAME_TIME);
+  await page.waitForFunction(t => Math.abs(window.__player.getCurrentTime() - t) < 2, { timeout: 15000 }, GAME_TIME);
   await wait(1200);
   await clickTitle(page, 'Scroll to event nearest current time');
   await wait(2500);
