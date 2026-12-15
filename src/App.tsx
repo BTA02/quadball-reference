@@ -138,7 +138,8 @@ import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
-import { type EventTag, GOAL_TAGS, SHOT_TAGS, TAG_LABELS, isTaggedType, toTagged, taggedLabel } from './lib/eventTags';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, toTagged, taggedLabel, eventTag } from './lib/eventTags';
+import { TagPill } from './components/ui/TagPill';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
 // --- Types ---
@@ -356,11 +357,11 @@ interface Video {
 const EVENT_CONFIG: Record<EventType, { label: string; icon: React.ReactNode; color: string }> = {
   goal: { label: 'Goal', icon: <Trophy className="w-4 h-4" />, color: 'bg-green-500' },
   assist: { label: 'Assist', icon: <User className="w-4 h-4" />, color: 'bg-blue-500' },
-  // A Shot is a missed chance, tagged Shot / Drive / KO. 'attempt' and 'miss_ko' are legacy
-  // types that are no longer recorded; toTagged() reads them as tagged Shots.
-  shot: { label: 'Shot', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
-  attempt: { label: 'Shot · Drive', icon: <Activity className="w-4 h-4" />, color: 'bg-violet-500' },
-  miss_ko: { label: 'Shot · KO', icon: <Activity className="w-4 h-4" />, color: 'bg-fuchsia-600' },
+  // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive / KO tag pill.
+  // 'attempt' and 'miss_ko' are legacy types, no longer recorded; toTagged() reads them as tagged Misses.
+  shot: { label: 'Miss', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
+  attempt: { label: 'Miss', icon: <Activity className="w-4 h-4" />, color: 'bg-violet-500' },
+  miss_ko: { label: 'Miss', icon: <Activity className="w-4 h-4" />, color: 'bg-fuchsia-600' },
   gameStart: { label: 'Start Clock', icon: <Play className="w-4 h-4" />, color: 'bg-red-600' },
   gamePause: { label: 'Pause', icon: <Pause className="w-4 h-4" />, color: 'bg-gray-500' },
   foul: { label: 'Foul', icon: <AlertCircle className="w-4 h-4" />, color: 'bg-yellow-500' },
@@ -7438,7 +7439,7 @@ export default function App() {
       return;
     }
     if (draft.type === 'shot' && (draft.tagPending || !draft.specificEventType)) {
-      toast.error("Tag the shot: Shot, Drive or KO");
+      toast.error("Tag the miss: Shot, Drive or KO");
       return;
     }
     if (draft.editingEventId) {
@@ -9327,6 +9328,7 @@ export default function App() {
                                     <p className="text-sm font-bold capitalize">
                                       {label}
                                     </p>
+                                    {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
                                   </div>
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
@@ -9979,27 +9981,26 @@ export default function App() {
                                     )}
 
                                     {isTaggedType(draft.type) && (() => {
-                                      // Shot: Shot / Drive / KO, required. Goal: Shot / Drive, optional (click again
-                                      // to clear; an untagged goal stays unknown).
+                                      // Tags as pills: unselected ones are outlined, click to add. One tag at a time
+                                      // for now, so adding one drops the other; click a selected one to remove it.
+                                      // A Miss needs a tag (Shot / Drive / KO) before it saves; a goal's is optional.
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
                                       const missing = isShot && !current;
                                       return (
-                                        <div className={cn("col-span-2 flex rounded-lg overflow-hidden border mt-1", missing ? 'border-amber-400' : 'border-emerald-200')} title={isShot ? 'Required: shot, drive or KO' : 'Optional: shot or drive. Click again to clear.'}>
+                                        <div className="col-span-2 flex flex-wrap items-center gap-1.5 mt-1">
+                                          <span className={cn("text-[9px] uppercase font-bold tracking-wider", missing ? 'text-amber-600' : 'text-gray-400')}>
+                                            {isShot ? (missing ? 'Tag (required)' : 'Tag') : 'Tag (optional)'}
+                                          </span>
                                           {tags.map(tag => (
-                                            <button
+                                            <TagPill
                                               key={tag}
-                                              type="button"
+                                              tag={tag}
+                                              selected={current === tag}
                                               onClick={() => setDraftEvents(prev => prev.map(d => d.id !== draft.id ? d
-                                                : { ...d, tagPending: false, specificEventType: (!isShot && d.specificEventType === tag) ? null : tag }))}
-                                              className={cn(
-                                                "flex-1 py-1.5 text-[10px] font-bold uppercase tracking-tight transition-all",
-                                                current === tag ? 'bg-emerald-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
-                                              )}
-                                            >
-                                              {TAG_LABELS[tag]}
-                                            </button>
+                                                : { ...d, tagPending: false, specificEventType: current === tag ? null : tag }))}
+                                            />
                                           ))}
                                         </div>
                                       );
@@ -10372,7 +10373,7 @@ export default function App() {
                                                 {(!isBeater && !isSeeker) && (
                                                   <div className="flex gap-1 items-stretch">
                                                     <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('goal', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset)); setSelectedPlayerId(null); }} className="flex-[1.5] py-1 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg font-black tracking-widest text-[10px] shadow-[0_2px_0_theme(colors.emerald.700)] active:shadow-none active:translate-y-[2px] transition-all">GOAL</button>
-                                                    <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('shot', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset), true); setSelectedPlayerId(null); }} className="flex-1 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[9px] border border-slate-700 transition-colors">SHOT</button>
+                                                    <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('shot', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset), true); setSelectedPlayerId(null); }} className="flex-1 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[9px] border border-slate-700 transition-colors">MISS</button>
                                                   </div>
                                                 )}
                                                 <div className="flex gap-1 border-t border-slate-700/50 pt-1">

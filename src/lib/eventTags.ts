@@ -64,13 +64,29 @@ export function missBucket(e: TaggableLike): 'shot' | 'attempt' | 'miss_ko' | nu
   return specificEventType === 'drive' ? 'attempt' : specificEventType === 'ko' ? 'miss_ko' : 'shot';
 }
 
-/** Display label: "Goal · Drive", "Shot · KO", "Shot"; null to use the event type's own label. */
+/**
+ * Display name for a tagged event: 'Goal', or 'Miss' for a Shot (a missed chance). The tag is
+ * shown beside it as a pill (eventTag + components/ui/TagPill), not inside the name.
+ * Null for events that take no tag.
+ */
 export function taggedLabel(e: TaggableLike): string | null {
-  const { type, specificEventType } = toTagged(e);
-  if (type === 'shot') return specificEventType && specificEventType !== 'shot' ? `Shot · ${TAG_LABELS[specificEventType]}` : 'Shot';
-  if (type === 'goal') return specificEventType ? `Goal · ${TAG_LABELS[specificEventType]}` : 'Goal';
+  const { type } = toTagged(e);
+  if (type === 'shot') return 'Miss';
+  if (type === 'goal') return 'Goal';
   return null;
 }
+
+/** The event's tag after conversion, or null (untagged goal, or an event that takes none). */
+export function eventTag(e: TaggableLike): EventTag | null {
+  return toTagged(e).specificEventType;
+}
+
+/** Pill colour per tag (Tailwind background class). */
+export const TAG_COLORS: Record<EventTag, string> = {
+  shot: 'bg-orange-500',
+  drive: 'bg-violet-500',
+  ko: 'bg-fuchsia-600',
+};
 
 export interface ShotTypeSplit {
   shotGoals: number;
