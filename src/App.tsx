@@ -6014,9 +6014,12 @@ function splitParam(params: URLSearchParams, key: string): string[] {
 /**
  * Reads the Stats page's data scope out of the URL. Old links carry `verify=verified` /
  * `verified_events` / `all` from the retired verification model; anything that asked for
- * the strictest slice lands on 'full', everything else on 'public'.
+ * the strictest slice lands on 'full', everything else on 'public'. `scope=all` (the
+ * current "All" tab) is read separately so an old `verify=all` link doesn't widen.
  */
-function parseScopeParam(raw: string | null | undefined): CompletionScope {
+function parseScopeParam(scope: string | null | undefined, legacyVerify: string | null | undefined): CompletionScope {
+  if (scope === 'all') return 'all';
+  const raw = scope || legacyVerify;
   if (raw === 'full' || raw === 'verified') return 'full';
   return 'public';
 }
@@ -6174,7 +6177,7 @@ export default function App() {
 
   // Stats Filter State
   const [statsSubView, setStatsSubView] = useState<StatsSubView>(parseSportParam(initialParams.get('sport')));
-  const [statsFilter, setStatsFilter] = useState<CompletionScope>(parseScopeParam(initialParams.get('scope') || initialParams.get('verify')));
+  const [statsFilter, setStatsFilter] = useState<CompletionScope>(parseScopeParam(initialParams.get('scope'), initialParams.get('verify')));
   const [statsTeamIds, setStatsTeamIds] = useState<string[]>(splitParam(initialParams, 'teams'));
   const [statsSearch, setStatsSearch] = useState<string>(initialParams.get('q') || '');
   const [statsMinGames, setStatsMinGames] = useState<number>(parseInt(initialParams.get('minGP') || '1') || 1);
@@ -6201,7 +6204,7 @@ export default function App() {
         setStatsSelectedYears(splitParam(params, 'years'));
         setStatsTournamentIds(splitParam(params, 'events'));
         setStatsTeamIds(splitParam(params, 'teams'));
-        setStatsFilter(parseScopeParam(params.get('scope') || params.get('verify')));
+        setStatsFilter(parseScopeParam(params.get('scope'), params.get('verify')));
         setStatsPositionFilter((params.get('pos') as any) || 'all');
         setBludgerControlMode((params.get('bc') as any) || 'all');
         setStatsFlagFilter((params.get('flag') as any) || 'all');
@@ -6476,9 +6479,13 @@ export default function App() {
 
   // Per-game access: current-season games visible on Stats page only to author, author's team, or players on either team
   const dashboardGames = useMemo(() => {
-    // Only games with at least one complete side reach the Stats page at all; 'full'
-    // narrows that to games where both sides are done.
+    // 'public' = games with at least one complete side; 'full' narrows that to games where
+    // both sides are done; 'all' widens it to every game with any recorded events.
     let filtered = statsGames.filter(g => gameMatchesScope(g, statsFilter));
+    if (statsFilter === 'all') {
+      const gamesWithEvents = new Set(statsEvents.map(e => e.gameId));
+      filtered = filtered.filter(g => gamesWithEvents.has(g.id));
+    }
 
     // Privacy filtering
     if (currentSeasonId) {
@@ -6518,7 +6525,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [statsGames, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -10799,7 +10806,7 @@ export default function App() {
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become an Author</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>Just... sign in. That's it. Any event you author counts immediately — nothing waits on approval. If an event is wrong, votes and suggested edits are how it gets corrected, not hidden.</p>
-                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial</strong> tab even if nobody has covered the other side yet. Games with both teams finished also appear under <strong>Complete</strong>.</p>
+                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial</strong> tab even if nobody has covered the other side yet. Games with both teams finished also appear under <strong>Complete</strong>. The <strong>All</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
               </div>
             </div>
 
@@ -11105,10 +11112,12 @@ export default function App() {
                   Leaders Only
                 </button>
               )}
-              {/* With Partial = every game with at least one side complete, counting only the
-                  complete side. Complete = both sides done. */}
+              {/* All = every game with any events, nothing gated on completion. With Partial =
+                  every game with at least one side complete, counting only the complete side.
+                  Complete = both sides done. */}
               <div className="flex border rounded-lg bg-gray-50 overflow-hidden text-xs font-bold shadow-sm">
                 {([
+                  { value: 'all' as const, label: 'All', title: 'Every game with any recorded stats, finished or not. Both teams are counted as tracked so far.' },
                   { value: 'public' as const, label: 'With Partial', title: 'Every game with at least one team complete. Only the complete team\u2019s stats are counted.' },
                   { value: 'full' as const, label: 'Complete', title: 'Only games where both teams are marked complete.' },
                 ]).map(option => (

@@ -1599,7 +1599,7 @@ export function computeTeamQuadballStats(
   players: Player[],
   teams: { id: string; name: string; [k: string]: any }[],
   games: Game[],
-  filters: { seasonId?: string; teamId?: string; teamIds?: string[] }
+  filters: { seasonId?: string; teamId?: string; teamIds?: string[]; includeIncomplete?: boolean }
 ): TeamQuadballStats[] {
   const teamIdSet = buildTeamIdSet(filters);
   const extended = computeExtendedStats(events, players, games, filters);
@@ -1630,10 +1630,12 @@ export function computeTeamQuadballStats(
 
   // A game counts toward a team only if *that* team's tracking is complete. In a
   // half-tracked game the opponent still supplies context (goals against, possessions
-  // faced) but gets no stat line of its own.
+  // faced) but gets no stat line of its own. The 'All' scope (includeIncomplete) counts
+  // both sides as tracked so far.
+  const teamCountsIn = (g: Game, tid: string) => !!filters.includeIncomplete || isTeamComplete(g, tid);
   for (const g of filteredGames) {
     for (const tid of [g.homeTeamId, g.awayTeamId]) {
-      if (!isTeamComplete(g, tid)) continue;
+      if (!teamCountsIn(g, tid)) continue;
       if (!teamGameIds.has(tid)) teamGameIds.set(tid, new Set());
       teamGameIds.get(tid)!.add(g.id);
     }
@@ -1657,7 +1659,7 @@ export function computeTeamQuadballStats(
   };
 
   for (const g of filteredGames) {
-    const teamCounts = (tid: string) => isTeamComplete(g, tid);
+    const teamCounts = (tid: string) => teamCountsIn(g, tid);
 
     // Safety check - make sure both teams get initialized even if 0 events
     if (teamCounts(g.homeTeamId)) getTA(g.homeTeamId);
@@ -1812,7 +1814,7 @@ export function computeTeamBeaterStats(
   players: Player[],
   teams: { id: string; name: string; [k: string]: any }[],
   games: Game[],
-  filters: { seasonId?: string; teamId?: string; teamIds?: string[]; controlFilter?: 'all' | 'with' | 'without'; flagFilter?: 'all' | 'on' | 'off'; outlierFilter?: 'include' | 'exclude' }
+  filters: { seasonId?: string; teamId?: string; teamIds?: string[]; controlFilter?: 'all' | 'with' | 'without'; flagFilter?: 'all' | 'on' | 'off'; outlierFilter?: 'include' | 'exclude'; includeIncomplete?: boolean }
 ): TeamBeaterStats[] {
   const teamIdSet = buildTeamIdSet(filters);
   const soloStats = computeBeaterSoloStats(events, players, games, filters);
@@ -1853,8 +1855,9 @@ export function computeTeamBeaterStats(
 
     for (const teamId of [game.homeTeamId, game.awayTeamId]) {
       if (teamIdSet && !teamIdSet.has(teamId)) continue;
-      // Half-tracked games only produce a stat line for the side that's complete.
-      if (!isTeamComplete(game, teamId)) continue;
+      // Half-tracked games only produce a stat line for the side that's complete
+      // (unless the 'All' scope asked for every side as tracked so far).
+      if (!filters.includeIncomplete && !isTeamComplete(game, teamId)) continue;
       if (!teamAccum.has(teamId)) {
         teamAccum.set(teamId, { controlSeconds: 0, totalSeconds: 0, gameIds: new Set() });
       }

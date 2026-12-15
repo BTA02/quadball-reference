@@ -10,8 +10,10 @@
  *   complete_no_subs  — every scoring/action event is tracked, but substitutions were not,
  *                       so anything derived from stints (minutes, on/off, RAPM) is unreliable.
  *
- * Two scopes fall out of that, and they are what the Stats page toggles between:
+ * Three scopes fall out of that, and they are what the Stats page toggles between:
  *
+ *   all    — every game with any recorded events, complete or not, both sides counted as
+ *            they stand. Lets a contributor see their entries before anyone marks a side done.
  *   public — at least one side is complete. The complete side's stats aggregate; the
  *            other side's do not, even though both sides' events still exist.
  *   full   — both sides are complete.
@@ -26,7 +28,7 @@
 export type TeamCompletion = 'none' | 'complete' | 'complete_no_subs';
 
 /** Which slice of the data a stats surface is asking for. */
-export type CompletionScope = 'public' | 'full';
+export type CompletionScope = 'all' | 'public' | 'full';
 
 export interface CompletionGame {
   homeTeamId?: string;
@@ -98,7 +100,9 @@ export function isFullyCompleteWithSubs(game: CompletionGame | null | undefined)
 /** Alias of {@link isFullyCompleteWithSubs} — the pristine bar for the "Completed Games" list. */
 export const isPristineComplete = isFullyCompleteWithSubs;
 
+/** Completion-only test: 'all' admits every game; the Stats page narrows it to games with events. */
 export function gameMatchesScope(game: CompletionGame | null | undefined, scope: CompletionScope): boolean {
+  if (scope === 'all') return !!game;
   return scope === 'full' ? isFullyComplete(game) : isPartiallyComplete(game);
 }
 
@@ -135,7 +139,8 @@ interface ScopableEvent {
  *
  * Games outside the scope drop entirely. Inside a partially-complete game the incomplete
  * side is reduced to context (see above), which is what keeps its players and its team row
- * out of the aggregates while leaving the complete side's numbers intact.
+ * out of the aggregates while leaving the complete side's numbers intact. The 'all' scope
+ * skips that reduction: every event in a game passes through as recorded.
  */
 export function scopeEventsToCompleteTeams<T extends ScopableEvent>(
   events: T[],
@@ -161,6 +166,10 @@ export function scopeEventsToCompleteTeams<T extends ScopableEvent>(
   for (const e of events) {
     const game = gameById.get(e.gameId);
     if (!game) continue;
+    if (scope === 'all') {
+      scoped.push(e);
+      continue;
+    }
 
     const teamId = e.teamId || (e.playerId ? playerTeamByGame.get(e.gameId)?.get(e.playerId) : undefined);
     // Neutral events, and everything belonging to a complete side, pass through untouched.
