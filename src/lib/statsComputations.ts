@@ -6,6 +6,12 @@
  */
 
 import { missBucket, eventTag } from './eventTags';
+
+/** made / (made + missed) as a percentage to 0.1, or 'N/A' (sorts last) when there were none. */
+function pctOrNA(made: number, missed: number): number {
+  const taken = made + missed;
+  return taken > 0 ? Math.round((made / taken) * 1000) / 10 : ('N/A' as any);
+}
 import { isFullyCompleteWithSubs, isTeamComplete, type TeamCompletion } from './gameCompletion';
 
 // Re-declare minimal types to avoid circular imports
@@ -1238,6 +1244,8 @@ export interface ExtendedPlayerStats {
   shotGoals: number;
   dunkGoals: number;
   untaggedGoals: number;
+  shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
+  shotPctDunk: number;   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
   turnovers: number;
   fouls: number;
   points: number;
@@ -1568,6 +1576,8 @@ export function computeExtendedStats(
       shotGoals: a.shotGoals,
       dunkGoals: a.dunkGoals,
       untaggedGoals: a.untaggedGoals,
+      shotPctShot: pctOrNA(a.shotGoals, a.shots),
+      shotPctDunk: pctOrNA(a.dunkGoals, a.attempts),
       turnovers: a.turnovers,
       fouls: a.fouls,
       points,
@@ -1612,6 +1622,8 @@ export interface TeamQuadballStats {
   shotGoals: number;
   dunkGoals: number;
   untaggedGoals: number;
+  shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
+  shotPctDunk: number;   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
   turnovers: number;
   goalsAgainst: number;
   plusMinus: number;
@@ -1819,6 +1831,8 @@ export function computeTeamQuadballStats(
       shotGoals: acc.shotGoals,
       dunkGoals: acc.dunkGoals,
       untaggedGoals: acc.untaggedGoals,
+      shotPctShot: pctOrNA(acc.shotGoals, acc.shots),
+      shotPctDunk: pctOrNA(acc.dunkGoals, acc.attempts),
       turnovers: acc.turnovers,
       shotPct: (acc.goals + acc.shots + acc.attempts + acc.missKo) > 0 ? Math.round((acc.goals / (acc.goals + acc.shots + acc.attempts + acc.missKo)) * 1000) / 10 : 0,
       goalsPerGame: gp > 0 ? Math.round((acc.goals / gp) * 100) / 100 : 0,

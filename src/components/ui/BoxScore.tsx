@@ -13,7 +13,7 @@ import React from 'react';
 import { Plus, Minus } from 'lucide-react';
 import { cn, SortDir, SortHeader, SplitHeader } from './StatsTable';
 
-export type BoxScoreGroupId = 'goals' | 'misses';
+export type BoxScoreGroupId = 'goals' | 'misses' | 'scoring';
 
 export interface BoxScoreColumn {
   key: string;
@@ -32,9 +32,10 @@ export interface BoxScoreColumn {
 export const BOX_SCORE_GROUPS: Record<BoxScoreGroupId, { label: string; tooltip: string }> = {
   goals: { label: 'Goals', tooltip: 'Goals, broken down by how they were scored' },
   misses: { label: 'Misses', tooltip: 'Missed chances, broken down by how they ended' },
+  scoring: { label: 'Scoring %', tooltip: 'Scoring percentage, overall and by type of chance' },
 };
 
-const pct = (v: any) => `${v}%`;
+const pct = (v: any) => (typeof v === 'number' && isFinite(v) ? `${v}%` : '–');
 
 export const BOX_SCORE_COLUMNS: BoxScoreColumn[] = [
   { key: 'gamesPlayed', label: 'GP', tooltip: 'Games Played', help: 'Games Played. Number of games with recorded minutes.' },
@@ -45,17 +46,19 @@ export const BOX_SCORE_COLUMNS: BoxScoreColumn[] = [
   { key: 'untaggedGoals', label: 'G?', group: 'goals', detail: true, tooltip: 'Goals with no Shot / Dunk tag (most older games)', help: 'Goals, untagged. Goals recorded without a Shot or Dunk tag, so Gs + Gd + G? = G.' },
   { key: 'assists', label: 'A', bold: true, tooltip: 'Assists', help: 'Assists. Passes leading directly to a scored goal.' },
   { key: 'points', label: 'PTS', bold: true, tooltip: 'Points (Goals + Assists)', help: 'Points. Goals + Assists.' },
-  { key: 'shotPct', label: 'S%', fmt: pct, tooltip: 'Scoring % (G / (G + M))', help: 'Scoring Percentage. Goals ÷ (Goals + Misses).' },
   { key: 'missTotal', label: 'M', group: 'misses', tooltip: 'Misses (Ms + Md + Mko)', help: 'Misses. Every missed chance: Ms + Md + Mko.' },
   { key: 'shots', label: 'Ms', group: 'misses', detail: true, tooltip: 'Misses tagged Shot (missed throws)', help: 'Misses, Shot. Thrown shots that did not score.' },
   { key: 'attempts', label: 'Md', group: 'misses', detail: true, tooltip: 'Misses tagged Drive (incl. older Attempt events)', help: 'Misses, Drive. Drives or physical attacks on the hoops that did not score.' },
   { key: 'missKo', label: 'Mko', group: 'misses', detail: true, tooltip: 'Misses tagged KO', help: 'Misses, KO. The player was knocked out before releasing the quadball on a shot or drive.' },
+  { key: 'shotPct', label: 'S%', group: 'scoring', fmt: pct, tooltip: 'Scoring % (G / (G + M))', help: 'Scoring Percentage. Goals ÷ (Goals + Misses).' },
+  { key: 'shotPctShot', label: 'Ss%', group: 'scoring', detail: true, fmt: pct, tooltip: 'Shot scoring % (Gs / (Gs + Ms))', help: 'Shot Scoring Percentage. Goals tagged Shot ÷ (those + misses tagged Shot). Untagged goals are left out.' },
+  { key: 'shotPctDunk', label: 'Sd%', group: 'scoring', detail: true, fmt: pct, tooltip: 'Dunk / drive scoring % (Gd / (Gd + Md))', help: 'Dunk Scoring Percentage. Goals tagged Dunk ÷ (those + misses tagged Drive). A stuffed dunk counts as a missed drive. Untagged goals are left out.' },
   { key: 'turnovers', label: 'TO', tooltip: 'Turnovers', help: 'Turnovers. Loss of offensive possession without a shot attempt.' },
   { key: 'controlPctOnField', label: 'CTRL%', fmt: pct, tooltip: 'Team Bludger Control % While On Field', help: "Bludger Control %. Percentage of game time the player's team held dodgeball control while the player was on the field." },
 ];
 
 export type BoxScoreExpanded = Record<BoxScoreGroupId, boolean>;
-export const COLLAPSED: BoxScoreExpanded = { goals: false, misses: false };
+export const COLLAPSED: BoxScoreExpanded = { goals: false, misses: false, scoring: false };
 
 export function visibleBoxScoreColumns(expanded: BoxScoreExpanded): BoxScoreColumn[] {
   return BOX_SCORE_COLUMNS.filter(c => !c.detail || (c.group && expanded[c.group]));
