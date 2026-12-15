@@ -40,7 +40,7 @@ interface QuadballStatsViewProps {
   teams: Team[];
   games: Game[];
   seasons: Season[];
-  statsFilter?: 'public' | 'full';
+  statsFilter?: 'all' | 'public' | 'full';
   teamIds?: string[];
   search?: string;
   minGames?: number;
@@ -90,7 +90,7 @@ export default function QuadballStatsView({
 
   const filteredSeasons = useMemo(() => {
     let s = [...seasons];
-    if (statsFilter === 'public') {
+    if (statsFilter !== 'full') {
       s = s.filter(sea => {
         const yearMatch = sea.name.match(/\d{4}/);
         return yearMatch ? parseInt(yearMatch[0]) > 2020 : true;
@@ -100,7 +100,7 @@ export default function QuadballStatsView({
   }, [seasons, statsFilter]);
 
   const filteredTeams = useMemo(() => {
-    if (statsFilter !== 'public') return teams;
+    if (statsFilter === 'full') return teams;
     const seasonIdsAfter2020 = new Set(filteredSeasons.map(s => s.id));
     const teamsWithGamesAfter2020 = new Set<string>();
     games.forEach(g => {
@@ -120,7 +120,8 @@ export default function QuadballStatsView({
     position: positionFilter === 'all' ? undefined : positionFilter,
     controlFilter: undefined,
     flagFilter: flagFilter === 'all' ? undefined : flagFilter,
-    skipRapm: false
+    skipRapm: false,
+    includeIncomplete: statsFilter === 'all'
   }), [teamFilterIds, positionFilter, flagFilter, statsFilter]);
 
   const filtersWith = useMemo(() => ({ ...filtersAll, controlFilter: 'with' as const }), [filtersAll]);
