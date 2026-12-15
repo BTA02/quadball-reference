@@ -914,6 +914,7 @@ interface ManagementViewProps {
   onAddPlayer: (firstName: string, lastName: string, preferredName?: string, nickname?: string, gender?: PlayerGender) => Promise<string | void | null>;
   onAddPlayerToRoster: (rosterId: string, playerId: string, number: string) => void;
   onRemovePlayerFromRoster: (rosterId: string, playerId: string) => void;
+  onUpdateRosterPlayerNumber: (rosterId: string, rosterPlayerDocId: string, playerId: string, number: string, createdAt?: any) => Promise<boolean>;
   onCreateRoster: (teamId: string, seasonId: string) => Promise<string | void | null>;
   onCopyRoster: (fromRosterId: string, toRosterId: string) => Promise<{ copied: number; alreadyOnRoster: number } | null>;
   onEditTeamEmails: (id: string, memberUids: string[]) => void;
@@ -1312,7 +1313,7 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
               <CheckCircle2 className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
             </button>
           )}
-          <button onClick={() => { if (confirm(`Delete season ${s.name}?`)) onDeleteSeason(s.id); }} className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold">
+          <button onClick={() => onDeleteSeason(s.id)} className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold">
             <Trash2 className="w-3 h-3" /> Delete
           </button>
         </div>
@@ -1492,10 +1493,66 @@ function PlayerEditRow({
   );
 }
 
+/** A rostered player's jersey number: click to edit, Enter or click away saves, Escape cancels. */
+function RosterNumberEditor({ number, playerName, onSave }: { number: string; playerName: string; onSave: (num: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(number);
+  const [saving, setSaving] = useState(false);
+
+  const commit = async () => {
+    const next = draft.trim();
+    if (next === number) { setEditing(false); return; }
+    setSaving(true);
+    const ok = await onSave(next);
+    setSaving(false);
+    if (ok) {
+      setEditing(false);
+      toast.success(next ? `${playerName || 'Player'} is now #${next}` : `Cleared ${playerName || 'player'}'s number`);
+    }
+  };
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={draft}
+        disabled={saving}
+        maxLength={3}
+        inputMode="numeric"
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
+          if (e.key === 'Escape') { setDraft(number); setEditing(false); }
+        }}
+        aria-label={`Jersey number for ${playerName}`}
+        className="w-10 h-8 bg-white rounded-lg text-center text-sm font-bold text-gray-900 font-mono border border-red-400 outline-none focus:ring-2 focus:ring-red-200 disabled:opacity-50"
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => { setDraft(number); setEditing(true); }}
+      title="Edit jersey number"
+      className={cn(
+        "w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold font-mono border transition-colors",
+        number
+          ? "bg-gray-100 text-gray-700 border-gray-200 hover:border-red-400 hover:bg-red-50"
+          : "bg-amber-50 text-amber-500 border-dashed border-amber-300 hover:border-red-400 hover:bg-red-50"
+      )}
+    >
+      {number || <Edit2 className="w-3 h-3" />}
+    </button>
+  );
+}
+
 function UnifiedRosterEditor({
   teams, seasons, players, rosters, rosterPlayers, leagues: leaguesProp = [],
   selectedRosterId, setSelectedRosterId,
-  onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster,
+  onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster, onUpdateRosterPlayerNumber,
   onCreateRoster, onDeleteRoster, onCopyRoster
 }: any) {
   const [teamSelection, setTeamSelection] = useState('');
@@ -1879,13 +1936,15 @@ function UnifiedRosterEditor({
                 {rosterPlayers.map((rp: any) => (
                   <div key={rp.id} className="flex items-center justify-between p-3 bg-white rounded-xl border border-gray-200 group hover:border-gray-300 transition-colors shadow-sm">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-bold text-gray-700 font-mono border border-gray-200">
-                        {rp.number || '-'}
-                      </div>
+                      <RosterNumberEditor
+                        number={rp.number || ''}
+                        playerName={`${rp.player?.firstName || ''} ${rp.player?.lastName || ''}`.trim()}
+                        onSave={(num: string) => onUpdateRosterPlayerNumber(selectedRosterId, rp.id, rp.playerId, num, rp.createdAt)}
+                      />
                       <span className="font-bold text-sm text-gray-900">{rp.player?.firstName} {rp.player?.lastName}</span>
                     </div>
                     <button
-                      onClick={() => { if (confirm('Remove player from roster?')) onRemovePlayerFromRoster(selectedRosterId, rp.playerId); }}
+                      onClick={() => { if (confirm('Remove player from roster?')) onRemovePlayerFromRoster(selectedRosterId, rp.id); }}
                       className="p-1.5 text-gray-300 hover:bg-red-50 hover:text-red-500 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
                     >
                       <XCircle className="w-4 h-4" />
@@ -2583,6 +2642,7 @@ function ManagementView({
   onAddPlayer,
   onAddPlayerToRoster,
   onRemovePlayerFromRoster,
+  onUpdateRosterPlayerNumber,
   onCreateRoster,
   onCopyRoster,
   onEditTeamEmails,
@@ -2698,7 +2758,7 @@ function ManagementView({
     return onSnapshot(collection(db, 'rosters', selectedRosterId, 'players'), (snap) => {
       setRosterPlayers(snap.docs.map(doc => {
         const data = doc.data() as RosterPlayer;
-        return { ...data, player: players.find(p => p.id === data.playerId) };
+        return { ...data, id: doc.id, player: players.find(p => p.id === data.playerId) };
       }));
     }, (error) => handleFirestoreError(error, OperationType.LIST, `rosters/${selectedRosterId}/players`));
   }, [selectedRosterId, players]);
@@ -4691,6 +4751,7 @@ function ManagementView({
             onAddPlayer={onAddPlayer}
             onAddPlayerToRoster={onAddPlayerToRoster}
             onRemovePlayerFromRoster={onRemovePlayerFromRoster}
+            onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
             onCreateRoster={onCreateRoster}
             onCopyRoster={onCopyRoster}
             onDeleteRoster={onDeleteRoster}
@@ -5473,7 +5534,7 @@ function CreateView({
   teams, seasons, players, leagues, tournaments, events, games, onOpenGame,
   moderatorUids, onMakeModerator,
   searchQuery, setSearchQuery, newVideoData, setNewVideoData, isAddingGame, setIsAddingGame, onAddGame,
-  onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster,
+  onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster, onUpdateRosterPlayerNumber,
   onCreateRoster, onCopyRoster, onDeleteRoster, onEditPlayer, onDeletePlayer,
   activeTab: activeTabProp,
   setActiveTab: setActiveTabProp
@@ -5531,7 +5592,7 @@ function CreateView({
     return onSnapshot(collection(db, 'rosters', selectedRosterId, 'players'), (snap) => {
       setRosterPlayers(snap.docs.map(doc => {
         const data = doc.data() as RosterPlayer;
-        return { ...data, player: players.find((p: any) => p.id === data.playerId) };
+        return { ...data, id: doc.id, player: players.find((p: any) => p.id === data.playerId) };
       }));
     });
   }, [selectedRosterId, players]);
@@ -5595,6 +5656,7 @@ function CreateView({
           onAddPlayer={onAddPlayer}
           onAddPlayerToRoster={onAddPlayerToRoster}
           onRemovePlayerFromRoster={onRemovePlayerFromRoster}
+          onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
           onCreateRoster={onCreateRoster}
           onCopyRoster={onCopyRoster}
           onDeleteRoster={onDeleteRoster}
@@ -7831,6 +7893,22 @@ export default function App() {
     }
   };
 
+  const handleUpdateRosterPlayerNumber = async (rosterId: string, rosterPlayerDocId: string, playerId: string, number: string, createdAt?: any) => {
+    try {
+      // A full overwrite, not updateDoc: some imported roster entries carry extra fields
+      // (id, rosterId) that the rules' field whitelist rejects on any update.
+      await setDoc(doc(db, 'rosters', rosterId, 'players', rosterPlayerDocId), {
+        playerId,
+        number,
+        createdAt: createdAt || serverTimestamp()
+      });
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `rosters/${rosterId}/players/${rosterPlayerDocId}`);
+      return false;
+    }
+  };
+
   const handleRemovePlayerFromRoster = async (rosterId: string, playerId: string) => {
     try {
       await deleteDoc(doc(db, 'rosters', rosterId, 'players', playerId));
@@ -7999,15 +8077,41 @@ export default function App() {
   };
 
   const handleDeleteSeason = async (id: string) => {
+    const season = seasons.find(s => s.id === id);
+    const label = season ? `${getSeasonDisplayName(season, leagues)} (${id})` : id;
     try {
-      const deletedSeason = seasons.find(s => s.id === id);
-      await deleteDoc(doc(db, 'seasons', id));
-      if (deletedSeason) {
-        // Current format
-        await updateDoc(doc(db, 'aggregated', 'seasons'), { data: arrayRemove({ id: deletedSeason.id, name: deletedSeason.name || '', leagueId: deletedSeason.leagueId || deletedSeason.league || '', division: deletedSeason.division || null, year: deletedSeason.year || '', description: deletedSeason.description || '' }) }).catch(() => {});
-        // Legacy format
-        await updateDoc(doc(db, 'aggregated', 'seasons'), { data: arrayRemove({ id: deletedSeason.id, name: deletedSeason.name || '', league: deletedSeason.league || deletedSeason.leagueId || '', year: deletedSeason.year || '', description: deletedSeason.description || '' }) }).catch(() => {});
+      // Refuse while games or tournaments still point here: deleting would orphan their stats.
+      const gameCount = games.filter(g => (g as any).seasonId === id).length;
+      const tournamentCount = tournaments.filter(t => t.seasonId === id).length;
+      if (gameCount || tournamentCount) {
+        toast.error(`Can't delete ${label}: ${[gameCount && `${gameCount} game(s)`, tournamentCount && `${tournamentCount} tournament(s)`].filter(Boolean).join(' and ')} still use it. Move them to another season first.`);
+        return;
       }
+
+      const rosterSnap = await getDocs(query(collection(db, 'rosters'), where('seasonId', '==', id)));
+      const rosterPlayerSnaps = await Promise.all(rosterSnap.docs.map(r => getDocs(collection(db, 'rosters', r.id, 'players'))));
+      const playerCount = rosterPlayerSnaps.reduce((n, snap) => n + snap.size, 0);
+      const rosterNote = rosterSnap.size
+        ? `\n\nIts ${rosterSnap.size} roster(s) (${rosterSnap.docs.map(r => teams.find(t => t.id === r.data().teamId)?.name || r.data().teamId).join(', ')}; ${playerCount} rostered player(s) in total) will be deleted too.`
+        : '\n\nNo rosters, games or tournaments use it.';
+      if (!confirm(`Delete season ${label}?${rosterNote}`)) return;
+
+      const batch = writeBatch(db);
+      rosterPlayerSnaps.forEach(snap => snap.docs.forEach(d => batch.delete(d.ref)));
+      rosterSnap.docs.forEach(r => batch.delete(r.ref));
+      batch.delete(doc(db, 'seasons', id));
+      await batch.commit();
+
+      // Remove by id. arrayRemove needs a field-for-field match and silently missed entries whose
+      // aggregated shape had drifted, which left deleted seasons showing in every list.
+      const aggRef = doc(db, 'aggregated', 'seasons');
+      const aggSnap = await getDoc(aggRef);
+      if (aggSnap.exists()) {
+        const remaining = ((aggSnap.data().data || []) as any[]).filter(a => a.id !== id);
+        await updateDoc(aggRef, { data: remaining });
+      }
+      setSeasons(prev => prev.filter(s => s.id !== id));
+      toast.success(`Deleted ${label}`);
     } catch (error) { handleFirestoreError(error, OperationType.DELETE, 'seasons'); }
   };
 
@@ -10857,6 +10961,7 @@ export default function App() {
             onAddPlayer={handleAddGlobalPlayer}
             onAddPlayerToRoster={handleAddPlayerToRoster}
             onRemovePlayerFromRoster={handleRemovePlayerFromRoster}
+            onUpdateRosterPlayerNumber={handleUpdateRosterPlayerNumber}
             onCreateRoster={handleCreateRoster}
             onCopyRoster={handleCopyRoster}
             onEditTeamEmails={handleEditTeamEmails}
@@ -10907,6 +11012,7 @@ export default function App() {
             onAddPlayer={handleAddGlobalPlayer}
             onAddPlayerToRoster={handleAddPlayerToRoster}
             onRemovePlayerFromRoster={handleRemovePlayerFromRoster}
+            onUpdateRosterPlayerNumber={handleUpdateRosterPlayerNumber}
             onCreateRoster={handleCreateRoster}
             onCopyRoster={handleCopyRoster}
             onDeleteRoster={handleDeleteRoster}
