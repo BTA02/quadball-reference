@@ -48,15 +48,17 @@ export function sortBy<T>(arr: T[], key: any, dir: SortDir): T[] {
   });
 }
 
-export function SortHeader({ label, sortKey, currentSort, currentDir, onSort, tooltip, colorClass = 'text-red-600', className }: {
+export function SortHeader({ label, sortKey, currentSort, currentDir, onSort, tooltip, colorClass = 'text-red-600', className, rowSpan, keepCase }: {
   label: string; sortKey: string; currentSort: string; currentDir: SortDir;
-  onSort: (k: string) => void; tooltip?: string; colorClass?: string; className?: string;
+  onSort: (k: string) => void; tooltip?: string; colorClass?: string; className?: string; rowSpan?: number;
+  /** Show the label as written (Gs, Mko) instead of upper-casing it. */
+  keepCase?: boolean;
 }) {
   const active = currentSort === sortKey;
   return (
     <th className={cn('px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider cursor-pointer select-none whitespace-nowrap text-center',
-        active ? colorClass : 'text-slate-600 hover:text-slate-900', className)}
-      onClick={() => onSort(sortKey)} title={tooltip}>
+        active ? colorClass : 'text-slate-600 hover:text-slate-900', keepCase && 'normal-case', className)}
+      onClick={() => onSort(sortKey)} title={tooltip} rowSpan={rowSpan}>
       <span className="inline-flex items-center justify-center gap-0.5 w-full">
         {label}
         {active && (currentDir === 'asc'
@@ -83,17 +85,19 @@ export function Cell({ value, highlight, bold, align = 'center', className }: { 
   );
 }
 
-export function SplitHeader({ label, sortKey, currentSort, currentDir, onSort, tooltip, colorClass = 'text-red-600', bgActiveMain = 'bg-red-50/20', bgActiveSub = 'bg-red-50/40', textActiveSub = 'text-red-700', className }: {
+export function SplitHeader({ label, sortKey, currentSort, currentDir, onSort, tooltip, colorClass = 'text-red-600', bgActiveMain = 'bg-red-50/20', bgActiveSub = 'bg-red-50/40', textActiveSub = 'text-red-700', className, rowSpan, keepCase }: {
   label: string; sortKey: string; currentSort: string; currentDir: SortDir;
-  onSort: (k: string) => void; tooltip?: string; colorClass?: string; bgActiveMain?: string; bgActiveSub?: string; textActiveSub?: string; className?: string;
+  onSort: (k: string) => void; tooltip?: string; colorClass?: string; bgActiveMain?: string; bgActiveSub?: string; textActiveSub?: string; className?: string; rowSpan?: number;
+  /** Show the label as written (Gs, Mko) instead of upper-casing it. */
+  keepCase?: boolean;
 }) {
   const activeMain = currentSort === sortKey;
   const activeWith = currentSort === `${sortKey}:with`;
   const activeWithout = currentSort === `${sortKey}:without`;
 
   return (
-    <th className={cn('p-0 border-r border-gray-100 align-bottom min-w-[90px]', className)}>
-      <div className={cn('px-2 py-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer select-none text-center border-b border-gray-100 transition-colors', activeMain ? `${colorClass} ${bgActiveMain}` : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50')} onClick={() => onSort(sortKey)} title={tooltip}>
+    <th className={cn('p-0 border-r border-gray-100 align-bottom min-w-[90px]', className)} rowSpan={rowSpan}>
+      <div className={cn('px-2 py-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer select-none text-center border-b border-gray-100 transition-colors', keepCase && 'normal-case', activeMain ? `${colorClass} ${bgActiveMain}` : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50')} onClick={() => onSort(sortKey)} title={tooltip}>
         <span className="inline-flex flex-col items-center justify-center w-full">
           <span className="inline-flex items-center gap-0.5">
             {label}
@@ -113,14 +117,15 @@ export function SplitHeader({ label, sortKey, currentSort, currentDir, onSort, t
   );
 }
 
-export function SplitCell({ valWith, valWithout, bold, className }: { valWith: string | number, valWithout: string | number, bold?: boolean, className?: string }) {
+export function SplitCell({ valWith, valWithout, bold, className, muted }: { valWith: string | number, valWithout: string | number, bold?: boolean, className?: string, muted?: boolean }) {
+  const tone = muted ? 'text-slate-300' : 'text-slate-800';
   return (
     <td className={cn('p-0 border-r border-gray-100', className)}>
       <div className="flex h-full min-h-[30px]">
-        <div className="w-1/2 px-1 py-1.5 flex items-center justify-center text-xs tabular-nums font-mono text-slate-800 bg-white border-r border-gray-100/50">
+        <div className={cn('w-1/2 px-1 py-1.5 flex items-center justify-center text-xs tabular-nums font-mono bg-white border-r border-gray-100/50', tone)}>
           <span className={bold ? 'font-bold' : ''}>{typeof valWith === 'number' && valWith === Infinity ? '∞' : valWith}</span>
         </div>
-        <div className="w-1/2 px-1 py-1.5 flex items-center justify-center text-xs tabular-nums font-mono text-slate-800 bg-slate-50">
+        <div className={cn('w-1/2 px-1 py-1.5 flex items-center justify-center text-xs tabular-nums font-mono bg-slate-50', tone)}>
           <span className={bold ? 'font-bold' : ''}>{typeof valWithout === 'number' && valWithout === Infinity ? '∞' : valWithout}</span>
         </div>
       </div>

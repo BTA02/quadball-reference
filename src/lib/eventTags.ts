@@ -57,6 +57,15 @@ export function toTagged(e: TaggableLike): { type: string; specificEventType: Ev
   return { type: e.type || '', specificEventType: null };
 }
 
+/**
+ * A miss recorded with no tag: a stored `shot` whose specificEventType is missing or unknown.
+ * `toTagged` reads these as tag 'shot'; stats that need real tags (Ms, Ss%) count them apart.
+ * Legacy attempt / miss_ko are tagged by their type, so they are not untagged.
+ */
+export function isUntaggedMiss(e: TaggableLike): boolean {
+  return (e.type || '').toLowerCase() === 'shot' && asShotTag(e.specificEventType) === null;
+}
+
 /** True for any missed chance: a Shot, or a legacy attempt / miss_ko. */
 export function isShotEvent(e: TaggableLike): boolean {
   return toTagged(e).type === 'shot';
