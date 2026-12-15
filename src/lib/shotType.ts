@@ -1,75 +1,101 @@
-// Shot type: how a scoring chance was taken, as an optional tag on the event.
+// Shot types: how a scoring chance was taken.
 //
-// A goal or a miss can be a *shot* (thrown through the hoop) or a *dunk* (carried through).
-// The tag lives on the event (`shotType`), the same way a card carries its colour, rather than
-// as an event type of its own, so every existing count of goals and misses is unchanged.
+// The recording UI has one "Miss" event with a tag (Shot, Drive or KO), and "Goal" with an
+// optional tag (Shot or Drive). There is no goal-by-KO.
 //
-// Stored events are never rewritten. Older misses are read through `getShotType`, which turns
-// the legacy miss types into the tag at read time:
-//   goal      -> its `shotType`, or null (untagged goals stay ambiguous; never guessed)
-//   shot      -> 'shot'  (a missed shot is a missed shooting chance)
-//   attempt   -> 'dunk'  (a missed attempt is a missed dunk)
-//   miss_ko   -> its `shotType`, or null (a KO can stop either)
-// For `shot` and `attempt` the event type is the source of truth, so a stale tag on one can't
-// contradict it.
+// Storage is unchanged, so no data is migrated:
+//   - A miss is still stored as its legacy type, which *is* the tag:
+//       shot -> Miss · Shot,  attempt -> Miss · Drive,  miss_ko -> Miss · KO
+//   - A goal carries the tag in an optional `shotType` field ('shot' | 'drive'), the same way a
+//     card carries its colour. Untagged goals (all older ones) stay ambiguous; never guessed.
+// Read through getShotType / getMissTag rather than the raw fields.
 
-export type ShotType = 'shot' | 'dunk';
+export type ShotType = 'shot' | 'drive';
+export type MissTag = 'shot' | 'drive' | 'ko';
+export type MissEventType = 'shot' | 'attempt' | 'miss_ko';
 
-export const SHOT_TYPES: ShotType[] = ['shot', 'dunk'];
+export const SHOT_TYPES: ShotType[] = ['shot', 'drive'];
+export const MISS_TAGS: MissTag[] = ['shot', 'drive', 'ko'];
 
-export const SHOT_TYPE_LABELS: Record<ShotType, string> = { shot: 'Shot', dunk: 'Dunk' };
+export const SHOT_TYPE_LABELS: Record<MissTag, string> = { shot: 'Shot', drive: 'Drive', ko: 'KO' };
 
-/** Event types that are scoring chances, i.e. can have a shot type. */
-export const SCORING_CHANCE_TYPES = ['goal', 'shot', 'attempt', 'miss_ko'] as const;
+export const MISS_EVENT_TYPES: MissEventType[] = ['shot', 'attempt', 'miss_ko'];
 
-/** Event types whose shot type is stored in the `shotType` field (the others imply it). */
-export const TAGGABLE_TYPES = ['goal', 'miss_ko'] as const;
+const MISS_TYPE_BY_TAG: Record<MissTag, MissEventType> = { shot: 'shot', drive: 'attempt', ko: 'miss_ko' };
+const TAG_BY_MISS_TYPE: Record<MissEventType, MissTag> = { shot: 'shot', attempt: 'drive', miss_ko: 'ko' };
 
+export function isMissType(type: string | null | undefined): type is MissEventType {
+  return type === 'shot' || type === 'attempt' || type === 'miss_ko';
+}
+
+/** Only goals store a `shotType`; a miss's type is its tag. */
 export function isTaggableType(type: string | null | undefined): boolean {
-  return type === 'goal' || type === 'miss_ko';
+  return type === 'goal';
 }
 
+/** The stored event type for a miss with this tag. */
+export function missTypeFor(tag: MissTag): MissEventType {
+  return MISS_TYPE_BY_TAG[tag];
+}
+
+/** The tag of a miss event, or null if the event isn't a miss. */
+export function getMissTag(type: string | null | undefined): MissTag | null {
+  return isMissType(type) ? TAG_BY_MISS_TYPE[type] : null;
+}
+
+/** Old builds of this branch wrote 'dunk'; read it as 'drive'. */
 function asShotType(v: unknown): ShotType | null {
-  return v === 'shot' || v === 'dunk' ? v : null;
-}
-
-/** The shot type of an event, converting legacy miss types. Null = unknown / not a chance. */
-export function getShotType(e: { type?: string | null; shotType?: unknown }): ShotType | null {
-  const t = (e.type || '').toLowerCase();
-  if (t === 'shot') return 'shot';
-  if (t === 'attempt') return 'dunk';
-  if (t === 'goal' || t === 'miss_ko') return asShotType(e.shotType);
+  if (v === 'shot' || v === 'drive') return v;
+  if (v === 'dunk') return 'drive';
   return null;
 }
 
-/** The miss event type that records a missed chance of this shot type (not a KO). */
-export function missTypeFor(shotType: ShotType): 'shot' | 'attempt' {
-  return shotType === 'dunk' ? 'attempt' : 'shot';
+/**
+ * Shot or drive for a scoring chance: a goal's tag, or a missed shot / missed drive.
+ * Null for untagged goals, KO misses and anything that isn't a chance.
+ */
+export function getShotType(e: { type?: string | null; shotType?: unknown }): ShotType | null {
+  const t = (e.type || '').toLowerCase();
+  if (t === 'goal') return asShotType(e.shotType);
+  if (t === 'shot') return 'shot';
+  if (t === 'attempt') return 'drive';
+  return null;
+}
+
+/** Display label: "Goal · Drive", "Miss · KO", or null to use the event's own label. */
+export function chanceLabel(e: { type?: string | null; shotType?: unknown }): string | null {
+  const tag = getMissTag(e.type);
+  if (tag) return `Miss · ${SHOT_TYPE_LABELS[tag]}`;
+  if (e.type === 'goal') {
+    const st = getShotType(e);
+    return st ? `Goal · ${SHOT_TYPE_LABELS[st]}` : null;
+  }
+  return null;
 }
 
 export interface ShotTypeSplit {
-  shotGoals: number;    // goals tagged shot
-  shotMisses: number;   // misses that were shots (incl. KO misses tagged shot)
-  dunkGoals: number;    // goals tagged dunk
-  dunkMisses: number;   // misses that were dunks (incl. KO misses tagged dunk)
+  shotGoals: number;
+  shotMisses: number;
+  driveGoals: number;
+  driveMisses: number;
   untaggedGoals: number;
-  untaggedKo: number;   // KO misses with no shot type
+  koMisses: number;
 }
 
 export function emptySplit(): ShotTypeSplit {
-  return { shotGoals: 0, shotMisses: 0, dunkGoals: 0, dunkMisses: 0, untaggedGoals: 0, untaggedKo: 0 };
+  return { shotGoals: 0, shotMisses: 0, driveGoals: 0, driveMisses: 0, untaggedGoals: 0, koMisses: 0 };
 }
 
 /** Adds one event to a split. Non-chance events are ignored. */
 export function addToSplit(split: ShotTypeSplit, e: { type?: string | null; shotType?: unknown }): void {
   const t = (e.type || '').toLowerCase();
-  if (!(SCORING_CHANCE_TYPES as readonly string[]).includes(t)) return;
+  if (t === 'miss_ko') { split.koMisses++; return; }
+  if (t !== 'goal' && !isMissType(t)) return;
   const st = getShotType(e);
   const isGoal = t === 'goal';
   if (st === 'shot') { if (isGoal) split.shotGoals++; else split.shotMisses++; }
-  else if (st === 'dunk') { if (isGoal) split.dunkGoals++; else split.dunkMisses++; }
+  else if (st === 'drive') { if (isGoal) split.driveGoals++; else split.driveMisses++; }
   else if (isGoal) split.untaggedGoals++;
-  else split.untaggedKo++;
 }
 
 /** "made/taken", e.g. "2/5"; "–" when there were none. */

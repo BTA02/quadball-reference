@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, MessageSquarePlus, Ban, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { EventType, GameEvent, PositionType } from '../App';
-import { type ShotType, SHOT_TYPES, SHOT_TYPE_LABELS, isTaggableType } from '../lib/shotType';
+import { type ShotType, SHOT_TYPES, MISS_TAGS, SHOT_TYPE_LABELS, isTaggableType, isMissType, getMissTag, getShotType, missTypeFor } from '../lib/shotType';
 import { SuggestablePatch, TYPE_LABELS, POSITION_LABELS, DeleteReason, DELETE_REASON_LABELS } from '../lib/suggestions';
 
 interface TeamLike { id: string; name: string; nickname?: string; }
@@ -24,7 +24,9 @@ interface SuggestEditFormProps {
   onCancel: () => void;
 }
 
-const EVENT_TYPES = Object.keys(TYPE_LABELS) as EventType[];
+// The three stored miss types are offered as one "Miss" entry plus a required Shot / Drive / KO tag.
+const MISS_OPTION = '__miss__';
+const EVENT_TYPES = (Object.keys(TYPE_LABELS) as EventType[]).filter(t => t !== 'attempt' && t !== 'miss_ko');
 const POSITIONS = Object.keys(POSITION_LABELS) as PositionType[];
 const DELETE_REASONS = Object.keys(DELETE_REASON_LABELS) as DeleteReason[];
 
@@ -34,12 +36,13 @@ const labelClass = "text-[10px] uppercase font-bold text-gray-400";
 export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam, homePlayers, awayPlayers, initialVideoTime, onSubmitEdit, onSubmitDelete, onSubmitAdd, onCancel }: SuggestEditFormProps) {
   const teams = [homeTeam, awayTeam].filter((t): t is TeamLike => !!t);
 
-  const [type, setType] = useState<EventType | ''>(targetEvent?.type || '');
+  // MISS_OPTION = "Miss" picked but its tag not chosen yet.
+  const [type, setType] = useState<EventType | '' | typeof MISS_OPTION>(targetEvent?.type || '');
   const [teamId, setTeamId] = useState(targetEvent?.teamId || '');
   const [playerId, setPlayerId] = useState(targetEvent?.playerId || '');
   const [position, setPosition] = useState<PositionType | ''>(targetEvent?.position || '');
   const [color, setColor] = useState(targetEvent?.color || '');
-  const [shotType, setShotType] = useState<ShotType | ''>(targetEvent?.shotType || '');
+  const [shotType, setShotType] = useState<ShotType | ''>((targetEvent?.type === 'goal' && getShotType(targetEvent)) || '');
   // Whole seconds only — the video scrubber doesn't offer sub-second precision, so a suggested
   // time shouldn't imply it either. Non-digit characters are stripped as they're typed rather
   // than validated after the fact, so a decimal point never becomes enterable.
@@ -65,9 +68,10 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
   const showColor = type === 'card';
   const showPosition = type === 'sub_in' || type === 'sub_out';
-  // Goals and KO misses take an optional shot/dunk tag. Missed shots and attempts don't:
-  // their type already says which (see lib/shotType.ts).
+  // Goals take an optional Shot / Drive tag; a Miss needs Shot / Drive / KO, which sets its type.
   const showShotType = isTaggableType(type);
+  const isMiss = type === MISS_OPTION || isMissType(type);
+  const missTag = type === MISS_OPTION ? null : getMissTag(type);
   const title = mode === 'delete' ? 'Suggest removal' : mode === 'add' ? 'Suggest a missing event' : 'Suggest a fix';
   const Icon = mode === 'delete' ? Ban : mode === 'add' ? Plus : MessageSquarePlus;
 
@@ -80,6 +84,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
       return;
     }
 
+    if (type === MISS_OPTION) return; // tag required; the picker is highlighted
     const patch: SuggestablePatch = {};
     if (type) patch.type = type;
     patch.videoTime = Math.round(Number(videoTime)) || 0;
@@ -141,9 +146,16 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className={labelClass}>Type</label>
-                <select value={type} onChange={e => setType(e.target.value as EventType)} required className={inputClass}>
+                <select
+                  value={isMiss ? MISS_OPTION : type}
+                  onChange={e => { const v = e.target.value; if (v === MISS_OPTION && isMiss) return; setType(v as EventType | typeof MISS_OPTION); }}
+                  required
+                  className={inputClass}
+                >
                   <option value="" disabled>Select type</option>
-                  {EVENT_TYPES.map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
+                  {EVENT_TYPES.map(t => t === 'shot'
+                    ? <option key={MISS_OPTION} value={MISS_OPTION}>Miss</option>
+                    : <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
                 </select>
               </div>
               <div className="space-y-1">
@@ -184,6 +196,27 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
                   <option value="">—</option>
                   {POSITIONS.map(p => <option key={p} value={p}>{POSITION_LABELS[p]}</option>)}
                 </select>
+              </div>
+            )}
+
+            {isMiss && (
+              <div className="space-y-1">
+                <label className={labelClass}>Miss Type (required)</label>
+                <div className={cn('flex gap-2 rounded-lg', !missTag && 'ring-2 ring-amber-400 ring-offset-1')}>
+                  {MISS_TAGS.map(tag => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setType(missTypeFor(tag))}
+                      className={cn(
+                        'flex-1 py-1.5 rounded-lg text-xs font-bold border transition-all',
+                        missTag === tag ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600 hover:border-gray-400',
+                      )}
+                    >
+                      {SHOT_TYPE_LABELS[tag]}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 

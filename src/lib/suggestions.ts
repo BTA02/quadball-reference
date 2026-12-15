@@ -109,7 +109,7 @@ export function applyPatch(event: GameEvent, patch: SuggestablePatch): GameEvent
 }
 
 export const TYPE_LABELS: Partial<Record<EventType, string>> = {
-  goal: 'Goal', assist: 'Assist', shot: 'Shot', attempt: 'Attempt', miss_ko: 'Miss (KO)',
+  goal: 'Goal', assist: 'Assist', shot: 'Miss · Shot', attempt: 'Miss · Drive', miss_ko: 'Miss · KO',
   foul: 'Foul', card: 'Card', sub_in: 'Sub In', sub_out: 'Sub Out',
   control_change: 'Control Change', turnover: 'Turnover', flag_released: 'Flag Released',
   flag_catch: 'Flag Catch', control_start: 'Control Start', quadball_start: 'Quadball Start',
@@ -139,7 +139,7 @@ export function describeFieldValue(key: keyof SuggestablePatch, value: unknown, 
       return `${m}:${String(s).padStart(2, '0')}`;
     }
     case 'color': return String(value);
-    case 'shotType': return value === 'dunk' ? 'Dunk' : value === 'shot' ? 'Shot' : String(value);
+    case 'shotType': return value === 'drive' || value === 'dunk' ? 'Drive' : value === 'shot' ? 'Shot' : String(value);
     default: return String(value);
   }
 }
