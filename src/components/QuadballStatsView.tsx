@@ -24,15 +24,21 @@ import {
   StatsTabSelector, StatsTabButton, StatsPaginationFooter 
 } from './ui/StatsTable';
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
+import {
+  BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
+  groupSummaryKey, isDetailKey, COLLAPSED, EXPANDED, type BoxScoreExpanded, type BoxScoreGroupId,
+} from './ui/BoxScore';
 import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
 
-// Tighter, grouped spacing for the mS / mAtt / mKO trio so they read as one wide "miss" column
+// Tighter, grouped spacing for the Ms / Md / Mko trio on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
 const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
 const MISS_GROUP_MID = 'px-1';
 const MISS_GROUP_END = 'pr-2 pl-1 border-r border-gray-200';
 
 // Stable identity so the memos below don't re-run on every render when the prop is defaulted.
 const EMPTY_HIDDEN: Set<string> = new Set();
+// With the control split on, every row's With column is 100% control and W/O is 0%.
+const UNAVAILABLE_IN_SPLIT: Set<string> = new Set(['controlPctOnField']);
 
 interface QuadballStatsViewProps {
   players: Player[];
@@ -67,7 +73,9 @@ export default function QuadballStatsView({
   hiddenPlayerIds = EMPTY_HIDDEN,
   onPlayerSelect, onTeamSelect, leadersOnly = false, onShowInfo
 }: QuadballStatsViewProps) {
-  const [tab, setTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus' | 'team'>('boxscore');
+  const [tab, setTab] = useState<'boxscore' | 'extended' | 'rates' | 'advanced' | 'plusminus' | 'team'>('boxscore');
+  // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
+  const [expanded, setExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('points');
   const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('points') : 'desc');
@@ -75,6 +83,13 @@ export default function QuadballStatsView({
   const perPage = 25;
 
   useEffect(() => { setPage(1); }, [search, teamFilterIds, positionFilter, minGames, bludgerControlMode, flagFilter]);
+
+  const toggleGroup = (g: BoxScoreGroupId) => {
+    const open = !expanded[g];
+    setExpanded(prev => ({ ...prev, [g]: open }));
+    // Collapsing hides the column being sorted on: sort on the group's total instead.
+    if (!open && isDetailKey(sortKey.replace(/:with(out)?$/, ''), g)) resetSortTo(groupSummaryKey(g));
+  };
 
   const handleSort = (key: string) => {
     setSortKey(key);
@@ -224,10 +239,21 @@ export default function QuadballStatsView({
   const totalG = mergedPlayers.reduce((s, p) => s + p.goals, 0);
   const totalA = mergedPlayers.reduce((s, p) => s + p.assists, 0);
 
-    const HeaderCell = (props: any) => {
+  const HeaderCell = (props: any) => {
     if (useSplit && tab !== 'team') return <SplitHeader {...props} />;
     return <SortHeader {...props} />;
   };
+  const leadingTh = (rowSpan?: number) => (
+    <th rowSpan={rowSpan} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-slate-600 sticky left-0 bg-gray-50 z-10 min-w-[140px] border-b border-gray-100">
+      {tab === 'team' ? 'Team' : 'Player'}
+    </th>
+  );
+  // Box Score and Extended Box Score are the same columns (ui/BoxScore.tsx): the Extended tab
+  // just has every group open.
+  const isBox = tab === 'boxscore' || tab === 'extended';
+  const boxExpanded = tab === 'extended' ? EXPANDED : expanded;
+  const boxColumns = visibleBoxScoreColumns(boxExpanded);
+  const boxUnavailable = useSplit ? UNAVAILABLE_IN_SPLIT : undefined;
   return (
     <div className="space-y-3">
       {/* Header row */}
@@ -248,6 +274,7 @@ export default function QuadballStatsView({
         <div className="flex items-center gap-2">
           <StatsTabSelector>
             <StatsTabButton isFirst active={tab === 'boxscore'} onClick={() => { setTab('boxscore'); resetSortTo('goals'); }} label="Box Score" />
+            <StatsTabButton active={tab === 'extended'} onClick={() => { setTab('extended'); resetSortTo('goals'); }} label="Extended Box Score" />
             <StatsTabButton active={tab === 'rates'} onClick={() => { setTab('rates'); resetSortTo('goalsPerGame'); }} label="Rate Score" />
             <StatsTabButton active={tab === 'plusminus'} onClick={() => { setTab('plusminus'); resetSortTo('plusMinus'); }} label="Plus/Minus" />
             <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" />
@@ -262,22 +289,10 @@ export default function QuadballStatsView({
       {/* Help Panel — contextual per tab */}
       {showHelp && (
         <div className="bg-red-50 border border-red-100 rounded-lg p-3 text-xs text-red-900 space-y-2">
-          {tab === 'boxscore' ? (<>
-            <p className="font-semibold">Box Score — Counting Stats</p>
-            <ul className="list-disc pl-4 space-y-1 opacity-90">
-              <li><strong>GP</strong> — Games Played. Number of games with recorded minutes.</li>
-              <li><strong>MIN</strong> — Minutes Played. Total on-field time across all games.</li>
-              <li><strong>G</strong> — Goals. Total goals scored (10 points each).</li>
-              <li><strong>A</strong> — Assists. Passes leading directly to a scored goal.</li>
-              <li><strong>PTS</strong> — Points. Goals + Assists.</li>
-              <li><strong>mTOT</strong> — Miss Total. mS + mAtt + mKO combined.</li>
-              <li><strong>S%</strong> — Scoring Percentage. Goals ÷ (Goals + Shots + Attempts + KOs).</li>
-              <li><strong>mS</strong> — Missed Shots. Thrown shots that did not result in a goal.</li>
-              <li><strong>mAtt</strong> — Missed Attempts. Drives or physical attacks on the hoops that did not result in a goal.</li>
-              <li><strong>mKO</strong> — Missed by Knockout. Scoring attempt ending because the player was knocked out before releasing the quadball on a shot or drive.</li>
-              <li><strong>TO</strong> — Turnovers. Loss of offensive possession without a shot attempt.</li>
-              <li><strong>CTRL%</strong> — Bludger Control %. Percentage of game time the player's team held dodgeball control while the player was on the field.</li>
-            </ul>
+          {tab === 'boxscore' || tab === 'extended' ? (<>
+            <p className="font-semibold">{tab === 'extended' ? 'Extended Box Score' : 'Box Score'} — Counting Stats</p>
+            {tab === 'boxscore' && <p className="opacity-75">Press + on Goals or Misses to show the breakdown by tag.</p>}
+            <BoxScoreHelpList className="list-disc pl-4 space-y-1 opacity-90" />
           </>) : tab === 'rates' ? (<>
             <p className="font-semibold">Rate Score — Per-Game &amp; Pace-Adjusted Rates</p>
             <ul className="list-disc pl-4 space-y-1 opacity-90">
@@ -330,10 +345,10 @@ export default function QuadballStatsView({
               <li><strong>GP</strong> — Games Played.</li>
               <li><strong>G</strong> — Total Goals scored by the team.</li>
               <li><strong>A</strong> — Total Assists recorded by the team.</li>
-              <li><strong>mS</strong> — Missed Shots.</li>
-              <li><strong>mAtt</strong> — Missed Attempts.</li>
-              <li><strong>mKO</strong> — Missed by Knockout. Scoring attempt ending because the player was knocked out before releasing the quadball on a shot or drive.</li>
-              <li><strong>mTOT</strong> — Miss Total. mS + mAtt + mKO combined.</li>
+              <li><strong>Ms</strong> — Misses, Shot. Thrown shots that did not score.</li>
+              <li><strong>Md</strong> — Misses, Drive. Drives that did not score.</li>
+              <li><strong>Mko</strong> — Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
+              <li><strong>M</strong> — Misses. Ms + Md + Mko combined.</li>
               <li><strong>TO</strong> — Turnovers.</li>
               <li><strong>G/G</strong> — Goals per Game.</li>
               <li><strong>A/G</strong> — Assists per Game.</li>
@@ -351,24 +366,20 @@ export default function QuadballStatsView({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
+              {isBox ? (
+                <BoxScoreHeader
+                  leading={rowSpan => leadingTh(rowSpan)}
+                  columns={boxColumns}
+                  expanded={boxExpanded}
+                  onToggle={tab === 'boxscore' ? toggleGroup : undefined}
+                  sortKey={sortKey} sortDir={sortDir} onSort={handleSort}
+                  split={useSplit}
+                  unavailable={boxUnavailable}
+                />
+              ) : (
               <tr className="border-b border-gray-100 bg-gray-50/80">
-                <th className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-slate-600 sticky left-0 bg-gray-50 z-10 min-w-[140px]">
-                  {tab === 'team' ? 'Team' : 'Player'}
-                </th>
-                {tab === 'boxscore' ? (<>
-                  <HeaderCell label="GP" sortKey="gamesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Games Played" />
-                  <HeaderCell label="MIN" sortKey="minutesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Minutes Played" />
-                  <HeaderCell label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals" />
-                  <HeaderCell label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Assists" />
-                  <HeaderCell label="PTS" sortKey="points" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Points (Goals + Assists)" />
-                  <HeaderCell label="mTOT" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Miss Total (mS + mAtt + mKO)" />
-                  <HeaderCell label="S%" sortKey="shotPct" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Scoring % (Goals / (Goals + Shots + Attempts + KOs))" />
-                  <HeaderCell label="mS" sortKey="shots" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed Shot (throws)" className={MISS_GROUP_START} />
-                  <HeaderCell label="mAtt" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed Attempt (drives/physical attacks)" className={MISS_GROUP_MID} />
-                  <HeaderCell label="mKO" sortKey="missKo" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed by Knockout" className={MISS_GROUP_END} />
-                  <HeaderCell label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Turnovers" />
-                  <HeaderCell label="CTRL%" sortKey="controlPctOnField" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Team Bludger Control % While On Field" />
-                </>) : tab === 'rates' ? (<>
+                {leadingTh()}
+                {tab === 'rates' ? (<>
                   <HeaderCell label="GP" sortKey="gamesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Games Played" />
                   <HeaderCell label="MIN" sortKey="minutesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Minutes Played" />
                   <HeaderCell label="MIN/G" sortKey="minutesPerGame" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Minutes per Game" />
@@ -409,10 +420,10 @@ export default function QuadballStatsView({
                   <HeaderCell label="GP" sortKey="gamesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Games Played" />
                   <HeaderCell label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals" />
                   <HeaderCell label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Assists" />
-                  <HeaderCell label="mS" sortKey="shots" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed Shot" className={MISS_GROUP_START} />
-                  <HeaderCell label="mAtt" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed Attempt" className={MISS_GROUP_MID} />
-                  <HeaderCell label="mKO" sortKey="missKo" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Missed by Knockout" className={MISS_GROUP_END} />
-                  <HeaderCell label="mTOT" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Miss Total (mS + mAtt + mKO)" />
+                  <HeaderCell label="Ms" sortKey="shots" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Shot" className={MISS_GROUP_START} />
+                  <HeaderCell label="Md" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Drive" className={MISS_GROUP_MID} />
+                  <HeaderCell label="Mko" sortKey="missKo" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged KO" className={MISS_GROUP_END} />
+                  <HeaderCell label="M" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses (Ms + Md + Mko)" />
                   <HeaderCell label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Turnovers" />
                   <HeaderCell label="G/G" sortKey="goalsPerGame" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals per Game" />
                   <HeaderCell label="A/G" sortKey="assistsPerGame" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Assists per Game" />
@@ -422,6 +433,7 @@ export default function QuadballStatsView({
                   <HeaderCell label="NET" sortKey="netRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Net Rating" />
                 </>)}
               </tr>
+              )}
             </thead>
             <tbody>
               {paged.length === 0 ? (
@@ -460,20 +472,13 @@ export default function QuadballStatsView({
                         )}
                       </div>
                     </td>
-                    {tab === 'boxscore' ? (<>
-                      <DataCell prop="gamesPlayed" />
-                      <DataCell prop="minutesPlayed" />
-                      <DataCell prop="goals" bold />
-                      <DataCell prop="assists" bold />
-                      <DataCell prop="points" bold />
-                      <DataCell prop="missTotal" />
-                      <DataCell prop="shotPct" fmt={v => `${v}%`} />
-                      <DataCell prop="shots" group="start" />
-                      <DataCell prop="attempts" group="mid" />
-                      <DataCell prop="missKo" group="end" />
-                      <DataCell prop="turnovers" />
-                      <DataCell prop="controlPctOnField" fmt={v => `${v}%`} />
-                    </>) : tab === 'rates' ? (<>
+                    {isBox ? boxColumns.map((col, i) => {
+                      const cls = groupClass(boxColumns, i);
+                      const muted = !!boxUnavailable?.has(col.key);
+                      return useSplit
+                        ? <SplitCell key={col.key} valWith={boxScoreValue(col, row._with, boxUnavailable)} valWithout={boxScoreValue(col, row._without, boxUnavailable)} bold={col.bold} className={cls} muted={muted} />
+                        : <Cell key={col.key} value={boxScoreValue(col, row, boxUnavailable)} bold={col.bold} className={cn(cls, muted && 'text-slate-300')} />;
+                    }) : tab === 'rates' ? (<>
                       <DataCell prop="gamesPlayed" />
                       <DataCell prop="minutesPlayed" />
                       <DataCell prop="minutesPerGame" />

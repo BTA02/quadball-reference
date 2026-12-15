@@ -5,7 +5,7 @@
  * Designed to be used with useMemo for zero-cost re-renders.
  */
 
-import { missBucket } from './eventTags';
+import { missBucket, eventTag } from './eventTags';
 import { isFullyCompleteWithSubs, isTeamComplete, type TeamCompletion } from './gameCompletion';
 
 // Re-declare minimal types to avoid circular imports
@@ -347,6 +347,10 @@ export interface AdvancedPlayerStats {
   attempts: number;
   missKo: number;
   missTotal: number;
+  // Goals split by tag (lib/eventTags.ts). Untagged = recorded before tags, or tag unknown.
+  shotGoals: number;
+  dunkGoals: number;
+  untaggedGoals: number;
   turnovers: number;
   fouls: number;
   points: number;
@@ -613,6 +617,9 @@ export function computeAdvancedStats(
     shots: number;
     attempts: number;
     missKo: number;
+    shotGoals: number;
+    dunkGoals: number;
+    untaggedGoals: number;
     turnovers: number;
     fouls: number;
     teamPossessions: number;
@@ -652,6 +659,9 @@ export function computeAdvancedStats(
         shots: 0,
         attempts: 0,
         missKo: 0,
+        shotGoals: 0,
+        dunkGoals: 0,
+        untaggedGoals: 0,
         turnovers: 0,
         fouls: 0,
         teamPossessions: 0,
@@ -1018,7 +1028,13 @@ export function computeAdvancedStats(
       const accum = getAccum(pid);
       // A Shot's tag picks its old bucket (Drive -> attempt, KO -> miss_ko); see lib/eventTags.ts.
       const t = missBucket(e) || ((e.type || '').toLowerCase());
-      if (t === 'goal') accum.goals++;
+      if (t === 'goal') {
+        accum.goals++;
+        const tag = eventTag(e);
+        if (tag === 'shot') accum.shotGoals++;
+        else if (tag === 'dunk') accum.dunkGoals++;
+        else accum.untaggedGoals++;
+      }
       else if (t === 'assist') accum.assists++;
       else if (t === 'shot') accum.shots++;
       else if (t === 'attempt') accum.attempts++;
@@ -1153,6 +1169,9 @@ export function computeAdvancedStats(
       attempts: accum.attempts, // Physical drives
       missKo: accum.missKo,     // Miss by KO
       missTotal: accum.shots + accum.attempts + accum.missKo,
+      shotGoals: accum.shotGoals,
+      dunkGoals: accum.dunkGoals,
+      untaggedGoals: accum.untaggedGoals,
       turnovers: accum.turnovers,
       fouls: accum.fouls,
       teamTurnoversOn: accum.teamTurnoversOn,
@@ -1215,6 +1234,10 @@ export interface ExtendedPlayerStats {
   attempts: number;
   missKo: number;
   missTotal: number;
+  // Goals split by tag (lib/eventTags.ts). Untagged = recorded before tags, or tag unknown.
+  shotGoals: number;
+  dunkGoals: number;
+  untaggedGoals: number;
   turnovers: number;
   fouls: number;
   points: number;
@@ -1542,6 +1565,9 @@ export function computeExtendedStats(
       attempts: a.attempts,
       missKo: a.missKo,
       missTotal: a.shots + a.attempts + a.missKo,
+      shotGoals: a.shotGoals,
+      dunkGoals: a.dunkGoals,
+      untaggedGoals: a.untaggedGoals,
       turnovers: a.turnovers,
       fouls: a.fouls,
       points,
@@ -1582,6 +1608,10 @@ export interface TeamQuadballStats {
   attempts: number;
   missKo: number;
   missTotal: number;
+  // Goals split by tag (lib/eventTags.ts). Untagged = recorded before tags, or tag unknown.
+  shotGoals: number;
+  dunkGoals: number;
+  untaggedGoals: number;
   turnovers: number;
   goalsAgainst: number;
   plusMinus: number;
@@ -1647,6 +1677,7 @@ export function computeTeamQuadballStats(
   // Aggregate: for team-level stats, we count raw events per team (not per player)
   const teamEventAccum = new Map<string, {
     goals: number; assists: number; shots: number; attempts: number; missKo: number; turnovers: number;
+    shotGoals: number; dunkGoals: number; untaggedGoals: number;
     emptyTurnovers: number;
     goalsAgainst: number; turnoversForced: number; oppEmptyTurnovers: number;
     shotsAgainst: number; attemptsAgainst: number;
@@ -1656,7 +1687,7 @@ export function computeTeamQuadballStats(
 
   const getTA = (tid: string) => {
     if (!teamEventAccum.has(tid)) {
-      teamEventAccum.set(tid, { goals: 0, assists: 0, shots: 0, attempts: 0, missKo: 0, turnovers: 0, emptyTurnovers: 0, goalsAgainst: 0, turnoversForced: 0, oppEmptyTurnovers: 0, shotsAgainst: 0, attemptsAgainst: 0, teamPoss: 0, oppPoss: 0, gameIds: new Set() });
+      teamEventAccum.set(tid, { goals: 0, assists: 0, shots: 0, attempts: 0, missKo: 0, turnovers: 0, shotGoals: 0, dunkGoals: 0, untaggedGoals: 0, emptyTurnovers: 0, goalsAgainst: 0, turnoversForced: 0, oppEmptyTurnovers: 0, shotsAgainst: 0, attemptsAgainst: 0, teamPoss: 0, oppPoss: 0, gameIds: new Set() });
     }
     return teamEventAccum.get(tid)!;
   };
@@ -1709,7 +1740,13 @@ export function computeTeamQuadballStats(
         const acc = getTA(e.teamId);
         acc.gameIds.add(g.id);
         
-        if (t === 'goal') acc.goals++;
+        if (t === 'goal') {
+          acc.goals++;
+          const tag = eventTag(e);
+          if (tag === 'shot') acc.shotGoals++;
+          else if (tag === 'dunk') acc.dunkGoals++;
+          else acc.untaggedGoals++;
+        }
         if (t === 'assist') acc.assists++;
         if (t === 'shot') acc.shots++;
         if (t === 'attempt') acc.attempts++;
@@ -1779,6 +1816,9 @@ export function computeTeamQuadballStats(
       attempts: acc.attempts,
       missKo: acc.missKo,
       missTotal: acc.shots + acc.attempts + acc.missKo,
+      shotGoals: acc.shotGoals,
+      dunkGoals: acc.dunkGoals,
+      untaggedGoals: acc.untaggedGoals,
       turnovers: acc.turnovers,
       shotPct: (acc.goals + acc.shots + acc.attempts + acc.missKo) > 0 ? Math.round((acc.goals / (acc.goals + acc.shots + acc.attempts + acc.missKo)) * 1000) / 10 : 0,
       goalsPerGame: gp > 0 ? Math.round((acc.goals / gp) * 100) / 100 : 0,

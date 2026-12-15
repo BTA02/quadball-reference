@@ -117,6 +117,7 @@ import SuggestionCard from './components/SuggestionCard';
 import SuggestEditForm from './components/SuggestEditForm';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import QuadballStatsView from './components/QuadballStatsView';
+import { BoxScoreHelpList } from './components/ui/BoxScore';
 import BeaterStatsView from './components/BeaterStatsView';
 import SeekerStatsView from './components/SeekerStatsView';
 import MatchMomentumView from './components/MatchMomentumView';
@@ -10901,19 +10902,7 @@ export default function App() {
               <div className="space-y-6">
                 <div>
                   <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Box Score — Counting Stats</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-16 inline-block">GP</strong> Games Played. Number of games with recorded minutes.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">MIN</strong> Minutes Played. Total on-field time across all games.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">G</strong> Goals. Total goals scored (10 points each).</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">A</strong> Assists. Passes leading directly to a scored goal.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mTOT</strong> Miss Total. mS + mAtt + mKO combined.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">S%</strong> Scoring Percentage. Goals ÷ (Goals + mS + mAtt + mKO).</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mS</strong> Missed Shots. Thrown shots that did not result in a goal.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mAtt</strong> Missed Attempts. Drives or physical attacks on the hoops that did not result in a goal.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mKO</strong> Missed by Knockout. Scoring attempt ending because the player was knocked out before releasing the quadball on a shot or drive.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers. Loss of offensive possession without a shot attempt.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">CTRL%</strong> Bludger Control %. Percentage of game time the player's team held dodgeball control while the player was on the field.</li>
-                  </ul>
+                  <BoxScoreHelpList className="space-y-3 text-sm text-gray-700" labelClassName="text-gray-900 w-16 inline-block" sep=" " />
                 </div>
 
                 <div>
@@ -10963,10 +10952,10 @@ export default function App() {
                   <ul className="space-y-3 text-sm text-gray-700">
                     <li><strong className="text-gray-900 w-16 inline-block">G</strong> Total Goals scored by the team.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">A</strong> Total Assists recorded by the team.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mS</strong> Missed Shots.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mAtt</strong> Missed Attempts.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mKO</strong> Missed by Knockout. Scoring attempt ending because the player was knocked out before releasing the quadball on a shot or drive.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">mTOT</strong> Miss Total. mS + mAtt + mKO combined.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">Ms</strong> Misses, Shot. Thrown shots that did not score.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">Md</strong> Misses, Drive. Drives that did not score.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">Mko</strong> Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Ms + Md + Mko combined.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers.</li>
                   </ul>
                 </div>

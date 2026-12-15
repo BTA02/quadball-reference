@@ -44,11 +44,11 @@ import {
   cn, SortDir, sortBy, SortHeader, Cell, SplitHeader, SplitCell,
   StatsTabSelector, StatsTabButton
 } from './ui/StatsTable';
+import {
+  BoxScoreHeader, visibleBoxScoreColumns, groupClass, boxScoreValue,
+  COLLAPSED, EXPANDED, type BoxScoreExpanded,
+} from './ui/BoxScore';
 
-// Tighter, grouped spacing for the mS / mAtt / mKO trio so they read as one wide "miss" column
-const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
-const MISS_GROUP_MID = 'px-1';
-const MISS_GROUP_END = 'pr-2 pl-1 border-r border-gray-200';
 
 export default function PlayerProfileView({
   players, events, games, seasons, teams, activePlayerId, initialSeasonId, leagues,
@@ -63,7 +63,9 @@ export default function PlayerProfileView({
   const leaguesList = leagues || [];
   const player = players.find(p => p.id === activePlayerId);
   const [positionTab, setPositionTab] = useState<'quadball' | 'dodgeball' | 'flag'>('quadball');
-  const [quadTab, setQuadTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
+  const [quadTab, setQuadTab] = useState<'boxscore' | 'extended' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
+  // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
+  const [boxExpanded, setBoxExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
   const [dodgeTab, setDodgeTab] = useState<'solo' | 'pairs'>('solo');
   const [pairSortKey, setPairSortKey] = useState('totalMinutes');
   const [pairSortDir, setPairSortDir] = useState<SortDir>('desc');
@@ -781,6 +783,7 @@ export default function PlayerProfileView({
             {positionTab === 'quadball' && (
               <StatsTabSelector>
                 <StatsTabButton isFirst active={quadTab === 'boxscore'} onClick={() => setQuadTab('boxscore')} label="Box Score" />
+                <StatsTabButton active={quadTab === 'extended'} onClick={() => setQuadTab('extended')} label="Extended Box Score" />
                 <StatsTabButton active={quadTab === 'rates'} onClick={() => setQuadTab('rates')} label="Rate Score" />
                 <StatsTabButton active={quadTab === 'plusminus'} onClick={() => setQuadTab('plusminus')} label="Plus/Minus" />
                 <StatsTabButton active={quadTab === 'advanced'} onClick={() => setQuadTab('advanced')} label="Advanced" />
@@ -800,21 +803,17 @@ export default function PlayerProfileView({
             ) : (
               <table className="w-full border-collapse">
                 <thead>
+                  {quadTab === 'boxscore' || quadTab === 'extended' ? (
+                    <BoxScoreHeader
+                      leading={rowSpan => <th rowSpan={rowSpan} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-400 sticky left-0 bg-gray-50 z-10 w-48 border-b border-gray-100">Player</th>}
+                      columns={visibleBoxScoreColumns(quadTab === 'extended' ? EXPANDED : boxExpanded)}
+                      expanded={quadTab === 'extended' ? EXPANDED : boxExpanded}
+                      onToggle={quadTab === 'boxscore' ? g => setBoxExpanded(prev => ({ ...prev, [g]: !prev[g] })) : undefined}
+                    />
+                  ) : (
                   <tr className="border-b border-gray-100 bg-gray-50/80">
                     <th className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-400 sticky left-0 bg-gray-50 z-10 w-48">Player</th>
-                    {quadTab === 'boxscore' ? (<>
-                      <QuadHeaderCell label="GP" sortKey="gamesPlayed" tooltip="Games Played" />
-                      <QuadHeaderCell label="MIN" sortKey="minutesPlayed" tooltip="Minutes Played" />
-                      <QuadHeaderCell label="G" sortKey="goals" tooltip="Goals" />
-                      <QuadHeaderCell label="A" sortKey="assists" tooltip="Assists" />
-                      <QuadHeaderCell label="mTOT" sortKey="missTotal" tooltip="Miss Total (mS + mAtt + mKO)" />
-                      <QuadHeaderCell label="S%" sortKey="shotPct" tooltip="Scoring % (Goals / (Goals + Shots + Attempts + KOs))" />
-                      <QuadHeaderCell label="mS" sortKey="shots" tooltip="Missed Shot (throws)" className={MISS_GROUP_START} />
-                      <QuadHeaderCell label="mAtt" sortKey="attempts" tooltip="Missed Attempt (drives/physical attacks)" className={MISS_GROUP_MID} />
-                      <QuadHeaderCell label="mKO" sortKey="missKo" tooltip="Missed by Knockout" className={MISS_GROUP_END} />
-                      <QuadHeaderCell label="TO" sortKey="turnovers" tooltip="Turnovers" />
-                      <QuadHeaderCell label="CTRL%" sortKey="controlPctOnField" tooltip="Team Bludger Control % While On Field" />
-                    </>) : quadTab === 'rates' ? (<>
+                    {quadTab === 'rates' ? (<>
                       <QuadHeaderCell label="GP" sortKey="gamesPlayed" tooltip="Games Played" />
                       <QuadHeaderCell label="MIN" sortKey="minutesPlayed" tooltip="Minutes Played" />
                       <QuadHeaderCell label="G/G" sortKey="goalsPerGame" tooltip="Goals per Game" />
@@ -848,25 +847,17 @@ export default function PlayerProfileView({
                       <QuadHeaderCell label="REL +:−" sortKey="relPlusMinusRatio" tooltip="Relative Value (Your +:− Ratio vs. your team's when you are off)" />
                     </>)}
                   </tr>
+                  )}
                 </thead>
                 <tbody>
                   <tr className="border-b border-gray-50 hover:bg-gray-50/30 transition-colors">
                     <td className="px-2 py-1.5 sticky left-0 bg-white z-10 font-bold text-gray-900 text-xs truncate">
                       {player.firstName} {player.lastName}
                     </td>
-                    {quadTab === 'boxscore' ? (<>
-                      <Cell value={quadStats.gamesPlayed} />
-                      <Cell value={quadStats.minutesPlayed} />
-                      <Cell value={quadStats.goals} bold />
-                      <Cell value={quadStats.assists} bold />
-                      <Cell value={quadStats.missTotal} />
-                      <Cell value={`${quadStats.shotPct}%`} />
-                      <Cell value={quadStats.shots} className={MISS_GROUP_START} />
-                      <Cell value={quadStats.attempts} className={MISS_GROUP_MID} />
-                      <Cell value={quadStats.missKo} className={MISS_GROUP_END} />
-                      <Cell value={quadStats.turnovers} />
-                      <Cell value={`${quadStats.controlPctOnField}%`} />
-                    </>) : quadTab === 'rates' ? (<>
+                    {quadTab === 'boxscore' || quadTab === 'extended' ? (() => {
+                      const cols = visibleBoxScoreColumns(quadTab === 'extended' ? EXPANDED : boxExpanded);
+                      return cols.map((col, i) => <Cell key={col.key} value={boxScoreValue(col, quadStats)} bold={col.bold} className={groupClass(cols, i)} />);
+                    })() : quadTab === 'rates' ? (<>
                       <Cell value={quadStats.gamesPlayed} />
                       <Cell value={quadStats.minutesPlayed} />
                       <Cell value={quadStats.goalsPerGame} />
