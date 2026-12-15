@@ -18,6 +18,8 @@ const EVENT_CONFIG: Record<string, { label: string; icon: React.ReactNode; color
   goal: { label: 'Goal', icon: <Trophy className="w-4 h-4" />, color: 'bg-green-500' },
   assist: { label: 'Assist', icon: <User className="w-4 h-4" />, color: 'bg-blue-500' },
   shot: { label: 'Shot', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
+  attempt: { label: 'Shot · Drive', icon: <Target className="w-4 h-4" />, color: 'bg-violet-500' },
+  miss_ko: { label: 'Shot · KO', icon: <Target className="w-4 h-4" />, color: 'bg-fuchsia-600' },
   gamestart: { label: 'Game Start', icon: <Play className="w-4 h-4" />, color: 'bg-red-600' },
   gamepause: { label: 'Game Pause', icon: <Pause className="w-4 h-4" />, color: 'bg-gray-500' },
   // gameResume removed, unified into gameStart

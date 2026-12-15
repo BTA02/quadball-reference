@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { ChevronLeft } from 'lucide-react';
+import { emptySplit, addToSplit, formatMadeTaken, type ShotTypeSplit } from '../lib/eventTags';
 import { computeAdvancedStats, computeBeaterPairStats, computeBeaterSoloStats, computeGameClockIntervals, getGameSecondsInWindow } from '../lib/statsComputations';
 
 interface Player { id: string; firstName: string; lastName: string; preferredName?: string; nickname?: string; [k: string]: any; }
@@ -57,7 +58,26 @@ export default function GameBoxScoreView({
     });
     
     const activePairs = pairs.filter(p => p.totalMinutes > 0);
-    
+
+    // Shot vs drive split per player, straight from this game's events: goals by their tag,
+    // shots by their tag (legacy attempts read as Drive), see lib/eventTags.ts. Untagged goals
+    // and KO shots count in neither column.
+    const splits = new Map<string, ShotTypeSplit>();
+    for (const e of gEvents) {
+      if (!e.playerId) continue;
+      if (!splits.has(e.playerId)) splits.set(e.playerId, emptySplit());
+      addToSplit(splits.get(e.playerId)!, e);
+    }
+    for (const s of activeStats as any[]) {
+      const sp = splits.get(s.playerId) || emptySplit();
+      s.shotGoals = sp.shotGoals;
+      s.shotTaken = sp.shotGoals + sp.shotMisses;
+      s.shotMadeTaken = formatMadeTaken(sp.shotGoals, sp.shotMisses);
+      s.driveGoals = sp.driveGoals;
+      s.driveTaken = sp.driveGoals + sp.driveMisses;
+      s.driveMadeTaken = formatMadeTaken(sp.driveGoals, sp.driveMisses);
+    }
+
     const hStats = sortBy(activeStats.filter(s => (s as any).teamId === game.homeTeamId), sortKeyHome, sortDirHome);
     const aStats = sortBy(activeStats.filter(s => (s as any).teamId === game.awayTeamId), sortKeyAway, sortDirAway);
 
@@ -134,6 +154,8 @@ export default function GameBoxScoreView({
       <SortHeader label="MIN" sortKey="minutesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="S" sortKey="shots" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Total Attempts" />
       <SortHeader label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
+      <SortHeader label="SHOT" sortKey="shotGoals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Shooting goals / shooting chances (goals tagged Shot + Shots tagged Shot)" />
+      <SortHeader label="DRIVE" sortKey="driveGoals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Driving goals / driving chances (goals tagged Drive + Shots tagged Drive)" />
       <SortHeader label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="PTS" sortKey="points" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
@@ -154,6 +176,8 @@ export default function GameBoxScoreView({
       <Cell value={row.minutesPlayed} />
       <Cell value={row.shots} />
       <Cell value={row.goals} />
+      <Cell value={row.shotMadeTaken} />
+      <Cell value={row.driveMadeTaken} />
       <Cell value={row.assists} />
       <Cell value={row.points} />
       <Cell value={row.turnovers} />

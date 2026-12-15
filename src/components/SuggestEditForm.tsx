@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, MessageSquarePlus, Ban, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { EventType, GameEvent, PositionType } from '../App';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, TAG_LABELS, isTaggedType, toTagged } from '../lib/eventTags';
 import { SuggestablePatch, TYPE_LABELS, POSITION_LABELS, DeleteReason, DELETE_REASON_LABELS } from '../lib/suggestions';
 
 interface TeamLike { id: string; name: string; nickname?: string; }
@@ -23,7 +24,8 @@ interface SuggestEditFormProps {
   onCancel: () => void;
 }
 
-const EVENT_TYPES = Object.keys(TYPE_LABELS) as EventType[];
+// 'attempt' and 'miss_ko' are legacy; they are suggested as a Shot tagged Drive / KO.
+const EVENT_TYPES = (Object.keys(TYPE_LABELS) as EventType[]).filter(t => t !== 'attempt' && t !== 'miss_ko');
 const POSITIONS = Object.keys(POSITION_LABELS) as PositionType[];
 const DELETE_REASONS = Object.keys(DELETE_REASON_LABELS) as DeleteReason[];
 
@@ -33,7 +35,10 @@ const labelClass = "text-[10px] uppercase font-bold text-gray-400";
 export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam, homePlayers, awayPlayers, initialVideoTime, onSubmitEdit, onSubmitDelete, onSubmitAdd, onCancel }: SuggestEditFormProps) {
   const teams = [homeTeam, awayTeam].filter((t): t is TeamLike => !!t);
 
-  const [type, setType] = useState<EventType | ''>(targetEvent?.type || '');
+  // The target is shown converted (a legacy attempt opens as Shot · Drive); see lib/eventTags.ts.
+  const original = targetEvent ? toTagged(targetEvent) : null;
+  const [type, setType] = useState<EventType | ''>((original?.type as EventType) || '');
+  const [tag, setTag] = useState<EventTag | ''>(original?.specificEventType || '');
   const [teamId, setTeamId] = useState(targetEvent?.teamId || '');
   const [playerId, setPlayerId] = useState(targetEvent?.playerId || '');
   const [position, setPosition] = useState<PositionType | ''>(targetEvent?.position || '');
@@ -63,6 +68,11 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
   const showColor = type === 'card';
   const showPosition = type === 'sub_in' || type === 'sub_out';
+  // Shot: Shot / Drive / KO, required. Goal: Shot / Drive, optional.
+  const showTag = isTaggedType(type);
+  const tagOptions: EventTag[] = type === 'shot' ? SHOT_TAGS : GOAL_TAGS;
+  const effectiveTag: EventTag | null = showTag && tag && tagOptions.includes(tag) ? tag : null;
+  const tagMissing = type === 'shot' && !effectiveTag;
   const title = mode === 'delete' ? 'Suggest removal' : mode === 'add' ? 'Suggest a missing event' : 'Suggest a fix';
   const Icon = mode === 'delete' ? Ban : mode === 'add' ? Plus : MessageSquarePlus;
 
@@ -75,8 +85,15 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
       return;
     }
 
+    if (tagMissing) return; // the tag picker is highlighted
     const patch: SuggestablePatch = {};
     if (type) patch.type = type;
+    patch.specificEventType = effectiveTag;
+    // A legacy event left as it was keeps its stored type, so only real changes show as a diff.
+    if (targetEvent && original && type === original.type && effectiveTag === original.specificEventType) {
+      patch.type = targetEvent.type;
+      patch.specificEventType = targetEvent.specificEventType ?? null;
+    }
     patch.videoTime = Math.round(Number(videoTime)) || 0;
     patch.teamId = teamId || null;
     patch.playerId = playerId || null;
@@ -178,6 +195,27 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
                   <option value="">—</option>
                   {POSITIONS.map(p => <option key={p} value={p}>{POSITION_LABELS[p]}</option>)}
                 </select>
+              </div>
+            )}
+
+            {showTag && (
+              <div className="space-y-1">
+                <label className={labelClass}>{type === 'shot' ? 'Tag (required)' : 'Tag (optional)'}</label>
+                <div className={cn('flex gap-2 rounded-lg', tagMissing && 'ring-2 ring-amber-400 ring-offset-1')}>
+                  {tagOptions.map(t => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTag(prev => (prev === t && type !== 'shot' ? '' : t))}
+                      className={cn(
+                        'flex-1 py-1.5 rounded-lg text-xs font-bold border transition-all',
+                        effectiveTag === t ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600 hover:border-gray-400',
+                      )}
+                    >
+                      {TAG_LABELS[t]}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 

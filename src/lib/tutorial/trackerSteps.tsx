@@ -170,8 +170,8 @@ export const TRACKER_STEPS: TutorialStep[] = [
     title: 'Log what just happened',
     body: (
       <p>
-        Click an action and it's stamped at the current video time. Goals, shots, misses and
-        turnovers go in the top row; the clock events below mark the start, stops and end of play.
+        Click an action and it's stamped at the current video time. Goals, shots and
+        turnovers go in the top row (a shot then gets its Shot, Drive or KO tag); the clock events below mark the start, stops and end of play.
       </p>
     ),
   },

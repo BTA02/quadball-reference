@@ -5,14 +5,15 @@
 // snapshot of what those fields held at suggest time, so an accept can detect drift and a
 // diff can render as a clean before/after without needing the whole event.
 import type { EventType, GameEvent, PositionType } from '../App';
+import { TAG_LABELS, type EventTag } from './eventTags';
 
 /** The only fields a suggestion may ever touch. Never `id`, `userId`, or vote fields. */
 export type SuggestablePatch = Partial<Pick<GameEvent,
-  'type' | 'videoTime' | 'playerId' | 'subPlayerId' | 'teamId' | 'position' | 'color' | 'relatedEventId'
+  'type' | 'videoTime' | 'playerId' | 'subPlayerId' | 'teamId' | 'position' | 'color' | 'relatedEventId' | 'specificEventType'
 >>;
 
 export const SUGGESTABLE_KEYS: (keyof SuggestablePatch)[] = [
-  'type', 'videoTime', 'playerId', 'subPlayerId', 'teamId', 'position', 'color', 'relatedEventId',
+  'type', 'videoTime', 'playerId', 'subPlayerId', 'teamId', 'position', 'color', 'relatedEventId', 'specificEventType',
 ];
 
 export type SuggestionKind = 'edit' | 'delete' | 'add';
@@ -109,7 +110,7 @@ export function applyPatch(event: GameEvent, patch: SuggestablePatch): GameEvent
 }
 
 export const TYPE_LABELS: Partial<Record<EventType, string>> = {
-  goal: 'Goal', assist: 'Assist', shot: 'Shot', attempt: 'Attempt', miss_ko: 'Miss (KO)',
+  goal: 'Goal', assist: 'Assist', shot: 'Shot', attempt: 'Shot · Drive (old)', miss_ko: 'Shot · KO (old)',
   foul: 'Foul', card: 'Card', sub_in: 'Sub In', sub_out: 'Sub Out',
   control_change: 'Control Change', turnover: 'Turnover', flag_released: 'Flag Released',
   flag_catch: 'Flag Catch', control_start: 'Control Start', quadball_start: 'Quadball Start',
@@ -139,6 +140,7 @@ export function describeFieldValue(key: keyof SuggestablePatch, value: unknown, 
       return `${m}:${String(s).padStart(2, '0')}`;
     }
     case 'color': return String(value);
+    case 'specificEventType': return TAG_LABELS[value as EventTag] || String(value);
     default: return String(value);
   }
 }
@@ -153,6 +155,7 @@ export function fieldLabel(key: keyof SuggestablePatch): string {
     case 'position': return 'Position';
     case 'color': return 'Card Color';
     case 'relatedEventId': return 'Related Event';
+    case 'specificEventType': return 'Tag';
     default: return key;
   }
 }
