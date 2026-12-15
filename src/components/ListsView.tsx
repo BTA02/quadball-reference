@@ -30,7 +30,7 @@ interface ListsViewProps {
   teams: Team[];
   games: Game[];
   seasons: Season[];
-  statsFilter?: 'public' | 'full';
+  statsFilter?: 'all' | 'public' | 'full';
   /**
    * Players who opted out of the public stat pages. They are dropped from the lists after
    * the archetypes are classified and ranked, so the z-score baselines every other player is

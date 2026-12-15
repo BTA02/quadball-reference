@@ -37,7 +37,7 @@ interface BeaterStatsViewProps {
   teams: Team[];
   games: Game[];
   seasons: Season[];
-  statsFilter?: 'public' | 'full';
+  statsFilter?: 'all' | 'public' | 'full';
   teamIds?: string[];
   search?: string;
   minGames?: number;
@@ -93,7 +93,7 @@ export default function BeaterStatsView({
   
   const filteredSeasons = useMemo(() => {
     let sArr = [...seasons];
-    if (statsFilter === 'public') {
+    if (statsFilter !== 'full') {
       sArr = sArr.filter(sea => {
         const yearMatch = sea.name.match(/\d{4}/);
         return yearMatch ? parseInt(yearMatch[0]) > 2020 : true;
@@ -103,7 +103,7 @@ export default function BeaterStatsView({
   }, [seasons, statsFilter]);
 
   const filteredTeams = useMemo(() => {
-    if (statsFilter !== 'public') return teams;
+    if (statsFilter === 'full') return teams;
     const seasonIdsAfter2020 = new Set(filteredSeasons.map(s => s.id));
     const teamsWithGamesAfter2020 = new Set<string>();
     games.forEach(g => {
@@ -122,7 +122,8 @@ export default function BeaterStatsView({
     teamIds: teamFilterIds.length > 0 ? teamFilterIds : undefined,
     controlFilter: bludgerControlMode === 'all' ? undefined : undefined,
     flagFilter: flagFilter === 'all' ? undefined : flagFilter,
-    skipRapm: false
+    skipRapm: false,
+    includeIncomplete: statsFilter === 'all'
   }), [teamFilterIds, bludgerControlMode, flagFilter, statsFilter]);
 
   const soloStats = useMemo(() => computeBeaterSoloStats(events, players, games, filters), [events, players, games, filters]);
