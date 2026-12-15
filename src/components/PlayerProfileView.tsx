@@ -46,7 +46,7 @@ import {
 } from './ui/StatsTable';
 import {
   BoxScoreHeader, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  COLLAPSED, EXPANDED, type BoxScoreExpanded,
+  COLLAPSED, type BoxScoreExpanded,
 } from './ui/BoxScore';
 
 
@@ -63,7 +63,7 @@ export default function PlayerProfileView({
   const leaguesList = leagues || [];
   const player = players.find(p => p.id === activePlayerId);
   const [positionTab, setPositionTab] = useState<'quadball' | 'dodgeball' | 'flag'>('quadball');
-  const [quadTab, setQuadTab] = useState<'boxscore' | 'extended' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
+  const [quadTab, setQuadTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
   // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
   const [boxExpanded, setBoxExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
   const [dodgeTab, setDodgeTab] = useState<'solo' | 'pairs'>('solo');
@@ -783,7 +783,6 @@ export default function PlayerProfileView({
             {positionTab === 'quadball' && (
               <StatsTabSelector>
                 <StatsTabButton isFirst active={quadTab === 'boxscore'} onClick={() => setQuadTab('boxscore')} label="Box Score" />
-                <StatsTabButton active={quadTab === 'extended'} onClick={() => setQuadTab('extended')} label="Extended Box Score" />
                 <StatsTabButton active={quadTab === 'rates'} onClick={() => setQuadTab('rates')} label="Rate Score" />
                 <StatsTabButton active={quadTab === 'plusminus'} onClick={() => setQuadTab('plusminus')} label="Plus/Minus" />
                 <StatsTabButton active={quadTab === 'advanced'} onClick={() => setQuadTab('advanced')} label="Advanced" />
@@ -803,12 +802,12 @@ export default function PlayerProfileView({
             ) : (
               <table className="w-full border-collapse">
                 <thead>
-                  {quadTab === 'boxscore' || quadTab === 'extended' ? (
+                  {quadTab === 'boxscore' ? (
                     <BoxScoreHeader
                       leading={rowSpan => <th rowSpan={rowSpan} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-400 sticky left-0 bg-gray-50 z-10 w-48 border-b border-gray-100">Player</th>}
-                      columns={visibleBoxScoreColumns(quadTab === 'extended' ? EXPANDED : boxExpanded)}
-                      expanded={quadTab === 'extended' ? EXPANDED : boxExpanded}
-                      onToggle={quadTab === 'boxscore' ? g => setBoxExpanded(prev => ({ ...prev, [g]: !prev[g] })) : undefined}
+                      columns={visibleBoxScoreColumns(boxExpanded)}
+                      expanded={boxExpanded}
+                      onToggle={g => setBoxExpanded(prev => ({ ...prev, [g]: !prev[g] }))}
                     />
                   ) : (
                   <tr className="border-b border-gray-100 bg-gray-50/80">
@@ -854,8 +853,8 @@ export default function PlayerProfileView({
                     <td className="px-2 py-1.5 sticky left-0 bg-white z-10 font-bold text-gray-900 text-xs truncate">
                       {player.firstName} {player.lastName}
                     </td>
-                    {quadTab === 'boxscore' || quadTab === 'extended' ? (() => {
-                      const cols = visibleBoxScoreColumns(quadTab === 'extended' ? EXPANDED : boxExpanded);
+                    {quadTab === 'boxscore' ? (() => {
+                      const cols = visibleBoxScoreColumns(boxExpanded);
                       return cols.map((col, i) => <Cell key={col.key} value={boxScoreValue(col, quadStats)} bold={col.bold} className={groupClass(cols, i)} />);
                     })() : quadTab === 'rates' ? (<>
                       <Cell value={quadStats.gamesPlayed} />

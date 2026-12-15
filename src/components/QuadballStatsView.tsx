@@ -26,7 +26,7 @@ import {
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
 import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  groupSummaryKey, isDetailKey, COLLAPSED, EXPANDED, type BoxScoreExpanded, type BoxScoreGroupId,
+  groupSummaryKey, isDetailKey, COLLAPSED, type BoxScoreExpanded, type BoxScoreGroupId,
 } from './ui/BoxScore';
 import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
 
@@ -73,7 +73,7 @@ export default function QuadballStatsView({
   hiddenPlayerIds = EMPTY_HIDDEN,
   onPlayerSelect, onTeamSelect, leadersOnly = false, onShowInfo
 }: QuadballStatsViewProps) {
-  const [tab, setTab] = useState<'boxscore' | 'extended' | 'rates' | 'advanced' | 'plusminus' | 'team'>('boxscore');
+  const [tab, setTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus' | 'team'>('boxscore');
   // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
   const [expanded, setExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
   const [page, setPage] = useState(1);
@@ -248,10 +248,9 @@ export default function QuadballStatsView({
       {tab === 'team' ? 'Team' : 'Player'}
     </th>
   );
-  // Box Score and Extended Box Score are the same columns (ui/BoxScore.tsx): the Extended tab
-  // just has every group open.
-  const isBox = tab === 'boxscore' || tab === 'extended';
-  const boxExpanded = tab === 'extended' ? EXPANDED : expanded;
+  // Box Score columns come from ui/BoxScore.tsx; `expanded` says which groups show their breakdown.
+  const isBox = tab === 'boxscore';
+  const boxExpanded = expanded;
   const boxColumns = visibleBoxScoreColumns(boxExpanded);
   const boxUnavailable = useSplit ? UNAVAILABLE_IN_SPLIT : undefined;
   return (
@@ -274,7 +273,6 @@ export default function QuadballStatsView({
         <div className="flex items-center gap-2">
           <StatsTabSelector>
             <StatsTabButton isFirst active={tab === 'boxscore'} onClick={() => { setTab('boxscore'); resetSortTo('goals'); }} label="Box Score" />
-            <StatsTabButton active={tab === 'extended'} onClick={() => { setTab('extended'); resetSortTo('goals'); }} label="Extended Box Score" />
             <StatsTabButton active={tab === 'rates'} onClick={() => { setTab('rates'); resetSortTo('goalsPerGame'); }} label="Rate Score" />
             <StatsTabButton active={tab === 'plusminus'} onClick={() => { setTab('plusminus'); resetSortTo('plusMinus'); }} label="Plus/Minus" />
             <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" />
@@ -289,9 +287,9 @@ export default function QuadballStatsView({
       {/* Help Panel — contextual per tab */}
       {showHelp && (
         <div className="bg-red-50 border border-red-100 rounded-lg p-3 text-xs text-red-900 space-y-2">
-          {tab === 'boxscore' || tab === 'extended' ? (<>
-            <p className="font-semibold">{tab === 'extended' ? 'Extended Box Score' : 'Box Score'} — Counting Stats</p>
-            {tab === 'boxscore' && <p className="opacity-75">Press + on Goals or Misses to show the breakdown by tag.</p>}
+          {tab === 'boxscore' ? (<>
+            <p className="font-semibold">Box Score — Counting Stats</p>
+            <p className="opacity-75">Press + on Goals or Misses to show the breakdown by tag.</p>
             <BoxScoreHelpList className="list-disc pl-4 space-y-1 opacity-90" />
           </>) : tab === 'rates' ? (<>
             <p className="font-semibold">Rate Score — Per-Game &amp; Pace-Adjusted Rates</p>
@@ -371,7 +369,7 @@ export default function QuadballStatsView({
                   leading={rowSpan => leadingTh(rowSpan)}
                   columns={boxColumns}
                   expanded={boxExpanded}
-                  onToggle={tab === 'boxscore' ? toggleGroup : undefined}
+                  onToggle={toggleGroup}
                   sortKey={sortKey} sortDir={sortDir} onSort={handleSort}
                   split={useSplit}
                   unavailable={boxUnavailable}

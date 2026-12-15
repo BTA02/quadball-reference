@@ -1,8 +1,7 @@
 // The quadball Box Score, defined once.
 //
 // Every page that shows a player's (or team's) Box Score reads its columns from here, so a new
-// stat added to BOX_SCORE_COLUMNS shows up on the Stats page, the Extended Box Score tab and the
-// player profile at once, with the same label, tooltip and help text.
+// stat added to BOX_SCORE_COLUMNS shows up on the Stats page and the player profile at once, with the same label, tooltip and help text.
 //
 // Columns can belong to a group (Goals, Misses). A group shows its summary column (G, M) and,
 // when expanded, its breakdown columns (Gs, Gd, ...), under a shared group header.
@@ -57,7 +56,6 @@ export const BOX_SCORE_COLUMNS: BoxScoreColumn[] = [
 
 export type BoxScoreExpanded = Record<BoxScoreGroupId, boolean>;
 export const COLLAPSED: BoxScoreExpanded = { goals: false, misses: false };
-export const EXPANDED: BoxScoreExpanded = { goals: true, misses: true };
 
 export function visibleBoxScoreColumns(expanded: BoxScoreExpanded): BoxScoreColumn[] {
   return BOX_SCORE_COLUMNS.filter(c => !c.detail || (c.group && expanded[c.group]));
@@ -101,7 +99,7 @@ export const UNAVAILABLE_NOTE = 'Not available on this page';
  * The two header rows of a Box Score: group headers on top (Goals [+], Misses [+]),
  * column labels under them. Ungrouped columns span both rows.
  * `leading` renders the left-hand cells (Player / Team / Event) with the rowSpan given.
- * Leave `onToggle` out for a table whose groups can't be toggled (the Extended tab).
+ * Leave `onToggle` out for a table whose groups can't be toggled.
  */
 export function BoxScoreHeader({
   leading, columns, expanded, onToggle, sortKey = '', sortDir = 'desc', onSort, split = false, unavailable,
