@@ -138,7 +138,7 @@ import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
-import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, toTagged, taggedLabel, eventTag } from './lib/eventTags';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { TagPill } from './components/ui/TagPill';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
@@ -9818,11 +9818,11 @@ export default function App() {
                                         // draft's type away from sub_in must drop whatever position it was
                                         // carrying, or a later sub_out submitted from this same row would
                                         // silently inherit it (see the note in handleSaveDraftEvent).
-                                        // A tag only carries over where it still means something (goal <-> shot
-                                        // share Shot / Drive); switching to Shot otherwise asks for its tag.
+                                        // A tag only carries over where the new type takes it (goal and miss share
+                                        // Shot); switching to a miss otherwise asks for its tag.
                                         setDraftEvents(prev => prev.map(d => {
                                           if (d.id !== draft.id) return d;
-                                          const keepTag = isTaggedType(newType) && !!d.specificEventType && (newType === 'shot' || d.specificEventType !== 'ko');
+                                          const keepTag = !!d.specificEventType && tagsFor(newType).includes(d.specificEventType);
                                           return {
                                             ...d,
                                             type: newType,
@@ -9983,7 +9983,7 @@ export default function App() {
                                     {isTaggedType(draft.type) && (() => {
                                       // Tags as pills: unselected ones are outlined, click to add. One tag at a time
                                       // for now, so adding one drops the other; click a selected one to remove it.
-                                      // A Miss needs a tag (Shot / Drive / KO) before it saves; a goal's is optional.
+                                      // A Miss needs a tag (Shot / Drive / KO) before it saves; a goal's (Shot / Dunk) is optional.
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
