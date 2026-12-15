@@ -138,6 +138,7 @@ import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
+import { type ShotType, SHOT_TYPES, SHOT_TYPE_LABELS, isTaggableType, getShotType, missTypeFor } from './lib/shotType';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
 // --- Types ---
@@ -146,12 +147,8 @@ export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'ga
 
 export type PositionType = 'chaser' | 'keeper' | 'beater' | 'seeker';
 
-/**
- * How a goal went in, stored on the goal event itself (like a card's colour), not as an
- * event of its own. It pairs each goal with its kind of miss: a shooting goal with `shot`
- * (missed shot), a dunking goal with `attempt` (missed attempt). `miss_ko` can be either.
- */
-export type GoalType = 'shot' | 'dunk';
+// Shot vs dunk tag on goals and KO misses; see lib/shotType.ts for the model and converter.
+export type { ShotType };
 
 type PlayerGender = 'M' | 'W' | 'NB';
 
@@ -291,7 +288,7 @@ export interface GameEvent {
   teamId?: string; // The ID of the team if the event is team-based
   position?: PositionType; // For substitutions: the position being filled
   color?: string | null; // For cards: blue, yellow, red
-  goalType?: GoalType | null; // For goals: how it went in. Null/absent = not tagged.
+  shotType?: ShotType | null; // For goals and KO misses: shot or dunk. Null/absent = not tagged. Read via getShotType().
 }
 
 export interface DraftEvent {
@@ -306,7 +303,7 @@ export interface DraftEvent {
   position?: PositionType | null;
   subPlayerId?: string | null;
   color?: string | null;
-  goalType?: GoalType | null;
+  shotType?: ShotType | null;
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
 }
@@ -7022,7 +7019,7 @@ export default function App() {
     providedVideoTime?: number,
     providedGameTime?: number,
     color?: string | null,
-    goalType?: GoalType | null
+    shotType?: ShotType | null
   ) => {
     if (!user || !currentVideo || (!player && providedVideoTime === undefined)) return;
 
@@ -7051,7 +7048,7 @@ export default function App() {
         relatedEventId: relatedEventId || null,
         position: position || null,
         color: color || null,
-        ...(type === 'goal' && goalType ? { goalType } : {})
+        ...(isTaggableType(type) && shotType ? { shotType } : {})
       };
 
       const gameEventsRef = doc(db, 'gameEvents', currentVideo.gameId);
@@ -7299,7 +7296,7 @@ export default function App() {
       position: (exactDbEvent.position as PositionType) || null,
       subPlayerId: exactDbEvent.subPlayerId || null,
       color: exactDbEvent.color || null,
-      goalType: exactDbEvent.goalType || null,
+      shotType: exactDbEvent.shotType || null,
       editingEventId: exactDbEvent.id,
     };
 
@@ -7401,7 +7398,7 @@ export default function App() {
           playerId: draft.playerId || null,
           position: draft.type === 'sub_out' ? null : (draft.position || null),
           color: draft.color || null,
-          goalType: draft.type === 'goal' ? (draft.goalType || null) : null,
+          shotType: isTaggableType(draft.type) ? (draft.shotType || null) : null,
         } as GameEvent));
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
@@ -7497,7 +7494,7 @@ export default function App() {
       draft.videoTime,
       draft.gameTime,
       draft.color || null,
-      draft.goalType || null
+      draft.shotType || null
     ).then((primaryEventId) => {
       // The row left the queue optimistically; a rejected write has to put it back.
       if (!primaryEventId) {
@@ -9291,7 +9288,7 @@ export default function App() {
                         const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" />, color: 'bg-neutral-500' };
                         const openSuggestionsForEvent = suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
                         const subOutPosition = evt.type === 'sub_out' ? resolveSubOutPosition(evt) : null;
-                        const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (evt.type === 'goal' && evt.goalType) ? (evt.goalType === 'dunk' ? 'Goal (Dunk)' : 'Goal (Shot)') : cfg.label;
+                        const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (isTaggableType(evt.type) && getShotType(evt)) ? `${cfg.label} · ${SHOT_TYPE_LABELS[getShotType(evt)!]}` : cfg.label;
                         const cardIconColor = evt.type === 'card' && evt.color
                           ? (evt.color === 'blue' ? 'bg-blue-500' : evt.color === 'yellow' ? 'bg-yellow-400' : evt.color === 'red' ? 'bg-red-500' : cfg.color)
                           : cfg.color;
@@ -9948,23 +9945,32 @@ export default function App() {
                                       </div>
                                     )}
 
-                                    {draft.type === 'goal' && (
-                                      <div className="col-span-2 flex rounded-lg overflow-hidden border border-emerald-200 mt-1" title="Optional: how the goal went in. Click again to clear.">
-                                        {(['shot', 'dunk'] as GoalType[]).map(gt => (
-                                          <button
-                                            key={gt}
-                                            type="button"
-                                            onClick={() => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, goalType: d.goalType === gt ? null : gt } : d))}
-                                            className={cn(
-                                              "flex-1 py-1.5 text-[10px] font-bold uppercase tracking-tight transition-all",
-                                              draft.goalType === gt ? 'bg-emerald-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
-                                            )}
-                                          >
-                                            {gt === 'shot' ? 'Shot' : 'Dunk'}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )}
+                                    {(draft.type === 'goal' || draft.type === 'miss_ko' || draft.type === 'shot' || draft.type === 'attempt') && (() => {
+                                      // Goals and KO misses carry an optional tag (click again to clear: untagged
+                                      // stays ambiguous). A missed shot / missed attempt *is* its shot type, so
+                                      // there the toggle switches the event between those two types.
+                                      const isMissType = draft.type === 'shot' || draft.type === 'attempt';
+                                      const current = isMissType ? getShotType({ type: draft.type }) : (draft.shotType || null);
+                                      return (
+                                        <div className="col-span-2 flex rounded-lg overflow-hidden border border-emerald-200 mt-1" title={isMissType ? 'Missed shot or missed dunk attempt' : 'Optional: shot or dunk. Click again to clear.'}>
+                                          {SHOT_TYPES.map(st => (
+                                            <button
+                                              key={st}
+                                              type="button"
+                                              onClick={() => setDraftEvents(prev => prev.map(d => d.id !== draft.id ? d
+                                                : isMissType ? { ...d, type: missTypeFor(st), shotType: null }
+                                                : { ...d, shotType: d.shotType === st ? null : st }))}
+                                              className={cn(
+                                                "flex-1 py-1.5 text-[10px] font-bold uppercase tracking-tight transition-all",
+                                                current === st ? 'bg-emerald-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
+                                              )}
+                                            >
+                                              {SHOT_TYPE_LABELS[st]}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      );
+                                    })()}
 
                                     {draft.type === 'goal' && (
                                       <select

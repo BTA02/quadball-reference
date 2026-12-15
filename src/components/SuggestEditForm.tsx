@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, MessageSquarePlus, Ban, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { EventType, GameEvent, PositionType } from '../App';
+import { type ShotType, SHOT_TYPES, SHOT_TYPE_LABELS, isTaggableType } from '../lib/shotType';
 import { SuggestablePatch, TYPE_LABELS, POSITION_LABELS, DeleteReason, DELETE_REASON_LABELS } from '../lib/suggestions';
 
 interface TeamLike { id: string; name: string; nickname?: string; }
@@ -38,6 +39,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
   const [playerId, setPlayerId] = useState(targetEvent?.playerId || '');
   const [position, setPosition] = useState<PositionType | ''>(targetEvent?.position || '');
   const [color, setColor] = useState(targetEvent?.color || '');
+  const [shotType, setShotType] = useState<ShotType | ''>(targetEvent?.shotType || '');
   // Whole seconds only — the video scrubber doesn't offer sub-second precision, so a suggested
   // time shouldn't imply it either. Non-digit characters are stripped as they're typed rather
   // than validated after the fact, so a decimal point never becomes enterable.
@@ -63,6 +65,9 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
   const showColor = type === 'card';
   const showPosition = type === 'sub_in' || type === 'sub_out';
+  // Goals and KO misses take an optional shot/dunk tag. Missed shots and attempts don't:
+  // their type already says which (see lib/shotType.ts).
+  const showShotType = isTaggableType(type);
   const title = mode === 'delete' ? 'Suggest removal' : mode === 'add' ? 'Suggest a missing event' : 'Suggest a fix';
   const Icon = mode === 'delete' ? Ban : mode === 'add' ? Plus : MessageSquarePlus;
 
@@ -82,6 +87,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
     patch.playerId = playerId || null;
     patch.position = showPosition ? (position || null) : null;
     patch.color = showColor ? (color || null) : null;
+    patch.shotType = showShotType ? (shotType || null) : null;
 
     if (mode === 'add') {
       if (!type) return;
@@ -178,6 +184,27 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
                   <option value="">—</option>
                   {POSITIONS.map(p => <option key={p} value={p}>{POSITION_LABELS[p]}</option>)}
                 </select>
+              </div>
+            )}
+
+            {showShotType && (
+              <div className="space-y-1">
+                <label className={labelClass}>Shot Type (optional)</label>
+                <div className="flex gap-2">
+                  {SHOT_TYPES.map(st => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setShotType(prev => (prev === st ? '' : st))}
+                      className={cn(
+                        'flex-1 py-1.5 rounded-lg text-xs font-bold border transition-all',
+                        shotType === st ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600 hover:border-gray-400',
+                      )}
+                    >
+                      {SHOT_TYPE_LABELS[st]}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 

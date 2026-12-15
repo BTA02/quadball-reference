@@ -8,11 +8,11 @@ import type { EventType, GameEvent, PositionType } from '../App';
 
 /** The only fields a suggestion may ever touch. Never `id`, `userId`, or vote fields. */
 export type SuggestablePatch = Partial<Pick<GameEvent,
-  'type' | 'videoTime' | 'playerId' | 'subPlayerId' | 'teamId' | 'position' | 'color' | 'relatedEventId'
+  'type' | 'videoTime' | 'playerId' | 'subPlayerId' | 'teamId' | 'position' | 'color' | 'relatedEventId' | 'shotType'
 >>;
 
 export const SUGGESTABLE_KEYS: (keyof SuggestablePatch)[] = [
-  'type', 'videoTime', 'playerId', 'subPlayerId', 'teamId', 'position', 'color', 'relatedEventId',
+  'type', 'videoTime', 'playerId', 'subPlayerId', 'teamId', 'position', 'color', 'relatedEventId', 'shotType',
 ];
 
 export type SuggestionKind = 'edit' | 'delete' | 'add';
@@ -139,6 +139,7 @@ export function describeFieldValue(key: keyof SuggestablePatch, value: unknown, 
       return `${m}:${String(s).padStart(2, '0')}`;
     }
     case 'color': return String(value);
+    case 'shotType': return value === 'dunk' ? 'Dunk' : value === 'shot' ? 'Shot' : String(value);
     default: return String(value);
   }
 }
@@ -153,6 +154,7 @@ export function fieldLabel(key: keyof SuggestablePatch): string {
     case 'position': return 'Position';
     case 'color': return 'Card Color';
     case 'relatedEventId': return 'Related Event';
+    case 'shotType': return 'Shot Type';
     default: return key;
   }
 }
