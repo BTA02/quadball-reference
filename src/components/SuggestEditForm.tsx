@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { X, MessageSquarePlus, Ban, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { EventType, GameEvent, PositionType } from '../App';
-import { type EventTag, GOAL_TAGS, SHOT_TAGS, TAG_LABELS, isTaggedType, toTagged } from '../lib/eventTags';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, toTagged } from '../lib/eventTags';
+import { TagPill } from './ui/TagPill';
 import { SuggestablePatch, TYPE_LABELS, POSITION_LABELS, DeleteReason, DELETE_REASON_LABELS } from '../lib/suggestions';
 
 interface TeamLike { id: string; name: string; nickname?: string; }
@@ -200,20 +201,10 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
             {showTag && (
               <div className="space-y-1">
-                <label className={labelClass}>{type === 'shot' ? 'Tag (required)' : 'Tag (optional)'}</label>
-                <div className={cn('flex gap-2 rounded-lg', tagMissing && 'ring-2 ring-amber-400 ring-offset-1')}>
+                <label className={cn(labelClass, tagMissing && 'text-amber-600')}>{type === 'shot' ? 'Tag (required)' : 'Tag (optional)'}</label>
+                <div className="flex flex-wrap gap-1.5">
                   {tagOptions.map(t => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTag(prev => (prev === t && type !== 'shot' ? '' : t))}
-                      className={cn(
-                        'flex-1 py-1.5 rounded-lg text-xs font-bold border transition-all',
-                        effectiveTag === t ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600 hover:border-gray-400',
-                      )}
-                    >
-                      {TAG_LABELS[t]}
-                    </button>
+                    <TagPill key={t} tag={t} selected={effectiveTag === t} onClick={() => setTag(prev => (prev === t ? '' : t))} />
                   ))}
                 </div>
               </div>
