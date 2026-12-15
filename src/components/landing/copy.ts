@@ -26,17 +26,17 @@ export const WATCH = {
     {
       image: 'watch-events', title: 'Events', href: '#/tracker',
       body: 'A running log of the game. Tap any event to jump the video there.',
-      alt: 'Watch page with game video beside the event log',
+      alt: 'Watch page with the video panel beside the event log',
     },
     {
       image: 'watch-players', title: 'Players', href: '#/tracker',
       body: 'Who is on the pitch right now, by position, with their line so far.',
-      alt: 'Watch page with both teams’ on-pitch lineups beside the video',
+      alt: 'Watch page with both teams’ on-pitch lineups beside the video panel',
     },
     {
       image: 'watch-momentum', title: 'Momentum', href: '#/tracker',
       body: 'The score as a race, with runs, lead changes and dodgeball control.',
-      alt: 'Watch page with a score-over-time chart beside the video',
+      alt: 'Watch page with a score-over-time chart beside the video panel',
     },
     {
       image: 'watch-multiview', title: 'Side by side', href: '#/tracker',
