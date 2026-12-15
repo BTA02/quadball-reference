@@ -5,6 +5,7 @@
  * Designed to be used with useMemo for zero-cost re-renders.
  */
 
+import { missBucket } from './eventTags';
 import { isFullyCompleteWithSubs, isTeamComplete, type TeamCompletion } from './gameCompletion';
 
 // Re-declare minimal types to avoid circular imports
@@ -177,7 +178,8 @@ export function computeBasicStats(
     const pid = e.playerId!;
     if (!playerMap.has(pid)) continue;
     const stats = getOrCreate(pid);
-    const t = (e.type || '').toLowerCase();
+    // A Shot's tag picks its old bucket (Drive -> attempt, KO -> miss_ko); see lib/eventTags.ts.
+    const t = missBucket(e) || ((e.type || '').toLowerCase());
 
     // Track games played
     if (!playerGameSets.has(pid)) playerGameSets.set(pid, new Set());
@@ -792,7 +794,7 @@ export function computeAdvancedStats(
 
     // +/- and possession computation: for each goal, shot, turnover OR possession event, find who's on field
     for (const e of sorted) {
-      const t = (e.type || '').toUpperCase();
+      const t = (missBucket(e) || e.type || '').toUpperCase(); // tagged Shot -> SHOT / ATTEMPT / MISS_KO
       const isGoal = t === 'GOAL';
       const isShot = t === 'SHOT';
       const isAttempt = t === 'ATTEMPT';
@@ -1014,7 +1016,8 @@ export function computeAdvancedStats(
       if (!isP_Home && processAway) awayPlayersInGame.add(pid);
 
       const accum = getAccum(pid);
-      const t = (e.type || '').toLowerCase();
+      // A Shot's tag picks its old bucket (Drive -> attempt, KO -> miss_ko); see lib/eventTags.ts.
+      const t = missBucket(e) || ((e.type || '').toLowerCase());
       if (t === 'goal') accum.goals++;
       else if (t === 'assist') accum.assists++;
       else if (t === 'shot') accum.shots++;
@@ -1296,7 +1299,7 @@ function computeRAPM(
     let didCurrentPossShoot = false;
 
     for (const e of sorted) {
-      const t = (e.type || '').toUpperCase();
+      const t = (missBucket(e) || e.type || '').toUpperCase(); // tagged Shot -> SHOT / ATTEMPT / MISS_KO
       const isGoal = t === 'GOAL';
       const isShot = t === 'SHOT';
       const isAttempt = t === 'ATTEMPT';
@@ -1675,7 +1678,8 @@ export function computeTeamQuadballStats(
     
     for (const e of sorted) {
       if (!e.teamId) continue;
-      const t = e.type?.toLowerCase() || '';
+      // A Shot's tag picks its old bucket (Drive -> attempt, KO -> miss_ko); see lib/eventTags.ts.
+      const t = missBucket(e) || (e.type?.toLowerCase() || '');
       const oppId = e.teamId === g.homeTeamId ? g.awayTeamId : g.homeTeamId;
 
       let isNewPossForEventTeam = false;
@@ -2256,7 +2260,7 @@ export function computeBeaterSoloStats(
       if (!eventTeamId && (playerTeamMap.size === 0 || (discHome === null && discAway))) eventTeamId = resolvedHomeId;
       if (!eventTeamId) continue;
 
-      const t = (e.type || '').toUpperCase();
+      const t = (missBucket(e) || e.type || '').toUpperCase(); // tagged Shot -> SHOT / ATTEMPT / MISS_KO
       const isGoal = t === 'GOAL';
       const isShot = t === 'SHOT';
       const isAttempt = t === 'ATTEMPT';
@@ -2683,7 +2687,7 @@ export function computeBeaterPairStats(
       if (!eventTeamId && (playerTeamMap.size === 0 || (discHome === null && discAway))) eventTeamId = resolvedHomeId;
       if (!eventTeamId) continue;
 
-      const t = (e.type || '').toUpperCase();
+      const t = (missBucket(e) || e.type || '').toUpperCase(); // tagged Shot -> SHOT / ATTEMPT / MISS_KO
       const isGoal = t === 'GOAL';
       const isShot = t === 'SHOT';
       const isAttempt = t === 'ATTEMPT';

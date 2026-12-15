@@ -138,7 +138,7 @@ import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
-import { type ShotType, SHOT_TYPES, MISS_TAGS, SHOT_TYPE_LABELS, isTaggableType, isMissType, getMissTag, getShotType, missTypeFor, chanceLabel } from './lib/shotType';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, TAG_LABELS, isTaggedType, toTagged, taggedLabel } from './lib/eventTags';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
 // --- Types ---
@@ -147,8 +147,8 @@ export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'ga
 
 export type PositionType = 'chaser' | 'keeper' | 'beater' | 'seeker';
 
-// Goal shot/drive tag and the Miss tags (shot/attempt/miss_ko); see lib/shotType.ts.
-export type { ShotType };
+// Goals and Shots carry a `specificEventType` tag; see lib/eventTags.ts.
+export type { EventTag };
 
 type PlayerGender = 'M' | 'W' | 'NB';
 
@@ -288,7 +288,9 @@ export interface GameEvent {
   teamId?: string; // The ID of the team if the event is team-based
   position?: PositionType; // For substitutions: the position being filled
   color?: string | null; // For cards: blue, yellow, red
-  shotType?: ShotType | null; // For goals: shot or drive. Null/absent = not tagged. Read via getShotType().
+  // Tag refining the type: goal -> 'shot' | 'drive' (optional); shot -> 'shot' | 'drive' | 'ko'.
+  // Legacy 'attempt' / 'miss_ko' events have none; read every event through toTagged().
+  specificEventType?: EventTag | null;
 }
 
 export interface DraftEvent {
@@ -303,8 +305,8 @@ export interface DraftEvent {
   position?: PositionType | null;
   subPlayerId?: string | null;
   color?: string | null;
-  shotType?: ShotType | null;
-  missTagPending?: boolean; // A new Miss whose Shot / Drive / KO hasn't been picked yet; blocks saving
+  specificEventType?: EventTag | null;
+  tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet; blocks saving
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
 }
@@ -351,15 +353,14 @@ interface Video {
 
 // --- Components ---
 
-const MISS_OPTION = '__miss__';
-
 const EVENT_CONFIG: Record<EventType, { label: string; icon: React.ReactNode; color: string }> = {
   goal: { label: 'Goal', icon: <Trophy className="w-4 h-4" />, color: 'bg-green-500' },
   assist: { label: 'Assist', icon: <User className="w-4 h-4" />, color: 'bg-blue-500' },
-  // The three stored miss types are one "Miss" event with a tag in the UI (lib/shotType.ts).
-  shot: { label: 'Miss · Shot', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
-  attempt: { label: 'Miss · Drive', icon: <Activity className="w-4 h-4" />, color: 'bg-violet-500' },
-  miss_ko: { label: 'Miss · KO', icon: <Activity className="w-4 h-4" />, color: 'bg-fuchsia-600' },
+  // A Shot is a missed chance, tagged Shot / Drive / KO. 'attempt' and 'miss_ko' are legacy
+  // types that are no longer recorded; toTagged() reads them as tagged Shots.
+  shot: { label: 'Shot', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
+  attempt: { label: 'Shot · Drive', icon: <Activity className="w-4 h-4" />, color: 'bg-violet-500' },
+  miss_ko: { label: 'Shot · KO', icon: <Activity className="w-4 h-4" />, color: 'bg-fuchsia-600' },
   gameStart: { label: 'Start Clock', icon: <Play className="w-4 h-4" />, color: 'bg-red-600' },
   gamePause: { label: 'Pause', icon: <Pause className="w-4 h-4" />, color: 'bg-gray-500' },
   foul: { label: 'Foul', icon: <AlertCircle className="w-4 h-4" />, color: 'bg-yellow-500' },
@@ -7030,7 +7031,7 @@ export default function App() {
     providedVideoTime?: number,
     providedGameTime?: number,
     color?: string | null,
-    shotType?: ShotType | null
+    specificEventType?: EventTag | null
   ) => {
     if (!user || !currentVideo || (!player && providedVideoTime === undefined)) return;
 
@@ -7059,7 +7060,7 @@ export default function App() {
         relatedEventId: relatedEventId || null,
         position: position || null,
         color: color || null,
-        ...(isTaggableType(type) && shotType ? { shotType } : {})
+        ...(isTaggedType(type) && specificEventType ? { specificEventType } : {})
       };
 
       const gameEventsRef = doc(db, 'gameEvents', currentVideo.gameId);
@@ -7093,7 +7094,7 @@ export default function App() {
     relatedEventId?: string | null,
     position?: PositionType | null,
     timeOverride?: number,
-    missTagPending?: boolean // A new "Miss": stored as 'shot' until its Shot / Drive / KO tag is picked
+    tagPending?: boolean // A new Shot: its Shot / Drive / KO tag must be picked before saving
   ) => {
     if (!currentVideo || !user) return;
     const vTime = timeOverride !== undefined ? timeOverride : (player ? (function(){ try { return player.getCurrentTime(); } catch(e){ return 0; }})() : 0);
@@ -7122,7 +7123,7 @@ export default function App() {
       assistedByPlayerId: null,
       position: position || null,
       subPlayerId: null,
-      missTagPending: !!missTagPending && isMissType(type),
+      tagPending: !!tagPending && type === 'shot',
     };
 
     if (type === 'gameStart' || type === 'gamePause' || type === 'gameEnd') {
@@ -7299,7 +7300,6 @@ export default function App() {
     // Create a draft pre-populated with the existing event's data
     const editDraft: DraftEvent = {
       id: crypto.randomUUID(),
-      type: exactDbEvent.type as EventType,
       videoTime: exactDbEvent.videoTime,
       gameTime: exactDbEvent.gameTime,
       teamId: exactDbEvent.teamId || null,
@@ -7309,7 +7309,9 @@ export default function App() {
       position: (exactDbEvent.position as PositionType) || null,
       subPlayerId: exactDbEvent.subPlayerId || null,
       color: exactDbEvent.color || null,
-      shotType: exactDbEvent.type === 'goal' ? getShotType(exactDbEvent) : null,
+      // Legacy attempt / miss_ko events open as a tagged Shot, and are saved that way.
+      type: toTagged(exactDbEvent).type as EventType,
+      specificEventType: toTagged(exactDbEvent).specificEventType,
       editingEventId: exactDbEvent.id,
     };
 
@@ -7411,7 +7413,7 @@ export default function App() {
           playerId: draft.playerId || null,
           position: draft.type === 'sub_out' ? null : (draft.position || null),
           color: draft.color || null,
-          shotType: isTaggableType(draft.type) ? (draft.shotType || null) : null,
+          specificEventType: isTaggedType(draft.type) ? (draft.specificEventType || null) : null,
         } as GameEvent));
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
@@ -7435,8 +7437,8 @@ export default function App() {
       toast.error("Please select an event type");
       return;
     }
-    if (isMissType(draft.type) && draft.missTagPending) {
-      toast.error("Pick how the miss happened: Shot, Drive or KO");
+    if (draft.type === 'shot' && (draft.tagPending || !draft.specificEventType)) {
+      toast.error("Tag the shot: Shot, Drive or KO");
       return;
     }
     if (draft.editingEventId) {
@@ -7511,7 +7513,7 @@ export default function App() {
       draft.videoTime,
       draft.gameTime,
       draft.color || null,
-      draft.shotType || null
+      isTaggedType(draft.type) ? (draft.specificEventType || null) : null
     ).then((primaryEventId) => {
       // The row left the queue optimistically; a rejected write has to put it back.
       if (!primaryEventId) {
@@ -9305,7 +9307,7 @@ export default function App() {
                         const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" />, color: 'bg-neutral-500' };
                         const openSuggestionsForEvent = suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
                         const subOutPosition = evt.type === 'sub_out' ? resolveSubOutPosition(evt) : null;
-                        const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (chanceLabel(evt) || cfg.label);
+                        const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (taggedLabel(evt) || cfg.label);
                         const cardIconColor = evt.type === 'card' && evt.color
                           ? (evt.color === 'blue' ? 'bg-blue-500' : evt.color === 'yellow' ? 'bg-yellow-400' : evt.color === 'red' ? 'bg-red-500' : cfg.color)
                           : cfg.color;
@@ -9593,8 +9595,8 @@ export default function App() {
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
                       {(() => {
-                        // One Miss button; its Shot / Drive / KO tag is picked on the draft.
-                        const chaserTypes = ['goal', MISS_OPTION, 'turnover'];
+                        // Shot's Shot / Drive / KO tag is picked on the draft.
+                        const chaserTypes = ['goal', 'shot', 'turnover'];
                         const clockTypes = ['gameStart', 'gamePause', 'gameEnd'];
 
                         return (
@@ -9603,15 +9605,12 @@ export default function App() {
                               <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest pl-1">Chaser Actions</span>
                               <div className="grid grid-cols-3 gap-1.5">
                                 {chaserTypes.map(type => {
-                                  const isMiss = type === MISS_OPTION;
-                                  const config = isMiss ? { label: 'Miss' } : EVENT_CONFIG[type as EventType];
+                                  const config = EVENT_CONFIG[type as EventType];
                                   if (!config) return null;
                                   return (
                                     <button
                                       key={type}
-                                      onClick={() => isMiss
-                                        ? handleCreateDraftEvent('shot', null, null, null, null, undefined, true)
-                                        : handleCreateDraftEvent(type as EventType, null, null, null, null)}
+                                      onClick={() => handleCreateDraftEvent(type as EventType, null, null, null, null, undefined, type === 'shot')}
                                       className="flex flex-col items-center justify-center py-2 px-1 rounded-lg border border-gray-200 hover:border-gray-500 hover:bg-gray-50 transition-all active:scale-95 text-center bg-white shadow-sm"
                                     >
                                       <span className="text-[9px] uppercase font-bold tracking-tight text-gray-900 leading-tight">{config.label}</span>
@@ -9810,29 +9809,33 @@ export default function App() {
                                     </select>
 
                                     <select
-                                      value={isMissType(draft.type) ? MISS_OPTION : (draft.type || '')}
+                                      value={draft.type || ''}
                                       onChange={(e) => {
-                                        // One "Miss" entry stands for the three stored miss types; picking it
-                                        // starts a Miss whose Shot / Drive / KO tag still has to be chosen.
-                                        if (e.target.value === MISS_OPTION) {
-                                          if (isMissType(draft.type)) return;
-                                          setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, type: 'shot', missTagPending: true, position: null } : d));
-                                          return;
-                                        }
                                         const newType = e.target.value as EventType;
                                         // Position only means anything on a sub_in row. Flipping a chained
                                         // draft's type away from sub_in must drop whatever position it was
                                         // carrying, or a later sub_out submitted from this same row would
                                         // silently inherit it (see the note in handleSaveDraftEvent).
-                                        setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, type: newType, missTagPending: false, position: newType === 'sub_in' ? d.position : null } : d));
+                                        // A tag only carries over where it still means something (goal <-> shot
+                                        // share Shot / Drive); switching to Shot otherwise asks for its tag.
+                                        setDraftEvents(prev => prev.map(d => {
+                                          if (d.id !== draft.id) return d;
+                                          const keepTag = isTaggedType(newType) && !!d.specificEventType && (newType === 'shot' || d.specificEventType !== 'ko');
+                                          return {
+                                            ...d,
+                                            type: newType,
+                                            position: newType === 'sub_in' ? d.position : null,
+                                            specificEventType: keepTag ? d.specificEventType : null,
+                                            tagPending: newType === 'shot' && !keepTag,
+                                          };
+                                        }));
                                       }}
                                       className="w-20 text-[9px] font-bold text-gray-700 border border-gray-300 rounded p-1 bg-white shadow-sm outline-none shrink-0"
                                     >
                                       {!draft.type && <option value="">Type</option>}
+                                      {/* 'attempt' and 'miss_ko' are legacy; they are recorded as a tagged Shot. */}
                                       {Object.entries(EVENT_CONFIG).filter(([typeKey]) => typeKey !== 'attempt' && typeKey !== 'miss_ko').map(([typeKey, config]) => (
-                                        typeKey === 'shot'
-                                          ? <option key={MISS_OPTION} value={MISS_OPTION}>Miss</option>
-                                          : <option key={typeKey} value={typeKey}>{config.label}</option>
+                                        <option key={typeKey} value={typeKey}>{config.label}</option>
                                       ))}
                                     </select>
 
@@ -9975,28 +9978,27 @@ export default function App() {
                                       </div>
                                     )}
 
-                                    {(draft.type === 'goal' || isMissType(draft.type)) && (() => {
-                                      // A Miss's tag *is* its stored type (shot / attempt / miss_ko), so picking one
-                                      // switches the type. A goal's Shot / Drive tag is optional: click again to
-                                      // clear, and untagged stays ambiguous.
-                                      const isMiss = isMissType(draft.type);
-                                      const tags = isMiss ? MISS_TAGS : SHOT_TYPES;
-                                      const current = isMiss ? (draft.missTagPending ? null : getMissTag(draft.type)) : (draft.shotType || null);
+                                    {isTaggedType(draft.type) && (() => {
+                                      // Shot: Shot / Drive / KO, required. Goal: Shot / Drive, optional (click again
+                                      // to clear; an untagged goal stays unknown).
+                                      const isShot = draft.type === 'shot';
+                                      const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
+                                      const current = draft.tagPending ? null : (draft.specificEventType || null);
+                                      const missing = isShot && !current;
                                       return (
-                                        <div className={cn("col-span-2 flex rounded-lg overflow-hidden border mt-1", isMiss && draft.missTagPending ? 'border-amber-400' : 'border-emerald-200')} title={isMiss ? 'Required: how the miss happened' : 'Optional: shot or drive. Click again to clear.'}>
+                                        <div className={cn("col-span-2 flex rounded-lg overflow-hidden border mt-1", missing ? 'border-amber-400' : 'border-emerald-200')} title={isShot ? 'Required: shot, drive or KO' : 'Optional: shot or drive. Click again to clear.'}>
                                           {tags.map(tag => (
                                             <button
                                               key={tag}
                                               type="button"
                                               onClick={() => setDraftEvents(prev => prev.map(d => d.id !== draft.id ? d
-                                                : isMiss ? { ...d, type: missTypeFor(tag), missTagPending: false, shotType: null }
-                                                : { ...d, shotType: d.shotType === tag ? null : (tag as ShotType) }))}
+                                                : { ...d, tagPending: false, specificEventType: (!isShot && d.specificEventType === tag) ? null : tag }))}
                                               className={cn(
                                                 "flex-1 py-1.5 text-[10px] font-bold uppercase tracking-tight transition-all",
                                                 current === tag ? 'bg-emerald-600 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'
                                               )}
                                             >
-                                              {SHOT_TYPE_LABELS[tag]}
+                                              {TAG_LABELS[tag]}
                                             </button>
                                           ))}
                                         </div>
@@ -10370,7 +10372,7 @@ export default function App() {
                                                 {(!isBeater && !isSeeker) && (
                                                   <div className="flex gap-1 items-stretch">
                                                     <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('goal', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset)); setSelectedPlayerId(null); }} className="flex-[1.5] py-1 bg-emerald-500 hover:bg-emerald-400 text-white rounded-lg font-black tracking-widest text-[10px] shadow-[0_2px_0_theme(colors.emerald.700)] active:shadow-none active:translate-y-[2px] transition-all">GOAL</button>
-                                                    <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('shot', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset), true); setSelectedPlayerId(null); }} className="flex-1 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[9px] border border-slate-700 transition-colors">MISS</button>
+                                                    <button onClick={(e) => { e.stopPropagation(); handleCreateDraftEvent('shot', rp.teamId, rp.playerId, null, null, Math.max(0, (player ? (function(){try{return player.getCurrentTime()}catch(e){return 0}})() : 0) + popupTimeOffset), true); setSelectedPlayerId(null); }} className="flex-1 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[9px] border border-slate-700 transition-colors">SHOT</button>
                                                   </div>
                                                 )}
                                                 <div className="flex gap-1 border-t border-slate-700/50 pt-1">
