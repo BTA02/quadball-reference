@@ -5,7 +5,7 @@
  * Designed to be used with useMemo for zero-cost re-renders.
  */
 
-import { missBucket, eventTag } from './eventTags';
+import { missBucket, eventTag, isUntaggedMiss } from './eventTags';
 
 /** made / (made + missed) as a percentage to 0.1, or 'N/A' (sorts last) when there were none. */
 function pctOrNA(made: number, missed: number): number {
@@ -357,6 +357,9 @@ export interface AdvancedPlayerStats {
   shotGoals: number;
   dunkGoals: number;
   untaggedGoals: number;
+  // Misses split the same way: shotMisses = misses tagged Shot; untaggedMisses = no tag.
+  shotMisses: number;
+  untaggedMisses: number;
   turnovers: number;
   fouls: number;
   points: number;
@@ -626,6 +629,7 @@ export function computeAdvancedStats(
     shotGoals: number;
     dunkGoals: number;
     untaggedGoals: number;
+    untaggedMisses: number;
     turnovers: number;
     fouls: number;
     teamPossessions: number;
@@ -668,6 +672,7 @@ export function computeAdvancedStats(
         shotGoals: 0,
         dunkGoals: 0,
         untaggedGoals: 0,
+        untaggedMisses: 0,
         turnovers: 0,
         fouls: 0,
         teamPossessions: 0,
@@ -1042,7 +1047,10 @@ export function computeAdvancedStats(
         else accum.untaggedGoals++;
       }
       else if (t === 'assist') accum.assists++;
-      else if (t === 'shot') accum.shots++;
+      else if (t === 'shot') {
+        accum.shots++;
+        if (isUntaggedMiss(e)) accum.untaggedMisses++;
+      }
       else if (t === 'attempt') accum.attempts++;
       else if (t === 'miss_ko') accum.missKo++;
       else if (t === 'turnover') accum.turnovers++;
@@ -1178,6 +1186,8 @@ export function computeAdvancedStats(
       shotGoals: accum.shotGoals,
       dunkGoals: accum.dunkGoals,
       untaggedGoals: accum.untaggedGoals,
+      shotMisses: accum.shots - accum.untaggedMisses,
+      untaggedMisses: accum.untaggedMisses,
       turnovers: accum.turnovers,
       fouls: accum.fouls,
       teamTurnoversOn: accum.teamTurnoversOn,
@@ -1244,8 +1254,12 @@ export interface ExtendedPlayerStats {
   shotGoals: number;
   dunkGoals: number;
   untaggedGoals: number;
+  // Misses split the same way: shotMisses = misses tagged Shot; untaggedMisses = no tag.
+  shotMisses: number;
+  untaggedMisses: number;
   shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
-  shotPctDunk: number;   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
+  shotPctDunk: number;
+  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
   turnovers: number;
   fouls: number;
   points: number;
@@ -1576,8 +1590,11 @@ export function computeExtendedStats(
       shotGoals: a.shotGoals,
       dunkGoals: a.dunkGoals,
       untaggedGoals: a.untaggedGoals,
-      shotPctShot: pctOrNA(a.shotGoals, a.shots),
+      shotMisses: a.shotMisses,
+      untaggedMisses: a.untaggedMisses,
+      shotPctShot: pctOrNA(a.shotGoals, a.shotMisses),
       shotPctDunk: pctOrNA(a.dunkGoals, a.attempts),
+      shotPctUntagged: pctOrNA(a.untaggedGoals, a.untaggedMisses),
       turnovers: a.turnovers,
       fouls: a.fouls,
       points,
@@ -1622,8 +1639,12 @@ export interface TeamQuadballStats {
   shotGoals: number;
   dunkGoals: number;
   untaggedGoals: number;
+  // Misses split the same way: shotMisses = misses tagged Shot; untaggedMisses = no tag.
+  shotMisses: number;
+  untaggedMisses: number;
   shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
-  shotPctDunk: number;   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
+  shotPctDunk: number;
+  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
   turnovers: number;
   goalsAgainst: number;
   plusMinus: number;
@@ -1689,7 +1710,7 @@ export function computeTeamQuadballStats(
   // Aggregate: for team-level stats, we count raw events per team (not per player)
   const teamEventAccum = new Map<string, {
     goals: number; assists: number; shots: number; attempts: number; missKo: number; turnovers: number;
-    shotGoals: number; dunkGoals: number; untaggedGoals: number;
+    shotGoals: number; dunkGoals: number; untaggedGoals: number; untaggedMisses: number;
     emptyTurnovers: number;
     goalsAgainst: number; turnoversForced: number; oppEmptyTurnovers: number;
     shotsAgainst: number; attemptsAgainst: number;
@@ -1699,7 +1720,7 @@ export function computeTeamQuadballStats(
 
   const getTA = (tid: string) => {
     if (!teamEventAccum.has(tid)) {
-      teamEventAccum.set(tid, { goals: 0, assists: 0, shots: 0, attempts: 0, missKo: 0, turnovers: 0, shotGoals: 0, dunkGoals: 0, untaggedGoals: 0, emptyTurnovers: 0, goalsAgainst: 0, turnoversForced: 0, oppEmptyTurnovers: 0, shotsAgainst: 0, attemptsAgainst: 0, teamPoss: 0, oppPoss: 0, gameIds: new Set() });
+      teamEventAccum.set(tid, { goals: 0, assists: 0, shots: 0, attempts: 0, missKo: 0, turnovers: 0, shotGoals: 0, dunkGoals: 0, untaggedGoals: 0, untaggedMisses: 0, emptyTurnovers: 0, goalsAgainst: 0, turnoversForced: 0, oppEmptyTurnovers: 0, shotsAgainst: 0, attemptsAgainst: 0, teamPoss: 0, oppPoss: 0, gameIds: new Set() });
     }
     return teamEventAccum.get(tid)!;
   };
@@ -1760,7 +1781,10 @@ export function computeTeamQuadballStats(
           else acc.untaggedGoals++;
         }
         if (t === 'assist') acc.assists++;
-        if (t === 'shot') acc.shots++;
+        if (t === 'shot') {
+          acc.shots++;
+          if (isUntaggedMiss(e)) acc.untaggedMisses++;
+        }
         if (t === 'attempt') acc.attempts++;
         if (t === 'miss_ko') acc.missKo++;
         if (t === 'turnover') {
@@ -1831,8 +1855,11 @@ export function computeTeamQuadballStats(
       shotGoals: acc.shotGoals,
       dunkGoals: acc.dunkGoals,
       untaggedGoals: acc.untaggedGoals,
-      shotPctShot: pctOrNA(acc.shotGoals, acc.shots),
+      shotMisses: acc.shots - acc.untaggedMisses,
+      untaggedMisses: acc.untaggedMisses,
+      shotPctShot: pctOrNA(acc.shotGoals, acc.shots - acc.untaggedMisses),
       shotPctDunk: pctOrNA(acc.dunkGoals, acc.attempts),
+      shotPctUntagged: pctOrNA(acc.untaggedGoals, acc.untaggedMisses),
       turnovers: acc.turnovers,
       shotPct: (acc.goals + acc.shots + acc.attempts + acc.missKo) > 0 ? Math.round((acc.goals / (acc.goals + acc.shots + acc.attempts + acc.missKo)) * 1000) / 10 : 0,
       goalsPerGame: gp > 0 ? Math.round((acc.goals / gp) * 100) / 100 : 0,
