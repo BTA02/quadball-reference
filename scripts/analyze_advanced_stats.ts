@@ -23,7 +23,7 @@ async function run() {
   const gameEventsSnap = await getDocs(collection(db, 'gameEvents'));
   const events: any[] = [];
   gameEventsSnap.forEach(d => {
-    const evs = d.data().events || [];
+    const evs = (d.data().events || []).filter((e: any) => e.draft !== true); // unconfirmed drafts never count
     events.push(...evs.map((e: any) => ({ ...e, gameId: d.id })));
   });
 
