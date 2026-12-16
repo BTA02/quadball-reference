@@ -140,6 +140,7 @@ import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
+import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
@@ -355,30 +356,37 @@ interface Video {
 
 // --- Components ---
 
-const EVENT_CONFIG: Record<EventType, { label: string; icon: React.ReactNode; color: string }> = {
-  goal: { label: 'Goal', icon: <Trophy className="w-4 h-4" />, color: 'bg-green-500' },
-  assist: { label: 'Assist', icon: <User className="w-4 h-4" />, color: 'bg-blue-500' },
+// Icons live in components/ui/EventIcon.tsx, weighted by how much the event matters.
+const EVENT_LABELS: Record<EventType, string> = {
+  goal: 'Goal',
+  assist: 'Assist',
   // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive / KO tag pill.
   // 'attempt' and 'miss_ko' are legacy types, no longer recorded; toTagged() reads them as tagged Misses.
-  shot: { label: 'Miss', icon: <Target className="w-4 h-4" />, color: 'bg-orange-500' },
-  attempt: { label: 'Miss', icon: <Activity className="w-4 h-4" />, color: 'bg-violet-500' },
-  miss_ko: { label: 'Miss', icon: <Activity className="w-4 h-4" />, color: 'bg-fuchsia-600' },
-  gameStart: { label: 'Start Clock', icon: <Play className="w-4 h-4" />, color: 'bg-red-600' },
-  gamePause: { label: 'Pause', icon: <Pause className="w-4 h-4" />, color: 'bg-gray-500' },
-  foul: { label: 'Foul', icon: <AlertCircle className="w-4 h-4" />, color: 'bg-yellow-500' },
-  card: { label: 'Card', icon: <AlertCircle className="w-4 h-4" />, color: 'bg-red-500' },
-  sub_in: { label: 'Sub In', icon: <LogIn className="w-4 h-4" />, color: 'bg-green-500' },
-  sub_out: { label: 'Sub Out', icon: <LogOut className="w-4 h-4" />, color: 'bg-orange-500' },
-  control_change: { label: 'Control Change', icon: <CheckCircle2 className="w-4 h-4" />, color: 'bg-emerald-500' },
-  turnover: { label: 'Turnover', icon: <AlertCircle className="w-4 h-4" />, color: 'bg-amber-500' },
-  control_start: { label: 'Control Start', icon: <CheckCircle2 className="w-4 h-4" />, color: 'bg-emerald-700' },
-  quadball_start: { label: 'Quadball Start', icon: <Play className="w-4 h-4" />, color: 'bg-indigo-500' },
+  shot: 'Miss',
+  attempt: 'Miss',
+  miss_ko: 'Miss',
+  gameStart: 'Start Clock',
+  gamePause: 'Pause',
+  foul: 'Foul',
+  card: 'Card',
+  sub_in: 'Sub In',
+  sub_out: 'Sub Out',
+  control_change: 'Control Change',
+  turnover: 'Turnover',
+  control_start: 'Control Start',
+  quadball_start: 'Quadball Start',
   // Flag / Seeker events
-  flag_released: { label: 'Flag Released', icon: <Flag className="w-4 h-4" />, color: 'bg-yellow-500' },
-  flag_catch: { label: 'Flag Caught', icon: <Flag className="w-4 h-4" />, color: 'bg-yellow-400' },
+  flag_released: 'Flag Released',
+  flag_catch: 'Flag Caught',
   // Game state
-  gameEnd: { label: 'Game End', icon: <Trophy className="w-4 h-4" />, color: 'bg-neutral-500' },
+  gameEnd: 'Game End',
 };
+const EVENT_CONFIG = Object.fromEntries(
+  Object.entries(EVENT_LABELS).map(([type, label]) => {
+    const Icon = EVENT_ICONS[type];
+    return [type, { label, icon: <Icon className="w-4 h-4" /> }];
+  })
+) as Record<EventType, { label: string; icon: React.ReactNode }>;
 
 // --- Inline Roster Builder UI ---
 function InlineRosterBuilder({
@@ -9306,27 +9314,24 @@ export default function App() {
                       };
 
                       const renderTrackingEventBody = (evt: any) => {
-                        const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" />, color: 'bg-neutral-500' };
+                        const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" /> };
+                        // Subs, clock and other bookkeeping read quieter than plays.
+                        const isMinor = eventImpact(evt.type) === 'minor';
                         const openSuggestionsForEvent = suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
                         const subOutPosition = evt.type === 'sub_out' ? resolveSubOutPosition(evt) : null;
                         const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (taggedLabel(evt) || cfg.label);
-                        const cardIconColor = evt.type === 'card' && evt.color
-                          ? (evt.color === 'blue' ? 'bg-blue-500' : evt.color === 'yellow' ? 'bg-yellow-400' : evt.color === 'red' ? 'bg-red-500' : cfg.color)
-                          : cfg.color;
                         return (
                           <>
                             <div className="flex items-start justify-between mb-2">
                               <div className="flex items-center gap-2">
-                                <div className={cn("p-1.5 rounded-md", cardIconColor)}>
-                                  {React.cloneElement(cfg.icon as React.ReactElement<any>, { className: 'w-3 h-3' })}
-                                </div>
+                                <EventIcon type={evt.type} cardColor={evt.color} />
                                 <div className="flex flex-col items-center">
                                   <p className="font-mono text-xs font-bold text-gray-800 w-12 text-center">{formatTime(evt.gameTime || 0)}</p>
                                   <p className="font-mono text-[9px] text-gray-400 w-12 text-center">({formatTime(evt.videoTime)})</p>
                                 </div>
                                 <div className="flex flex-col justify-center gap-0.5 ml-1">
                                   <div className="flex items-center gap-1.5">
-                                    <p className="text-sm font-bold capitalize">
+                                    <p className={cn('text-sm capitalize', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
                                       {label}
                                     </p>
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
