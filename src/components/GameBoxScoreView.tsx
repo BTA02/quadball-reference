@@ -60,8 +60,8 @@ export default function GameBoxScoreView({
     const activePairs = pairs.filter(p => p.totalMinutes > 0);
 
     // Tag split per player, straight from this game's events (legacy attempts read as missed
-    // drives), see lib/eventTags.ts. Dunk goals and missed drives are kept apart. Untagged goals
-    // and KO shots count in neither column.
+    // drives), see lib/eventTags.ts. Dunk goals and missed drives are kept apart. Untagged goals,
+    // untagged misses and KO shots count in neither column.
     const splits = new Map<string, ShotTypeSplit>();
     for (const e of gEvents) {
       if (!e.playerId) continue;

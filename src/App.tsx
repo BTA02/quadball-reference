@@ -139,7 +139,7 @@ import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
 import { useTutorial } from './lib/tutorial/useTutorial';
-import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
+import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag, needsUpdate } from './lib/eventTags';
 import { TagPill } from './components/ui/TagPill';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
@@ -7286,6 +7286,9 @@ export default function App() {
     }
   };
 
+  // How far before an event the Edit button seeks the video.
+  const EDIT_SEEK_LEAD_SECONDS = 3;
+
   const handleEditRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
     const exactDbEvent = events.find(e => e.id === eventId);
@@ -7322,10 +7325,11 @@ export default function App() {
     setDraftEvents(prev => [editDraft, ...prev.filter(d => d.editingEventId !== exactDbEvent.id)]);
     setRightPanelTab('record');
 
-    // Seek to the event's timestamp
+    // Seek a few seconds before the event, so the play leading into it is on screen. The draft
+    // keeps the event's own time; only the video moves.
     try {
       if (player) {
-        player.seekTo(exactDbEvent.videoTime, true);
+        player.seekTo(Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS), true);
         player.pauseVideo();
       }
     } catch (e) {}
@@ -9108,6 +9112,7 @@ export default function App() {
                           {currentGame?.homeTeamId && <option value="home_focused">Home Focused</option>}
                           {currentGame?.awayTeamId && <option value="away_focused">Away Focused</option>}
                           <option value="possession_scoring">Possessions & Scoring</option>
+                          {effectiveRole !== 'user' && <option value="needs_updates">Needs Updates</option>}
                         </select>
                         <button
                           onClick={toggleEventsHeaderExpanded}
@@ -9270,6 +9275,12 @@ export default function App() {
                             ['goal', 'assist', 'shot', 'attempt', 'miss_ko', 'turnover', 'control_change', 'control_start'].includes(e.type)
                           );
                           break;
+                        case 'needs_updates':
+                          // Authors only: events missing a tag, player or position (lib/eventTags
+                          // needsUpdate), in time order, so each can be fixed with its Edit button.
+                          displayEvents = effectiveRole === 'user' ? displayEvents
+                            : displayEvents.filter(e => !e.type.startsWith('pin_') && needsUpdate(e) !== null);
+                          break;
                         case 'all':
                         default:
                           // No additional filtering needed
@@ -9330,6 +9341,10 @@ export default function App() {
                                       {label}
                                     </p>
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
+                                    {eventsFilterSet === 'needs_updates' && effectiveRole !== 'user' && (() => {
+                                      const why = needsUpdate(evt);
+                                      return why ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
+                                    })()}
                                   </div>
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
