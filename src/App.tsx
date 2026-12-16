@@ -9988,11 +9988,11 @@ export default function App() {
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
-                                      const missing = isShot && !current;
                                       return (
                                         <div className="col-span-2 flex flex-wrap items-center gap-1.5 mt-1">
-                                          <span className={cn("text-[9px] uppercase font-bold tracking-wider", missing ? 'text-amber-600' : 'text-gray-400')}>
-                                            {isShot ? (missing ? 'Tag (required)' : 'Tag') : 'Tag (optional)'}
+                                          {/* Red = required (a miss), gray = optional (a goal). Saving enforces it. */}
+                                          <span className={cn("text-[9px] uppercase font-bold tracking-wider", isShot ? 'text-red-600' : 'text-gray-400')}>
+                                            Tag
                                           </span>
                                           {tags.map(tag => (
                                             <TagPill

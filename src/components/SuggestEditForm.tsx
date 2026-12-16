@@ -201,7 +201,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
             {showTag && (
               <div className="space-y-1">
-                <label className={cn(labelClass, tagMissing && 'text-amber-600')}>{type === 'shot' ? 'Tag (required)' : 'Tag (optional)'}</label>
+                <label className={cn(labelClass, type === 'shot' && 'text-red-600')}>Tag</label>
                 <div className="flex flex-wrap gap-1.5">
                   {tagOptions.map(t => (
                     <TagPill key={t} tag={t} selected={effectiveTag === t} onClick={() => setTag(prev => (prev === t ? '' : t))} />
