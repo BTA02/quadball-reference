@@ -10,7 +10,7 @@
 // `toTagged` converts them when they are read:
 //   attempt          -> shot + 'drive'
 //   miss_ko          -> shot + 'ko'
-//   shot (no tag)    -> shot + 'shot'
+//   shot (no tag)    -> shot, untagged (null): shown with no pill, counted in M? / S?%
 // Read events through these helpers rather than looking at `type` / `specificEventType` raw.
 
 export type GoalTag = 'shot' | 'dunk';
@@ -52,14 +52,16 @@ export function toTagged(e: TaggableLike): { type: string; specificEventType: Ev
   const raw = e.specificEventType;
   if (t === 'attempt') return { type: 'shot', specificEventType: 'drive' };
   if (t === 'miss_ko') return { type: 'shot', specificEventType: 'ko' };
-  if (t === 'shot') return { type: 'shot', specificEventType: asShotTag(raw) || 'shot' };
+  // An untagged miss stays untagged (never guess); it used to read as 'shot', which showed a
+  // Shot pill in the game UI while the stats counted it as untagged.
+  if (t === 'shot') return { type: 'shot', specificEventType: asShotTag(raw) };
   if (t === 'goal') return { type: 'goal', specificEventType: asGoalTag(raw) };
   return { type: e.type || '', specificEventType: null };
 }
 
 /**
  * A miss recorded with no tag: a stored `shot` whose specificEventType is missing or unknown.
- * `toTagged` reads these as tag 'shot'; stats that need real tags (Ms, Ss%) count them apart.
+ * `toTagged` reads these with tag null; stats that need real tags (Ms, Ss%) count them apart.
  * Legacy attempt / miss_ko are tagged by their type, so they are not untagged.
  */
 export function isUntaggedMiss(e: TaggableLike): boolean {
@@ -72,8 +74,8 @@ export function isShotEvent(e: TaggableLike): boolean {
 }
 
 /**
- * The old stat bucket a Shot falls in: 'shot' (shooting miss), 'attempt' (missed drive) or
- * 'miss_ko'. Lets the existing shots / attempts / missKo counters keep working on new data.
+ * The old stat bucket a Shot falls in: 'shot' (shooting miss, or untagged), 'attempt' (missed
+ * drive) or 'miss_ko'. Lets the existing shots / attempts / missKo counters keep working on new data.
  */
 export function missBucket(e: TaggableLike): 'shot' | 'attempt' | 'miss_ko' | null {
   const { type, specificEventType } = toTagged(e);
@@ -93,7 +95,7 @@ export function taggedLabel(e: TaggableLike): string | null {
   return null;
 }
 
-/** The event's tag after conversion, or null (untagged goal, or an event that takes none). */
+/** The event's tag after conversion, or null (untagged goal or miss, or an event that takes none). */
 export function eventTag(e: TaggableLike): EventTag | null {
   return toTagged(e).specificEventType;
 }
@@ -113,10 +115,11 @@ export interface ShotTypeSplit {
   driveMisses: number;  // misses tagged Drive
   koMisses: number;     // misses tagged KO
   untaggedGoals: number;
+  untaggedMisses: number;
 }
 
 export function emptySplit(): ShotTypeSplit {
-  return { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, koMisses: 0, untaggedGoals: 0 };
+  return { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, koMisses: 0, untaggedGoals: 0, untaggedMisses: 0 };
 }
 
 /** Adds one event to a split. Events other than goals and misses are ignored. */
@@ -129,8 +132,31 @@ export function addToSplit(split: ShotTypeSplit, e: TaggableLike): void {
   } else if (type === 'shot') {
     if (tag === 'drive') split.driveMisses++;
     else if (tag === 'ko') split.koMisses++;
-    else split.shotMisses++;
+    else if (tag === 'shot') split.shotMisses++;
+    else split.untaggedMisses++;
   }
+}
+
+/**
+ * Why a recorded event still needs work, or null when it looks complete. Drives the author-only
+ * "Needs updates" filter in the game's event feed. Covers:
+ *   - a goal or miss with no tag (untagged, shown as ? in the stats)
+ *   - a goal or miss with no player
+ *   - a sub in with no player or no position
+ * Legacy attempt / miss_ko count as tagged; pins and other events are never flagged.
+ */
+export function needsUpdate(e: TaggableLike & { playerId?: string | null; position?: string | null }): string | null {
+  const raw = (e.type || '').toLowerCase();
+  const { type, specificEventType } = toTagged(e);
+  if (type === 'goal' || type === 'shot') {
+    const name = type === 'goal' ? 'goal' : 'miss';
+    if (!e.playerId) return `No player on this ${name}`;
+    if (!specificEventType) return `Untagged ${name}`;
+    return null;
+  }
+  if (raw === 'sub_in' && !e.playerId) return 'No player on this sub in';
+  if (raw === 'sub_in' && !e.position) return 'Sub in with no position';
+  return null;
 }
 
 /** "made/taken", e.g. "2/5"; "–" when there were none. */

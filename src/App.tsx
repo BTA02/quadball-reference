@@ -144,6 +144,7 @@ import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
+import { needsUpdate } from './lib/eventTags';
 // --- Types ---
 
 export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'gameStart' | 'gamePause' | 'gameEnd' | 'foul' | 'card' | 'sub_in' | 'sub_out' | 'control_change' | 'turnover' | 'flag_released' | 'flag_catch' | 'control_start' | 'quadball_start';
@@ -312,6 +313,9 @@ export interface DraftEvent {
   tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet; blocks saving
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
+  // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
+  // the edit updates too.
+  editingLinkedId?: string | null;
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -7294,6 +7298,9 @@ export default function App() {
     }
   };
 
+  // How far before an event the Edit button seeks the video.
+  const EDIT_SEEK_LEAD_SECONDS = 3;
+
   const handleEditRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
     const exactDbEvent = events.find(e => e.id === eventId);
@@ -7307,6 +7314,17 @@ export default function App() {
       return;
     }
 
+    // A goal's assist and a sub out's sub in are their own events, linked by relatedEventId
+    // (imported pairs instead share an id: X_out / X_in). Load the linked one into the draft so
+    // its picker shows it, and so saving the edit changes it rather than adding another.
+    const linkedType = exactDbEvent.type === 'goal' ? 'assist' : exactDbEvent.type === 'sub_out' ? 'sub_in' : null;
+    const importedPairId = exactDbEvent.type === 'sub_out' && exactDbEvent.id.endsWith('_out')
+      ? exactDbEvent.id.slice(0, -4) + '_in' : null;
+    const linkedEvent = linkedType
+      ? (events.find(e => e.type === linkedType && e.relatedEventId === exactDbEvent.id)
+        || (importedPairId ? events.find(e => e.id === importedPairId && e.type === 'sub_in') : undefined))
+      : undefined;
+
     // Create a draft pre-populated with the existing event's data
     const editDraft: DraftEvent = {
       id: crypto.randomUUID(),
@@ -7315,9 +7333,10 @@ export default function App() {
       teamId: exactDbEvent.teamId || null,
       playerId: exactDbEvent.playerId || null,
       relatedEventId: exactDbEvent.relatedEventId || null,
-      assistedByPlayerId: null,
+      assistedByPlayerId: linkedType === 'assist' ? (linkedEvent?.playerId || null) : null,
+      editingLinkedId: linkedEvent?.id || null,
       position: (exactDbEvent.position as PositionType) || null,
-      subPlayerId: exactDbEvent.subPlayerId || null,
+      subPlayerId: linkedType === 'sub_in' ? (linkedEvent?.playerId || exactDbEvent.subPlayerId || null) : (exactDbEvent.subPlayerId || null),
       color: exactDbEvent.color || null,
       // Legacy attempt / miss_ko events open as a tagged Shot, and are saved that way.
       type: toTagged(exactDbEvent).type as EventType,
@@ -7330,11 +7349,12 @@ export default function App() {
     setDraftEvents(prev => [editDraft, ...prev.filter(d => d.editingEventId !== exactDbEvent.id)]);
     setRightPanelTab('record');
 
-    // Seek to the event's timestamp
+    // Seek a few seconds before the event and play, so the play leading into it runs on screen.
+    // The draft keeps the event's own time; only the video moves.
     try {
       if (player) {
-        player.seekTo(exactDbEvent.videoTime, true);
-        player.pauseVideo();
+        player.seekTo(Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS), true);
+        player.playVideo();
       }
     } catch (e) {}
 
@@ -7413,26 +7433,53 @@ export default function App() {
     if (!currentVideo || !draft.type || !draft.editingEventId) return;
     const { gameId } = currentVideo;
     try {
+      // The linked event the draft loaded (a goal's assist, a sub out's sub in) changes in the
+      // same write: it follows the edited event's time and team and takes the newly picked
+      // player (its own position is kept). It is removed if that pick is cleared, or if the
+      // event is no longer a goal / sub out.
+      const linkedId = draft.editingLinkedId || null;
+      const linkedPlayerId = draft.type === 'goal' ? (draft.assistedByPlayerId || null)
+        : draft.type === 'sub_out' ? (draft.subPlayerId || null) : null;
+      let linkedFound = false;
+      let linkedName = '';
       await mutateEvents(gameId, evs => {
         if (!evs.some(e => e.id === draft.editingEventId)) throw new Error('That event was deleted while you were editing it.');
-        return evs.map(e => (e.id !== draft.editingEventId ? e : {
-          ...e,
-          type: draft.type!,
-          videoTime: draft.videoTime,
-          teamId: draft.teamId || null,
-          playerId: draft.playerId || null,
-          position: draft.type === 'sub_out' ? null : (draft.position || null),
-          color: draft.color || null,
-          specificEventType: isTaggedType(draft.type) ? (draft.specificEventType || null) : null,
-        } as GameEvent));
+        const linked = linkedId ? evs.find(e => e.id === linkedId) : undefined;
+        linkedFound = !!linked;
+        linkedName = linked?.type === 'sub_in' ? 'sub in' : 'assist';
+        return evs
+          .filter(e => !(linkedId && e.id === linkedId && !linkedPlayerId))
+          .map(e => {
+            if (linkedId && e.id === linkedId) {
+              return {
+                ...e,
+                playerId: linkedPlayerId!,
+                teamId: draft.teamId || null,
+                videoTime: draft.videoTime,
+                ...(draft.gameTime !== undefined ? { gameTime: draft.gameTime } : {}),
+              } as GameEvent;
+            }
+            if (e.id !== draft.editingEventId) return e;
+            return {
+              ...e,
+              type: draft.type!,
+              videoTime: draft.videoTime,
+              teamId: draft.teamId || null,
+              playerId: draft.playerId || null,
+              position: draft.type === 'sub_out' ? null : (draft.position || null),
+              color: draft.color || null,
+              specificEventType: isTaggedType(draft.type) ? (draft.specificEventType || null) : null,
+            } as GameEvent;
+          });
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
-      toast.success('Event updated');
-      // Extras picked during the edit are new events in their own right.
-      if (draft.type === 'goal' && draft.assistedByPlayerId) {
+      toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
+      // Extras picked during the edit are new events in their own right. An event whose linked
+      // assist / sub in was updated above gets nothing new; one that had none gets it here.
+      if (draft.type === 'goal' && draft.assistedByPlayerId && !linkedFound) {
         await handleAddEvent('assist', draft.assistedByPlayerId, undefined, draft.editingEventId, draft.teamId || null, null, draft.videoTime, draft.gameTime);
       }
-      if (draft.type === 'sub_out' && draft.subPlayerId) {
+      if (draft.type === 'sub_out' && draft.subPlayerId && !linkedFound) {
         const position = (draft.playerId && activePlayerPositions.get(draft.playerId)) || 'chaser';
         await handleAddEvent('sub_in', draft.subPlayerId, undefined, draft.editingEventId, draft.teamId || null, position, draft.videoTime, draft.gameTime);
       }
@@ -9116,6 +9163,7 @@ export default function App() {
                           {currentGame?.homeTeamId && <option value="home_focused">Home Focused</option>}
                           {currentGame?.awayTeamId && <option value="away_focused">Away Focused</option>}
                           <option value="possession_scoring">Possessions & Scoring</option>
+                          {effectiveRole !== 'user' && <option value="needs_updates">Needs Updates</option>}
                         </select>
                         <button
                           onClick={toggleEventsHeaderExpanded}
@@ -9278,6 +9326,12 @@ export default function App() {
                             ['goal', 'assist', 'shot', 'attempt', 'miss_ko', 'turnover', 'control_change', 'control_start'].includes(e.type)
                           );
                           break;
+                        case 'needs_updates':
+                          // Authors only: events missing a tag, player or position (lib/eventTags
+                          // needsUpdate), in time order, so each can be fixed with its Edit button.
+                          displayEvents = effectiveRole === 'user' ? displayEvents
+                            : displayEvents.filter(e => !e.type.startsWith('pin_') && needsUpdate(e) !== null);
+                          break;
                         case 'all':
                         default:
                           // No additional filtering needed
@@ -9335,6 +9389,10 @@ export default function App() {
                                       {label}
                                     </p>
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
+                                    {eventsFilterSet === 'needs_updates' && effectiveRole !== 'user' && (() => {
+                                      const why = needsUpdate(evt);
+                                      return why ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
+                                    })()}
                                   </div>
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
@@ -9789,6 +9847,9 @@ export default function App() {
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.homeTeamId)?.nickname || teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Team'} / No Player -</option>
                                       {homeRosterPlayers
                                         .filter(rp => {
+                                          // The draft's own pick stays listed: an edit plays through the
+                                          // event, so who is on pitch changes under it.
+                                          if (rp.playerId === draft.playerId) return true;
                                           if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
@@ -9877,6 +9938,9 @@ export default function App() {
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.awayTeamId)?.nickname || teams.find(t => t.id === currentGame?.awayTeamId)?.name || 'Team'} / No Player -</option>
                                       {awayRosterPlayers
                                         .filter(rp => {
+                                          // The draft's own pick stays listed: an edit plays through the
+                                          // event, so who is on pitch changes under it.
+                                          if (rp.playerId === draft.playerId) return true;
                                           if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
@@ -9933,7 +9997,7 @@ export default function App() {
                                       >
                                         <option value="">Sub In... (Optional)</option>
                                         {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                          .filter(rp => !activePlayerPositions.has(rp.playerId) && rp.playerId !== draft.playerId)
+                                          .filter(rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)))
                                           .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
                                           .map(rp => (
                                             <option key={rp.playerId} value={rp.playerId}>
