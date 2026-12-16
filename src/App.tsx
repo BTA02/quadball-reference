@@ -7325,12 +7325,12 @@ export default function App() {
     setDraftEvents(prev => [editDraft, ...prev.filter(d => d.editingEventId !== exactDbEvent.id)]);
     setRightPanelTab('record');
 
-    // Seek a few seconds before the event, so the play leading into it is on screen. The draft
-    // keeps the event's own time; only the video moves.
+    // Seek a few seconds before the event and play, so the play leading into it runs on screen.
+    // The draft keeps the event's own time; only the video moves.
     try {
       if (player) {
         player.seekTo(Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS), true);
-        player.pauseVideo();
+        player.playVideo();
       }
     } catch (e) {}
 
