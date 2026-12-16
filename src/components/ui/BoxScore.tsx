@@ -59,20 +59,16 @@ export const BOX_SCORE_COLUMNS: BoxScoreColumn[] = [
   { key: 'controlPctOnField', label: 'CTRL%', fmt: pct, tooltip: 'Team Bludger Control % While On Field', help: "Bludger Control %. Percentage of game time the player's team held dodgeball control while the player was on the field." },
 ];
 
-export type BoxScoreExpanded = Record<BoxScoreGroupId, boolean>;
-export const COLLAPSED: BoxScoreExpanded = { goals: false, misses: false, scoring: false };
-
-export function visibleBoxScoreColumns(expanded: BoxScoreExpanded): BoxScoreColumn[] {
-  return BOX_SCORE_COLUMNS.filter(c => !c.detail || (c.group && expanded[c.group]));
+/** Expanded: every group shows its breakdown columns. One toggle for the whole table. */
+export function visibleBoxScoreColumns(expanded: boolean): BoxScoreColumn[] {
+  return BOX_SCORE_COLUMNS.filter(c => !c.detail || expanded);
 }
 
-/** The summary column a group collapses to (G, M). */
-export function groupSummaryKey(group: BoxScoreGroupId): string {
-  return BOX_SCORE_COLUMNS.find(c => c.group === group && !c.detail)!.key;
-}
-
-export function isDetailKey(key: string, group: BoxScoreGroupId): boolean {
-  return BOX_SCORE_COLUMNS.some(c => c.key === key && c.group === group && c.detail);
+/** The column to sort on once `key` is hidden by collapsing: its group's total (G, M, S%). */
+export function collapsedSortKey(key: string): string {
+  const col = BOX_SCORE_COLUMNS.find(c => c.key === key);
+  if (!col?.detail || !col.group) return key;
+  return BOX_SCORE_COLUMNS.find(c => c.group === col.group && !c.detail)!.key;
 }
 
 // Grouped columns sit tighter and get a rule either side, so a group reads as one wide column.
@@ -81,10 +77,11 @@ const GROUP_MID = 'px-1';
 const GROUP_END = 'pr-2 pl-1 border-r border-gray-200';
 const GROUP_ONLY = 'px-2 border-x border-gray-200';
 
-/** Border/padding class for column i of `cols`, from its place in its group. */
-export function groupClass(cols: BoxScoreColumn[], i: number): string | undefined {
+/** Border/padding class for column i of `cols`, from its place in its group. Groups are only
+ *  drawn while expanded; collapsed, the table shows no sign of what will open. */
+export function groupClass(cols: BoxScoreColumn[], i: number, expanded: boolean): string | undefined {
   const g = cols[i].group;
-  if (!g) return undefined;
+  if (!g || !expanded) return undefined;
   const first = cols[i - 1]?.group !== g;
   const last = cols[i + 1]?.group !== g;
   return first && last ? GROUP_ONLY : first ? GROUP_START : last ? GROUP_END : GROUP_MID;
@@ -100,19 +97,22 @@ export function boxScoreValue(col: BoxScoreColumn, row: any, unavailable?: Set<s
 
 export const UNAVAILABLE_NOTE = 'Not available on this page';
 
+const TOGGLE_CELL = 'w-8 px-1 text-center border-l border-gray-100';
+
 /**
- * The two header rows of a Box Score: group headers on top (Goals [+], Misses [+]),
- * column labels under them. Ungrouped columns span both rows.
+ * The header of a Box Score. Collapsed: one row of column labels. Expanded: group headers
+ * (Goals, Misses, Scoring %) on top, column labels under them; ungrouped columns span both rows.
+ * A single +/− at the right end opens or closes every breakdown at once; rows end in
+ * <BoxScoreRowEnd /> to line up with it. Leave `onToggle` out for a table that can't expand.
  * `leading` renders the left-hand cells (Player / Team / Event) with the rowSpan given.
- * Leave `onToggle` out for a table whose groups can't be toggled.
  */
 export function BoxScoreHeader({
   leading, columns, expanded, onToggle, sortKey = '', sortDir = 'desc', onSort, split = false, unavailable,
 }: {
   leading: (rowSpan: number) => React.ReactNode;
   columns: BoxScoreColumn[];
-  expanded: BoxScoreExpanded;
-  onToggle?: (g: BoxScoreGroupId) => void;
+  expanded: boolean;
+  onToggle?: () => void;
   sortKey?: string;
   sortDir?: SortDir;
   onSort?: (k: string) => void;
@@ -120,6 +120,7 @@ export function BoxScoreHeader({
   unavailable?: Set<string>;
 }) {
   const Header = split ? SplitHeader : SortHeader;
+  const rows = expanded ? 2 : 1;
   const header = (col: BoxScoreColumn, i: number, rowSpan?: number) => {
     const off = unavailable?.has(col.key);
     return (
@@ -131,12 +132,33 @@ export function BoxScoreHeader({
         currentDir={sortDir}
         onSort={off || !onSort ? () => {} : onSort}
         tooltip={off ? `${col.tooltip} (${UNAVAILABLE_NOTE.toLowerCase()})` : col.tooltip}
-        className={cn(groupClass(columns, i), off && 'text-slate-300 hover:text-slate-300 cursor-default')}
+        className={cn(groupClass(columns, i, expanded), off && 'text-slate-300 hover:text-slate-300 cursor-default')}
         rowSpan={rowSpan}
         keepCase={col.detail}
       />
     );
   };
+
+  const toggle = onToggle ? (
+    <th key="toggle" rowSpan={rows} className={TOGGLE_CELL}>
+      <button type="button" onClick={onToggle}
+        className="inline-flex items-center justify-center w-4 h-4 rounded border border-gray-300 bg-white text-slate-500 hover:text-red-600 hover:border-red-300"
+        title={expanded ? 'Hide the breakdown columns' : 'Show the breakdown columns (by tag)'}
+        aria-expanded={expanded}>
+        {expanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+      </button>
+    </th>
+  ) : null;
+
+  if (!expanded) {
+    return (
+      <tr className="border-b border-gray-100 bg-gray-50/80">
+        {leading(1)}
+        {columns.map((col, i) => header(col, i))}
+        {toggle}
+      </tr>
+    );
+  }
 
   const top: React.ReactNode[] = [];
   const bottom: React.ReactNode[] = [];
@@ -145,21 +167,10 @@ export function BoxScoreHeader({
     if (columns[i - 1]?.group !== col.group) {
       const g = col.group;
       const span = columns.filter(c => c.group === g).length;
-      const open = expanded[g];
       top.push(
         <th key={`group-${g}`} colSpan={span} title={BOX_SCORE_GROUPS[g].tooltip}
           className="px-1 pt-1 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500 text-center whitespace-nowrap border-x border-b border-gray-200 bg-gray-100/60">
-          <span className="inline-flex items-center justify-center gap-1">
-            {BOX_SCORE_GROUPS[g].label}
-            {onToggle && (
-              <button type="button" onClick={() => onToggle(g)}
-                className="inline-flex items-center justify-center w-3.5 h-3.5 rounded border border-gray-300 bg-white text-slate-500 hover:text-red-600 hover:border-red-300"
-                title={open ? `Hide the ${BOX_SCORE_GROUPS[g].label.toLowerCase()} breakdown` : `Show the ${BOX_SCORE_GROUPS[g].label.toLowerCase()} breakdown`}
-                aria-expanded={open}>
-                {open ? <Minus className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
-              </button>
-            )}
-          </span>
+          {BOX_SCORE_GROUPS[g].label}
         </th>
       );
     }
@@ -171,10 +182,16 @@ export function BoxScoreHeader({
       <tr className="bg-gray-50/80">
         {leading(2)}
         {top}
+        {toggle}
       </tr>
       <tr className="border-b border-gray-100 bg-gray-50/80">{bottom}</tr>
     </>
   );
+}
+
+/** The empty last cell of a Box Score row, under the header's +/−. */
+export function BoxScoreRowEnd() {
+  return <td className={TOGGLE_CELL} />;
 }
 
 /** Help-panel / glossary list for the Box Score, from the column definitions. */

@@ -26,7 +26,7 @@ import {
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
 import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  groupSummaryKey, isDetailKey, COLLAPSED, type BoxScoreExpanded, type BoxScoreGroupId,
+  collapsedSortKey, BoxScoreRowEnd,
 } from './ui/BoxScore';
 import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
 
@@ -74,8 +74,8 @@ export default function QuadballStatsView({
   onPlayerSelect, onTeamSelect, leadersOnly = false, onShowInfo
 }: QuadballStatsViewProps) {
   const [tab, setTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus' | 'team'>('boxscore');
-  // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
-  const [expanded, setExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
+  // Whether the Box Score shows every breakdown column (the one "+" at the end of the table).
+  const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('points');
   const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('points') : 'desc');
@@ -84,11 +84,12 @@ export default function QuadballStatsView({
 
   useEffect(() => { setPage(1); }, [search, teamFilterIds, positionFilter, minGames, bludgerControlMode, flagFilter]);
 
-  const toggleGroup = (g: BoxScoreGroupId) => {
-    const open = !expanded[g];
-    setExpanded(prev => ({ ...prev, [g]: open }));
-    // Collapsing hides the column being sorted on: sort on the group's total instead.
-    if (!open && isDetailKey(sortKey.replace(/:with(out)?$/, ''), g)) resetSortTo(groupSummaryKey(g));
+  const toggleExpanded = () => {
+    const open = !expanded;
+    setExpanded(open);
+    // Collapsing may hide the column being sorted on: sort on its group's total instead.
+    const base = sortKey.replace(/:with(out)?$/, '');
+    if (!open && collapsedSortKey(base) !== base) resetSortTo(collapsedSortKey(base));
   };
 
   const handleSort = (key: string) => {
@@ -289,7 +290,7 @@ export default function QuadballStatsView({
         <div className="bg-red-50 border border-red-100 rounded-lg p-3 text-xs text-red-900 space-y-2">
           {tab === 'boxscore' ? (<>
             <p className="font-semibold">Box Score — Counting Stats</p>
-            <p className="opacity-75">Press + on Goals or Misses to show the breakdown by tag.</p>
+            <p className="opacity-75">Press + at the right end of the table to show the breakdown by tag.</p>
             <BoxScoreHelpList className="list-disc pl-4 space-y-1 opacity-90" />
           </>) : tab === 'rates' ? (<>
             <p className="font-semibold">Rate Score — Per-Game &amp; Pace-Adjusted Rates</p>
@@ -370,7 +371,7 @@ export default function QuadballStatsView({
                   leading={rowSpan => leadingTh(rowSpan)}
                   columns={boxColumns}
                   expanded={boxExpanded}
-                  onToggle={toggleGroup}
+                  onToggle={toggleExpanded}
                   sortKey={sortKey} sortDir={sortDir} onSort={handleSort}
                   split={useSplit}
                   unavailable={boxUnavailable}
@@ -472,13 +473,16 @@ export default function QuadballStatsView({
                         )}
                       </div>
                     </td>
-                    {isBox ? boxColumns.map((col, i) => {
-                      const cls = groupClass(boxColumns, i);
-                      const muted = !!boxUnavailable?.has(col.key);
-                      return useSplit
-                        ? <SplitCell key={col.key} valWith={boxScoreValue(col, row._with, boxUnavailable)} valWithout={boxScoreValue(col, row._without, boxUnavailable)} bold={col.bold} className={cls} muted={muted} />
-                        : <Cell key={col.key} value={boxScoreValue(col, row, boxUnavailable)} bold={col.bold} className={cn(cls, muted && 'text-slate-300')} />;
-                    }) : tab === 'rates' ? (<>
+                    {isBox ? (<>
+                      {boxColumns.map((col, i) => {
+                        const cls = groupClass(boxColumns, i, boxExpanded);
+                        const muted = !!boxUnavailable?.has(col.key);
+                        return useSplit
+                          ? <SplitCell key={col.key} valWith={boxScoreValue(col, row._with, boxUnavailable)} valWithout={boxScoreValue(col, row._without, boxUnavailable)} bold={col.bold} className={cls} muted={muted} />
+                          : <Cell key={col.key} value={boxScoreValue(col, row, boxUnavailable)} bold={col.bold} className={cn(cls, muted && 'text-slate-300')} />;
+                      })}
+                      <BoxScoreRowEnd />
+                    </>) : tab === 'rates' ? (<>
                       <DataCell prop="gamesPlayed" />
                       <DataCell prop="minutesPlayed" />
                       <DataCell prop="minutesPerGame" />
