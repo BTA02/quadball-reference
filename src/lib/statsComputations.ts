@@ -1259,7 +1259,7 @@ export interface ExtendedPlayerStats {
   untaggedMisses: number;
   shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
   shotPctDunk: number;
-  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
+  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive or KO); 'N/A' when none
   turnovers: number;
   fouls: number;
   points: number;
@@ -1593,7 +1593,7 @@ export function computeExtendedStats(
       shotMisses: a.shotMisses,
       untaggedMisses: a.untaggedMisses,
       shotPctShot: pctOrNA(a.shotGoals, a.shotMisses),
-      shotPctDunk: pctOrNA(a.dunkGoals, a.attempts),
+      shotPctDunk: pctOrNA(a.dunkGoals, a.attempts + a.missKo), // a miss by KO counts as a missed drive
       shotPctUntagged: pctOrNA(a.untaggedGoals, a.untaggedMisses),
       turnovers: a.turnovers,
       fouls: a.fouls,
@@ -1644,7 +1644,7 @@ export interface TeamQuadballStats {
   untaggedMisses: number;
   shotPctShot: number;   // Ss%: goals tagged Shot / (those + misses tagged Shot); 'N/A' when none
   shotPctDunk: number;
-  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive); 'N/A' when none
+  shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive or KO); 'N/A' when none
   turnovers: number;
   goalsAgainst: number;
   plusMinus: number;
@@ -1858,7 +1858,7 @@ export function computeTeamQuadballStats(
       shotMisses: acc.shots - acc.untaggedMisses,
       untaggedMisses: acc.untaggedMisses,
       shotPctShot: pctOrNA(acc.shotGoals, acc.shots - acc.untaggedMisses),
-      shotPctDunk: pctOrNA(acc.dunkGoals, acc.attempts),
+      shotPctDunk: pctOrNA(acc.dunkGoals, acc.attempts + acc.missKo), // a miss by KO counts as a missed drive
       shotPctUntagged: pctOrNA(acc.untaggedGoals, acc.untaggedMisses),
       turnovers: acc.turnovers,
       shotPct: (acc.goals + acc.shots + acc.attempts + acc.missKo) > 0 ? Math.round((acc.goals / (acc.goals + acc.shots + acc.attempts + acc.missKo)) * 1000) / 10 : 0,
