@@ -311,6 +311,7 @@ export interface DraftEvent {
   tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet; blocks saving
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
+  editingAssistId?: string | null; // Editing a goal: its recorded assist, which the edit updates too
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -7302,6 +7303,12 @@ export default function App() {
       return;
     }
 
+    // A goal's assist is its own event, linked by relatedEventId. Load it into the draft so the
+    // Assist picker shows it, and so saving the edit changes that assist rather than adding one.
+    const linkedAssist = exactDbEvent.type === 'goal'
+      ? events.find(e => e.type === 'assist' && e.relatedEventId === exactDbEvent.id)
+      : undefined;
+
     // Create a draft pre-populated with the existing event's data
     const editDraft: DraftEvent = {
       id: crypto.randomUUID(),
@@ -7310,7 +7317,8 @@ export default function App() {
       teamId: exactDbEvent.teamId || null,
       playerId: exactDbEvent.playerId || null,
       relatedEventId: exactDbEvent.relatedEventId || null,
-      assistedByPlayerId: null,
+      assistedByPlayerId: linkedAssist?.playerId || null,
+      editingAssistId: linkedAssist?.id || null,
       position: (exactDbEvent.position as PositionType) || null,
       subPlayerId: exactDbEvent.subPlayerId || null,
       color: exactDbEvent.color || null,
@@ -7409,23 +7417,45 @@ export default function App() {
     if (!currentVideo || !draft.type || !draft.editingEventId) return;
     const { gameId } = currentVideo;
     try {
+      // The goal's recorded assist (if the draft loaded one) changes in the same write: it follows
+      // the goal's time and team, takes the newly picked assister, and is removed if the assist
+      // is cleared or the event is no longer a goal (only a goal can have an assist).
+      const assistId = draft.editingAssistId || null;
+      const keepAssist = draft.type === 'goal' && !!draft.assistedByPlayerId;
+      let assistFound = false;
       await mutateEvents(gameId, evs => {
         if (!evs.some(e => e.id === draft.editingEventId)) throw new Error('That event was deleted while you were editing it.');
-        return evs.map(e => (e.id !== draft.editingEventId ? e : {
-          ...e,
-          type: draft.type!,
-          videoTime: draft.videoTime,
-          teamId: draft.teamId || null,
-          playerId: draft.playerId || null,
-          position: draft.type === 'sub_out' ? null : (draft.position || null),
-          color: draft.color || null,
-          specificEventType: isTaggedType(draft.type) ? (draft.specificEventType || null) : null,
-        } as GameEvent));
+        assistFound = !!assistId && evs.some(e => e.id === assistId);
+        return evs
+          .filter(e => !(assistId && e.id === assistId && !keepAssist))
+          .map(e => {
+            if (assistId && e.id === assistId) {
+              return {
+                ...e,
+                playerId: draft.assistedByPlayerId!,
+                teamId: draft.teamId || null,
+                videoTime: draft.videoTime,
+                ...(draft.gameTime !== undefined ? { gameTime: draft.gameTime } : {}),
+              } as GameEvent;
+            }
+            if (e.id !== draft.editingEventId) return e;
+            return {
+              ...e,
+              type: draft.type!,
+              videoTime: draft.videoTime,
+              teamId: draft.teamId || null,
+              playerId: draft.playerId || null,
+              position: draft.type === 'sub_out' ? null : (draft.position || null),
+              color: draft.color || null,
+              specificEventType: isTaggedType(draft.type) ? (draft.specificEventType || null) : null,
+            } as GameEvent;
+          });
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
-      toast.success('Event updated');
-      // Extras picked during the edit are new events in their own right.
-      if (draft.type === 'goal' && draft.assistedByPlayerId) {
+      toast.success(assistFound && !keepAssist ? 'Event updated; its assist was removed' : 'Event updated');
+      // Extras picked during the edit are new events in their own right. A goal that already had
+      // an assist was updated above; one that had none gets a new assist here.
+      if (draft.type === 'goal' && draft.assistedByPlayerId && !assistFound) {
         await handleAddEvent('assist', draft.assistedByPlayerId, undefined, draft.editingEventId, draft.teamId || null, null, draft.videoTime, draft.gameTime);
       }
       if (draft.type === 'sub_out' && draft.subPlayerId) {
