@@ -51,4 +51,12 @@ _Fill this in with the handful of facts you find yourself needing constantly (e.
 
 _Add anything else Claude should know about how you want it to help on this project — e.g., what you're building (stats tracker, league manager, referee app, etc.), preferred terminology, data models already in use, coding conventions._
 
--
+- **Commands cheat sheet.** Andrew keeps copy-paste PowerShell commands in the project files: `COMMANDS.md`
+  (`/mnt/project-files/COMMANDS.md` in a project thread). Whenever you give him a new command (or change one),
+  add it to that file in the same turn, and point him there instead of repeating commands in chat.
+  Most used, from `C:\ai\quadball-reference`:
+  ```powershell
+  git switch main; git pull; npm install
+  npx vite --port 3001        # port 3000 is Open WebUI on his PC
+  ```
+  Deploy: merging to `main` does not deploy. Actions > Release > Run workflow on `main` (see docs/RELEASING.md).
