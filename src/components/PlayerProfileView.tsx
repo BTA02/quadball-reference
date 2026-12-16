@@ -46,7 +46,7 @@ import {
 } from './ui/StatsTable';
 import {
   BoxScoreHeader, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  BoxScoreRowEnd,
+  BoxScoreExpandButton,
 } from './ui/BoxScore';
 
 
@@ -795,6 +795,8 @@ export default function PlayerProfileView({
               </StatsTabSelector>
             )}
           </div>
+          <div className="relative">
+          {positionTab === 'quadball' && quadTab === 'boxscore' && quadStats && <BoxScoreExpandButton expanded={boxExpanded} onToggle={() => setBoxExpanded(open => !open)} />}
           <div className="border border-gray-200 rounded-lg overflow-hidden bg-white flex flex-col">
             <div className="overflow-x-auto flex-1 bg-white">
             {positionTab === 'quadball' && (!quadStats ? (
@@ -807,7 +809,6 @@ export default function PlayerProfileView({
                       leading={rowSpan => <th rowSpan={rowSpan} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-400 sticky left-0 bg-gray-50 z-10 w-48 border-b border-gray-100">Player</th>}
                       columns={visibleBoxScoreColumns(boxExpanded)}
                       expanded={boxExpanded}
-                      onToggle={() => setBoxExpanded(open => !open)}
                     />
                   ) : (
                   <tr className="border-b border-gray-100 bg-gray-50/80">
@@ -857,7 +858,6 @@ export default function PlayerProfileView({
                       const cols = visibleBoxScoreColumns(boxExpanded);
                       return <>
                         {cols.map((col, i) => <Cell key={col.key} value={boxScoreValue(col, quadStats)} bold={col.bold} className={groupClass(cols, i, boxExpanded)} />)}
-                        <BoxScoreRowEnd />
                       </>;
                     })() : quadTab === 'rates' ? (<>
                       <Cell value={quadStats.gamesPlayed} />
@@ -1040,6 +1040,7 @@ export default function PlayerProfileView({
             ))}
           </div>
         </div>
+          </div>
       </div>
 
         {/* Game Logs */}

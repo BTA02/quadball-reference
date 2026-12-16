@@ -97,22 +97,18 @@ export function boxScoreValue(col: BoxScoreColumn, row: any, unavailable?: Set<s
 
 export const UNAVAILABLE_NOTE = 'Not available on this page';
 
-const TOGGLE_CELL = 'w-8 px-1 text-center border-l border-gray-100';
-
 /**
  * The header of a Box Score. Collapsed: one row of column labels. Expanded: group headers
  * (Goals, Misses, Scoring %) on top, column labels under them; ungrouped columns span both rows.
- * A single +/− at the right end opens or closes every breakdown at once; rows end in
- * <BoxScoreRowEnd /> to line up with it. Leave `onToggle` out for a table that can't expand.
+ * The +/− that opens every breakdown is <BoxScoreExpandButton />, outside the table.
  * `leading` renders the left-hand cells (Player / Team / Event) with the rowSpan given.
  */
 export function BoxScoreHeader({
-  leading, columns, expanded, onToggle, sortKey = '', sortDir = 'desc', onSort, split = false, unavailable,
+  leading, columns, expanded, sortKey = '', sortDir = 'desc', onSort, split = false, unavailable,
 }: {
   leading: (rowSpan: number) => React.ReactNode;
   columns: BoxScoreColumn[];
   expanded: boolean;
-  onToggle?: () => void;
   sortKey?: string;
   sortDir?: SortDir;
   onSort?: (k: string) => void;
@@ -139,23 +135,12 @@ export function BoxScoreHeader({
     );
   };
 
-  const toggle = onToggle ? (
-    <th key="toggle" rowSpan={rows} className={TOGGLE_CELL}>
-      <button type="button" onClick={onToggle}
-        className="inline-flex items-center justify-center w-4 h-4 rounded border border-gray-300 bg-white text-slate-500 hover:text-red-600 hover:border-red-300"
-        title={expanded ? 'Hide the breakdown columns' : 'Show the breakdown columns (by tag)'}
-        aria-expanded={expanded}>
-        {expanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-      </button>
-    </th>
-  ) : null;
 
   if (!expanded) {
     return (
       <tr className="border-b border-gray-100 bg-gray-50/80">
         {leading(1)}
         {columns.map((col, i) => header(col, i))}
-        {toggle}
       </tr>
     );
   }
@@ -182,16 +167,25 @@ export function BoxScoreHeader({
       <tr className="bg-gray-50/80">
         {leading(2)}
         {top}
-        {toggle}
       </tr>
       <tr className="border-b border-gray-100 bg-gray-50/80">{bottom}</tr>
     </>
   );
 }
 
-/** The empty last cell of a Box Score row, under the header's +/−. */
-export function BoxScoreRowEnd() {
-  return <td className={TOGGLE_CELL} />;
+/**
+ * The +/− that opens or closes every Box Score breakdown at once. It sits outside the table,
+ * just past its top-right corner: put it in a `relative` wrapper around the table's box.
+ */
+export function BoxScoreExpandButton({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle}
+      className="absolute -right-3.5 sm:-right-6 top-1.5 z-20 inline-flex items-center justify-center w-4 h-4 sm:w-5 sm:h-5 rounded border border-gray-300 bg-white text-slate-500 shadow-sm hover:text-red-600 hover:border-red-300"
+      title={expanded ? 'Hide the breakdown columns' : 'Show the breakdown columns (by tag)'}
+      aria-expanded={expanded}>
+      {expanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+    </button>
+  );
 }
 
 /** Help-panel / glossary list for the Box Score, from the column definitions. */

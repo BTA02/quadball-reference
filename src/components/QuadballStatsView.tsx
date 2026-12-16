@@ -26,7 +26,7 @@ import {
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
 import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  collapsedSortKey, BoxScoreRowEnd,
+  collapsedSortKey, BoxScoreExpandButton,
 } from './ui/BoxScore';
 import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
 
@@ -362,6 +362,8 @@ export default function QuadballStatsView({
       )}
 
       {/* Table */}
+      <div className="relative">
+      {isBox && <BoxScoreExpandButton expanded={boxExpanded} onToggle={toggleExpanded} />}
       <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
@@ -371,7 +373,6 @@ export default function QuadballStatsView({
                   leading={rowSpan => leadingTh(rowSpan)}
                   columns={boxColumns}
                   expanded={boxExpanded}
-                  onToggle={toggleExpanded}
                   sortKey={sortKey} sortDir={sortDir} onSort={handleSort}
                   split={useSplit}
                   unavailable={boxUnavailable}
@@ -481,7 +482,6 @@ export default function QuadballStatsView({
                           ? <SplitCell key={col.key} valWith={boxScoreValue(col, row._with, boxUnavailable)} valWithout={boxScoreValue(col, row._without, boxUnavailable)} bold={col.bold} className={cls} muted={muted} />
                           : <Cell key={col.key} value={boxScoreValue(col, row, boxUnavailable)} bold={col.bold} className={cn(cls, muted && 'text-slate-300')} />;
                       })}
-                      <BoxScoreRowEnd />
                     </>) : tab === 'rates' ? (<>
                       <DataCell prop="gamesPlayed" />
                       <DataCell prop="minutesPlayed" />
@@ -545,6 +545,7 @@ export default function QuadballStatsView({
         {leadersOnly && page === totalPages && (
           <LeadersOnlyVeil hiddenCount={hiddenCount} noun="players" onShowInfo={onShowInfo} className="border-t border-gray-100" />
         )}
+      </div>
       </div>
 
       {/* Pagination footer */}
