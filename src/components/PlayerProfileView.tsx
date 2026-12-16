@@ -46,7 +46,7 @@ import {
 } from './ui/StatsTable';
 import {
   BoxScoreHeader, visibleBoxScoreColumns, groupClass, boxScoreValue,
-  COLLAPSED, type BoxScoreExpanded,
+  BoxScoreRowEnd,
 } from './ui/BoxScore';
 
 
@@ -64,8 +64,8 @@ export default function PlayerProfileView({
   const player = players.find(p => p.id === activePlayerId);
   const [positionTab, setPositionTab] = useState<'quadball' | 'dodgeball' | 'flag'>('quadball');
   const [quadTab, setQuadTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
-  // Which Box Score groups show their breakdown (the "+" on Goals / Misses).
-  const [boxExpanded, setBoxExpanded] = useState<BoxScoreExpanded>(COLLAPSED);
+  // Whether the Box Score shows every breakdown column (the one "+" at the end of the table).
+  const [boxExpanded, setBoxExpanded] = useState(false);
   const [dodgeTab, setDodgeTab] = useState<'solo' | 'pairs'>('solo');
   const [pairSortKey, setPairSortKey] = useState('totalMinutes');
   const [pairSortDir, setPairSortDir] = useState<SortDir>('desc');
@@ -807,7 +807,7 @@ export default function PlayerProfileView({
                       leading={rowSpan => <th rowSpan={rowSpan} className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-400 sticky left-0 bg-gray-50 z-10 w-48 border-b border-gray-100">Player</th>}
                       columns={visibleBoxScoreColumns(boxExpanded)}
                       expanded={boxExpanded}
-                      onToggle={g => setBoxExpanded(prev => ({ ...prev, [g]: !prev[g] }))}
+                      onToggle={() => setBoxExpanded(open => !open)}
                     />
                   ) : (
                   <tr className="border-b border-gray-100 bg-gray-50/80">
@@ -855,7 +855,10 @@ export default function PlayerProfileView({
                     </td>
                     {quadTab === 'boxscore' ? (() => {
                       const cols = visibleBoxScoreColumns(boxExpanded);
-                      return cols.map((col, i) => <Cell key={col.key} value={boxScoreValue(col, quadStats)} bold={col.bold} className={groupClass(cols, i)} />);
+                      return <>
+                        {cols.map((col, i) => <Cell key={col.key} value={boxScoreValue(col, quadStats)} bold={col.bold} className={groupClass(cols, i, boxExpanded)} />)}
+                        <BoxScoreRowEnd />
+                      </>;
                     })() : quadTab === 'rates' ? (<>
                       <Cell value={quadStats.gamesPlayed} />
                       <Cell value={quadStats.minutesPlayed} />
