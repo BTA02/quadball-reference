@@ -178,14 +178,84 @@ async function captureStats(viewport, suffix) {
     }, HEADER + 14);
     await wait(300);
     await shoot(page, name + suffix);
-    if (name === 'stats-quadball') {
-      await page.evaluate(() => document.querySelector('tbody tr td button, tbody tr td [class*="cursor-pointer"], tbody tr td a')?.click());
-      await page.waitForFunction(() => location.hash.startsWith('#/player/'), { timeout: 10000 });
-      await wait(2000);
-      await shoot(page, 'stats-profile' + suffix);
-    }
     await page.close();
   }
+}
+
+/**
+ * The Player pages shot shows a made-up player, so no real person is singled out on the
+ * landing page. It loads a real page with the same shape (one USQ season, two games) for the
+ * layout, then swaps every name and number on screen for the ones below. Nothing is written
+ * anywhere: the swap lives in this headless browser's DOM only.
+ */
+const LAYOUT_PLAYER = process.env.CAPTURE_LAYOUT_PLAYER || '2EBJCCjYvr';
+const STAGED = {
+  name: 'Jane Doe',
+  number: '#12',
+  // PLAYER GP MIN G A MTOT S% MS MATT MKO TO CTRL%
+  season: ['Jane Doe', '2', '59.3', '5', '2', '2', '71.4%', '2', '0', '0', '1', '43.6%'],
+  // opponent, label, then GP MIN G A TO + − +/−
+  games: [
+    ['Washington Generals', 'Game 1', '1', '31.4', '3', '1', '0', '12', '14', '-2'],
+    ['Washington Generals', 'Game 2', '1', '27.9', '2', '1', '1', '11', '12', '-1'],
+  ],
+};
+
+async function stageProfile(page) {
+  const missing = await page.evaluate(staged => {
+    const problems = [];
+    const main = document.querySelector('main') || document.body;
+    const heading = main.querySelector('h2.text-3xl');
+    const realName = heading?.textContent.trim();
+    if (!realName) return ['no player name'];
+    // Elements that read as the player's name or number, even when React split the text up.
+    for (const el of [heading, ...main.querySelectorAll('*')]) {
+      if ([...el.children].some(c => c.textContent.trim())) continue;
+      const text = el.textContent.trim();
+      if (text === realName) el.textContent = staged.name;
+      else if (/^#\s*\d+$/.test(text)) el.textContent = staged.number;
+    }
+    if (heading.textContent.trim() !== staged.name) heading.textContent = staged.name;
+    // The team chips belong to the real player; a made-up one has none.
+    const other = [...main.querySelectorAll('*')].find(el => el.children.length === 0 && el.textContent.trim().toUpperCase() === 'OTHER');
+    if (other) other.parentElement.style.display = 'none'; else problems.push('team chips');
+    const tables = [...main.querySelectorAll('table')];
+    const byHeader = text => tables.find(t => t.querySelector('thead')?.textContent.toUpperCase().includes(text));
+    const fill = (cells, values) => cells.forEach((td, i) => {
+      if (values[i] === undefined) return;
+      const leaf = [...td.querySelectorAll('*')].reverse().find(el => el.children.length === 0 && el.textContent.trim()) || td;
+      leaf.textContent = values[i];
+    });
+    const season = byHeader('MTOT');
+    if (season) fill([...season.querySelectorAll('tbody tr')[0].children], staged.season); else problems.push('season table');
+    const log = [...tables].find(t => /\+\/−|\+\/-/.test(t.querySelector('thead')?.textContent || '') && t.querySelector('tbody a, tbody button'));
+    const rows = log ? [...log.querySelectorAll('tbody tr')].filter(r => r.children.length > 3) : [];
+    if (rows.length !== staged.games.length) problems.push(`game log has ${rows.length} rows, expected ${staged.games.length}`);
+    rows.forEach((row, i) => {
+      const [opponent, label, ...stats] = staged.games[i] || [];
+      const [first, ...rest] = row.children;
+      const texts = [...first.querySelectorAll('*')].filter(el => el.children.length === 0 && el.textContent.trim());
+      if (texts[0]) texts[0].textContent = `vs ${opponent}`;
+      if (texts[1]) texts[1].textContent = label;
+      fill(rest, stats);
+    });
+    if (main.innerText.includes(realName)) problems.push(`${realName} still on the page`);
+    return problems;
+  }, STAGED);
+  if (missing.length) throw new Error(`Player page changed, couldn't stage: ${missing.join(', ')}`);
+}
+
+async function captureProfile(viewport, suffix) {
+  const page = await open(`#/player/${LAYOUT_PLAYER}`, viewport);
+  await page.waitForFunction(() => [...document.querySelectorAll('table thead')].some(t => t.textContent.toUpperCase().includes('MTOT'))
+    && document.querySelector('main h2.text-3xl'), { timeout: 45000 });
+  await wait(2000);
+  await stageProfile(page);
+  await page.addStyleTag({ content: 'header{position:static!important}' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await wait(300);
+  await shoot(page, 'stats-profile' + suffix);
+  await page.close();
 }
 
 /** Leaves a goal in the pending queue with its scorer picked, ready to save (never saved). */
@@ -246,6 +316,7 @@ try {
   for (const suffix of ['', '-phone']) {
     console.log(suffix ? 'Phone' : 'Desktop');
     if (wants('stats')) await captureStats(suffix ? PHONE : TABLES, suffix);
+    if (wants('stats-profile')) await captureProfile(suffix ? PHONE : TABLES, suffix);
     if (wants('watch')) await captureWatch(suffix ? PHONE : WATCH, suffix);
   }
 } finally {
