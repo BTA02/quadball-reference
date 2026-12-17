@@ -58,10 +58,11 @@ const browser = await puppeteer.launch({
   ],
 });
 
-async function open(hash, viewport) {
+async function open(hash, viewport, init) {
   const page = await browser.newPage();
   await page.setViewport(viewport);
   await page.bringToFront();
+  if (init) await page.evaluateOnNewDocument(...init);
   await page.evaluateOnNewDocument(() => {
     // No game footage in the shots: YouTube is replaced by a stand-in player that paints an
     // empty panel and only keeps time, so the app's seek and sync code still runs.
@@ -192,8 +193,14 @@ const LAYOUT_PLAYER = process.env.CAPTURE_LAYOUT_PLAYER || '2EBJCCjYvr';
 const STAGED = {
   name: 'Jane Doe',
   number: '#12',
-  // PLAYER GP MIN G A MTOT S% MS MATT MKO TO CTRL%
-  season: ['Jane Doe', '2', '59.3', '5', '2', '2', '71.4%', '2', '0', '0', '1', '43.6%'],
+  // PLAYER GP MIN G A PTS M S% TO CTRL%
+  season: ['Jane Doe', '2', '59.3', '5', '2', '7', '5', '50.0%', '1', '43.6%'],
+  // The Scoring Profile chart (components/ui/ScoringProfile.tsx): Shot 1/4, Drive 4/6 with one KO,
+  // matching the season row (5 goals, 5 misses). `field` is a made-up "everyone in these games" for the average ticks.
+  scoring: {
+    counts: { shotGoals: 1, shotMisses: 3, dunkGoals: 4, driveMisses: 1, koMisses: 1, untaggedGoals: 0, untaggedMisses: 0 },
+    field: { shotGoals: 30, shotMisses: 49, dunkGoals: 61, driveMisses: 32, koMisses: 18, untaggedGoals: 0, untaggedMisses: 0 },
+  },
   // opponent, label, then GP MIN G A TO + − +/−
   games: [
     ['Washington Generals', 'Game 1', '1', '31.4', '3', '1', '0', '12', '14', '-2'],
@@ -226,7 +233,7 @@ async function stageProfile(page) {
       const leaf = [...td.querySelectorAll('*')].reverse().find(el => el.children.length === 0 && el.textContent.trim()) || td;
       leaf.textContent = values[i];
     });
-    const season = byHeader('MTOT');
+    const season = byHeader('CTRL%');
     if (season) fill([...season.querySelectorAll('tbody tr')[0].children], staged.season); else problems.push('season table');
     const log = [...tables].find(t => /\+\/−|\+\/-/.test(t.querySelector('thead')?.textContent || '') && t.querySelector('tbody a, tbody button'));
     const rows = log ? [...log.querySelectorAll('tbody tr')].filter(r => r.children.length > 3) : [];
@@ -239,6 +246,7 @@ async function stageProfile(page) {
       if (texts[1]) texts[1].textContent = label;
       fill(rest, stats);
     });
+    if (!main.querySelector('[data-scoring-profile]')) problems.push('scoring profile');
     if (main.innerText.includes(realName)) problems.push(`${realName} still on the page`);
     return problems;
   }, STAGED);
@@ -246,8 +254,8 @@ async function stageProfile(page) {
 }
 
 async function captureProfile(viewport, suffix) {
-  const page = await open(`#/player/${LAYOUT_PLAYER}`, viewport);
-  await page.waitForFunction(() => [...document.querySelectorAll('table thead')].some(t => t.textContent.toUpperCase().includes('MTOT'))
+  const page = await open(`#/player/${LAYOUT_PLAYER}`, viewport, [s => { window.__stagedScoring = s; }, STAGED.scoring]);
+  await page.waitForFunction(() => [...document.querySelectorAll('table thead')].some(t => t.textContent.toUpperCase().includes('CTRL%'))
     && document.querySelector('main h2.text-3xl'), { timeout: 45000 });
   await wait(2000);
   await stageProfile(page);

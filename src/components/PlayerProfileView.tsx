@@ -48,6 +48,7 @@ import {
   BoxScoreHeader, visibleBoxScoreColumns, groupClass, boxScoreValue,
   BoxScoreExpandButton,
 } from './ui/BoxScore';
+import { ScoringProfile, scoringCounts, sumCounts } from './ui/ScoringProfile';
 
 
 export default function PlayerProfileView({
@@ -89,11 +90,12 @@ export default function PlayerProfileView({
   const activeGames = activeSeasonId === 'all' ? playedGames : playedGames.filter(g => g.seasonId === activeSeasonId);
   const activeEvents = events.filter(e => activeGames.some(g => g.id === e.gameId));
 
-  const quadStats = useMemo(() => {
-    if (positionTab !== 'quadball' || activeGames.length === 0) return null;
+  const { quadStats, fieldScoring } = useMemo(() => {
+    if (positionTab !== 'quadball' || activeGames.length === 0) return { quadStats: null, fieldScoring: null };
     const stats = computeExtendedStats(activeEvents, players, activeGames, baseFilters);
     const pStat = stats.find(s => s.playerId === activePlayerId);
-    return pStat || null;
+    // Everyone in the same games: the Scoring Profile's average ticks.
+    return { quadStats: pStat || null, fieldScoring: sumCounts(stats.map(scoringCounts)) };
   }, [activeEvents, players, activeGames, activePlayerId, positionTab, baseFilters]);
 
   const dodgeSoloStats = useMemo(() => {
@@ -1042,6 +1044,10 @@ export default function PlayerProfileView({
         </div>
           </div>
       </div>
+
+        {positionTab === 'quadball' && quadStats && fieldScoring && (
+          <ScoringProfile counts={scoringCounts(quadStats)} field={fieldScoring} />
+        )}
 
         {/* Game Logs */}
         <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden flex flex-col min-h-[400px]">
