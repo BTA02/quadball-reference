@@ -127,8 +127,7 @@ import ListsView from './components/ListsView';
 import GameBoxScoreView from './components/GameBoxScoreView';
 import StatsFilters from './components/StatsFilters';
 import {
-  LEADERS_ONLY_ENABLED, LEADERS_ONLY_FORCED,
-  LEADERS_TOP_FRACTION, LEADERS_MIN_ROWS,
+  LEADERS_ONLY_FORCED,
 } from './lib/leadersOnly';
 import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
@@ -5658,23 +5657,21 @@ function CreateView({
         </div>
       </div>
 
-      {/* Moderators are exempt from Leaders Only, so their Stats tables look
-          different from everyone else's. Say so, and point at the one way to
-          check the public view. */}
-      {LEADERS_ONLY_ENABLED && (
-        <div className="flex items-start gap-3 p-4 bg-amber-50/60 border border-amber-200/70 rounded-xl">
-          <Trophy className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-sm font-bold text-gray-900">Leaders Only is on for this release</h3>
-            <p className="text-xs text-gray-600 mt-0.5">
-              The public Stats tables show the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of each column
-              (at least {LEADERS_MIN_ROWS} rows) and can't be sorted worst-first. As a moderator you're exempt
-              and see the full field — add <code className="px-1 py-0.5 bg-amber-100/70 rounded font-mono">?leaders=on</code> to
-              the URL to browse Stats the way everyone else does.
-            </p>
-          </div>
+      {/* Signed-in viewers are exempt from Leaders Only, so a moderator's Stats
+          tables look different from what the public sees. Say so, and point at
+          the quick way to check the public view. */}
+      <div className="flex items-start gap-3 p-4 bg-amber-50/60 border border-amber-200/70 rounded-xl">
+        <Trophy className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+        <div>
+          <h3 className="text-sm font-bold text-gray-900">Signed-out visitors see Leaders Only</h3>
+          <p className="text-xs text-gray-600 mt-0.5">
+            Without signing in, the Stats tables hide misses, turnovers and the off-pitch / relative +/− columns,
+            drop the Advanced tab, sort best-first only, and have no filters. Signed in, you see the
+            full field — add <code className="px-1 py-0.5 bg-amber-100/70 rounded font-mono">?leaders=on</code> to
+            the URL to browse Stats the way the public does.
+          </p>
         </div>
-      )}
+      </div>
 
       {activeTab === 'activity' ? (
         <div className="space-y-8">
@@ -6050,6 +6047,9 @@ function splitParam(params: URLSearchParams, key: string): string[] {
  * the strictest slice lands on 'full', everything else on 'public'. `scope=all` (the
  * current "All" tab) is read separately so an old `verify=all` link doesn't widen.
  */
+// Stable empty filter list, so Leaders Only's pinned filters don't churn memo deps.
+const NO_FILTER_IDS: string[] = [];
+
 function parseScopeParam(scope: string | null | undefined, legacyVerify: string | null | undefined): CompletionScope {
   if (scope === 'all') return 'all';
   const raw = scope || legacyVerify;
@@ -6355,12 +6355,23 @@ export default function App() {
     localStorage.setItem('qr_stats_filters_expanded', String(next));
   };
 
-  // Leaders Only trims the public leaderboards to the top of each column (see
-  // src/lib/leadersOnly.ts). Moderators are exempt — they need the whole field to
-  // check tracking — and `?leaders=on` overrides that exemption, so a moderator can
-  // still check the public view. (An admin can also just use "View As: User", which
-  // downgrades effectiveRole and so drops the exemption the same way.)
-  const leadersOnly = LEADERS_ONLY_FORCED || (LEADERS_ONLY_ENABLED && !canModerate);
+  // Leaders Only is the stripped-down Stats view for anyone who isn't signed in: the
+  // tables publish the top of each column, sort best-first only, and take no filters
+  // (see src/lib/leadersOnly.ts). Signing in lifts all of it. An admin can check the
+  // public view with "View As: User", and anyone with `?leaders=on`.
+  const leadersOnly = LEADERS_ONLY_FORCED || effectiveRole === 'user';
+  // The filter values the Stats page actually applies. In Leaders Only they're pinned
+  // to "no filter", so a shared link carrying ?teams=… or a filter left set before
+  // signing out can't narrow the pool (one team's roster would all clear the cut).
+  const appliedLeagueDivs = leadersOnly ? NO_FILTER_IDS : statsLeagueDivs;
+  const appliedYears = leadersOnly ? NO_FILTER_IDS : statsSelectedYears;
+  const appliedTournamentIds = leadersOnly ? NO_FILTER_IDS : statsTournamentIds;
+  const appliedTeamIds = leadersOnly ? NO_FILTER_IDS : statsTeamIds;
+  const appliedSearch = leadersOnly ? '' : statsSearch;
+  const appliedMinGames = leadersOnly ? 1 : statsMinGames;
+  const appliedBludgerControlMode = leadersOnly ? 'all' : bludgerControlMode;
+  const appliedFlagFilter = leadersOnly ? 'all' : statsFlagFilter;
+  const appliedPositionFilter = leadersOnly ? 'all' : statsPositionFilter;
   // The Info page is long, so jump to the Leaders Only section rather than the top
   // of it. The timeout lets the view finish switching before we look for the anchor.
   const showLeadersOnlyInfo = () => {
@@ -6532,8 +6543,8 @@ export default function App() {
     }
 
     // League Division filtering (multi-select)
-    if (statsLeagueDivs.length > 0) {
-      const comboSet = new Set(statsLeagueDivs);
+    if (appliedLeagueDivs.length > 0) {
+      const comboSet = new Set(appliedLeagueDivs);
       filtered = filtered.filter(g => {
         if (!g.leagueId) return false;
         const combo = `${g.leagueId}|${g.division || ''}`;
@@ -6542,23 +6553,23 @@ export default function App() {
     }
 
     // Year filtering (multi-select)
-    if (statsSelectedYears.length > 0) {
-      const yearSet = new Set(statsSelectedYears);
+    if (appliedYears.length > 0) {
+      const yearSet = new Set(appliedYears);
       const validSeasonIds = new Set(statsSeasons.filter(s => {
          const y = s.year || (s.name && s.name.match(/\d{4}/)?.[0]);
          return y ? yearSet.has(y) : false;
       }).map(s => s.id));
-      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && statsSelectedYears.some(y => g.date?.startsWith(y))));
+      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && appliedYears.some(y => g.date?.startsWith(y))));
     }
 
     // Tournament filtering (multi-select)
-    if (statsTournamentIds.length > 0) {
-      const tSet = new Set(statsTournamentIds);
+    if (appliedTournamentIds.length > 0) {
+      const tSet = new Set(appliedTournamentIds);
       filtered = filtered.filter(g => g.tournamentId && tSet.has(g.tournamentId));
     }
 
     return filtered;
-  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, appliedLeagueDivs, appliedYears, appliedTournamentIds, statsSeasons]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -10960,18 +10971,16 @@ export default function App() {
               </div>
             </div>
 
-            {LEADERS_ONLY_ENABLED && (
             <div className="mb-12" id="leaders-only">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Leaders Only</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Quadball is a casual sport. A leaderboard that ranks everybody also ranks somebody last, and being the worst name on a public table isn't why anyone shows up to play. So the Stats tables run in <strong>Leaders Only</strong>: they publish the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of the field for whichever column you're sorting by, and never fewer than {LEADERS_MIN_ROWS} rows — ten percent of a small pool is a podium, not a leaderboard.</p>
-                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one — most goals, but <em>fewest</em> turnovers — so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero); those still sort both ways, but they're still cut to the same top slice.</p>
-                <p>Everyone below the cut sits behind the frosted panel at the bottom of each table. It's there so you can tell a table is trimmed rather than complete — the bars behind the frost are placeholders, not blurred-out stat lines.</p>
-                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong>, a <strong>game's box score</strong>, and the <strong>team</strong> tables. Profiles and box scores are the full record of what happened, all stats good and bad, and teams are a public field of a dozen or so rather than individuals. Search on the Stats page only searches the players who made the cut, so a name that isn't showing up may simply be outside the top {Math.round(LEADERS_TOP_FRACTION * 100)}% for that column — try a different column, or open their profile directly.</p>
-                <p>Moderators always see the full tables, since they need the whole field to check that games are tracked properly.</p>
+                <p>Quadball is a casual sport, and a public stats page shouldn't double as a list of everyone's bad numbers. So unless you're signed in, the Stats tables run in <strong>Leaders Only</strong>: the player tables leave out <strong>misses</strong>, <strong>turnovers</strong>, and the <strong>off-pitch</strong> and <strong>relative +/−</strong> ratios, and the Quadball <strong>Advanced</strong> tab is hidden. Team tables keep every column.</p>
+                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one, so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero), and names are just alphabetical; those don't sort in Leaders Only.</p>
+                <p>There are no <strong>filters</strong> either: no league, year, event, team, position or search.</p>
+                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong> and a <strong>game's box score</strong>. Those are the full record of what happened, all stats good and bad.</p>
+                <p><strong>Sign in</strong> and all of this lifts: full tables, both sort directions, and every filter.</p>
               </div>
             </div>
-            )}
 
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become a Moderator</h2>
@@ -11243,7 +11252,7 @@ export default function App() {
               {leadersOnly && (
                 <button
                   onClick={showLeadersOnlyInfo}
-                  title={`These tables publish the top ${Math.round(LEADERS_TOP_FRACTION * 100)}% of each column. Read more on the Info page.`}
+                  title="Signed out, these tables leave out misses, turnovers and the off-pitch / relative +/− columns, sort best-first, and have no filters. Read more on the Info page."
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors"
                 >
                   <Trophy className="w-3.5 h-3.5" />
@@ -11275,7 +11284,20 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {(() => {
+              {leadersOnly ? (
+                // No filters in Leaders Only. Offer the way to get them back instead
+                // (unless this is a signed-in viewer previewing it with ?leaders=on).
+                !isSignedIn && (
+                  <button
+                    onClick={signIn}
+                    title="Sign in to filter, sort both ways, and see every player"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-gray-200 bg-white text-gray-700 shadow-sm hover:border-gray-300 hover:text-gray-900 transition-all"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Sign in for filters
+                  </button>
+                )
+              ) : (() => {
                 const activeFilterCount = statsLeagueDivs.length + statsSelectedYears.length + statsTournamentIds.length + statsTeamIds.length
                   + (statsPositionFilter !== 'all' ? 1 : 0) + (bludgerControlMode !== 'all' ? 1 : 0) + (statsFlagFilter !== 'all' ? 1 : 0)
                   + (statsMinGames > 1 ? 1 : 0) + (statsSearch ? 1 : 0);
@@ -11302,7 +11324,7 @@ export default function App() {
 
             {/* Shared Filters component — collapsed by default for a plain viewer, since it's
                 tall enough to bury the table below the fold before they've even used it. */}
-            {statsFiltersExpanded && (
+            {statsFiltersExpanded && !leadersOnly && (
               <StatsFilters
                 viewType={statsSubView as 'quadball' | 'beaters' | 'seekers'}
                 leagueDivisions={statsLeagueDivs} onLeagueDivisionChange={setStatsLeagueDivs}
@@ -11338,12 +11360,12 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
-                positionFilter={statsPositionFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
+                positionFilter={appliedPositionFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 leadersOnly={leadersOnly}
@@ -11358,11 +11380,11 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 tab={beaterStatsTab}
@@ -11379,11 +11401,11 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 leadersOnly={leadersOnly}
                 onShowInfo={showLeadersOnlyInfo}

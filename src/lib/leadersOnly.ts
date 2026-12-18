@@ -1,24 +1,51 @@
 /**
- * Leaders Only — an optional, release-time mode for the public stats leaderboards.
+ * Leaders Only — the stripped-down stats view for anyone who isn't signed in.
  *
- * Quadball is a casual sport, and a leaderboard that ranks everybody also ranks
- * somebody last. In this mode the leaderboards publish only the top slice of the
- * field for whichever column is being sorted, and every sortable column is locked
- * to its "best first" direction, so there's no way to flip a table over and read
- * off the worst players.
+ * Quadball is a casual sport, and a public leaderboard shouldn't double as a list
+ * of everyone's bad numbers. A signed-out visitor gets player tables without the
+ * negative columns (misses, turnovers, off-pitch and relative +/-), no Quadball
+ * Advanced tab, every sortable column locked to its "best first" direction, and no
+ * filters. Trimming to the top slice of the field is built but parked
+ * (LEADERS_TRIM). Seeing everything takes a Google sign-in.
  *
- * Whether it's on is a deploy-time decision (VITE_LEADERS_ONLY) rather than a
- * viewer preference — a public toggle would defeat the point. Moderators are the
- * exception: they always get the full tables, since they need the whole field to
- * check tracking. The one way to look at the public view is `?leaders=on`, which
- * only ever turns the mode on.
+ * Whether it's on is decided in App.tsx from the viewer's role: on for a signed-out
+ * visitor (effectiveRole 'user'), off for anyone signed in. An admin can check the
+ * public view with "View As: User", and anyone can with `?leaders=on`, which only
+ * ever turns the mode on.
  */
 
 // Kept local rather than imported from the StatsTable component so this module
 // stays free of UI imports. Structurally identical to StatsTable's SortDir.
 type SortDir = 'asc' | 'desc';
 
-/** Fraction of the ranked field that stays visible. */
+/**
+ * Whether Leaders Only trims the tables to the top slice of the field. Parked for
+ * now (2026-12): the public view hides the negative columns instead (see
+ * LEADERS_HIDDEN_COLUMNS) and lists everyone. Flip this to bring the trim and its
+ * frosted veil back; nothing else needs to change.
+ */
+export const LEADERS_TRIM = false;
+
+/**
+ * Player columns a signed-out visitor never sees: misses, turnovers, and the
+ * off-pitch / relative plus-minus ratios. Team tables keep every column. The
+ * Quadball Advanced tab is hidden outright in the views.
+ */
+export const LEADERS_HIDDEN_COLUMNS: ReadonlySet<string> = new Set([
+  // Box Score
+  'missTotal', 'shotMisses', 'attempts', 'missKo', 'turnovers',
+  // Rate Score
+  'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer25Possessions',
+  // Plus/Minus (Quadball) and Pairs/Solo (Dodgeball)
+  'offPlusMinusRatio', 'relPlusMinusRatio',
+]);
+
+/** True when `key` is a player column Leaders Only hides. */
+export function leadersHidesColumn(key: string, leadersOnly: boolean): boolean {
+  return leadersOnly && LEADERS_HIDDEN_COLUMNS.has(key);
+}
+
+/** Fraction of the ranked field that stays visible (when LEADERS_TRIM is on). */
 export const LEADERS_TOP_FRACTION = 0.1;
 
 /**
@@ -30,11 +57,10 @@ export const LEADERS_MIN_ROWS = 10;
 const TRUTHY = new Set(['1', 'true', 'on', 'yes']);
 
 /**
- * `?leaders=on` forces the mode on for this page load, for anyone, moderators
- * included — the one way to see the public view without a rebuild or a role
- * change. It deliberately only turns the mode ON: a parameter that could turn it
- * off would be a public bypass of the whole feature, so `?leaders=off` does
- * nothing.
+ * `?leaders=on` forces the mode on for this page load, for anyone, signed in or
+ * not: a quick way to see the public view without signing out. It deliberately
+ * only turns the mode ON: a parameter that could turn it off would be a public
+ * bypass of the whole feature, so `?leaders=off` does nothing.
  */
 export const LEADERS_ONLY_FORCED = (() => {
   if (typeof window === 'undefined') return false;
@@ -45,14 +71,6 @@ export const LEADERS_ONLY_FORCED = (() => {
     return false;
   }
 })();
-
-/**
- * Release-time switch. Off unless the build was given VITE_LEADERS_ONLY.
- * Read once at module load — it's baked into the bundle by Vite either way.
- */
-export const LEADERS_ONLY_ENABLED = LEADERS_ONLY_FORCED || TRUTHY.has(
-  String(import.meta.env?.VITE_LEADERS_ONLY ?? '').trim().toLowerCase()
-);
 
 export type StatPolarity = 'higher' | 'lower' | 'neutral';
 
@@ -74,10 +92,12 @@ const LOWER_IS_BETTER = new Set([
 ]);
 
 /**
- * Columns with no "good" direction, so they keep normal two-way sorting even in
- * Leaders Only. Either they're context rather than merit, or a low value is the
- * no-data sentinel (a seeker with no catches has avgTimeToCatch === 0, and
- * sorting ascending would crown them the fastest catcher in the league).
+ * Columns with no "good" direction. Either they're context rather than merit, or
+ * a low value is the no-data sentinel (a seeker with no catches has
+ * avgTimeToCatch === 0, and sorting ascending would crown them the fastest
+ * catcher in the league). In Leaders Only these can't be sorted at all: either
+ * direction would rank somebody worst-first, and sorting by name would publish an
+ * arbitrary alphabetical slice of the field rather than its leaders.
  */
 const NEUTRAL_STATS = new Set([
   'avgTimeToCatch', 'avgTimeFromRelease',
@@ -113,18 +133,16 @@ export function lockedSortDir(sortKey: string): SortDir | null {
 
 /**
  * Shared click-to-sort behaviour. In Leaders Only a column with a good direction
- * always snaps to it; everything else keeps the usual toggle.
+ * always snaps to it, and a neutral column ignores the click (null: leave the sort
+ * as it is). Otherwise it's the usual toggle.
  */
 export function resolveSortDir(
   nextKey: string,
   currentKey: string,
   currentDir: SortDir,
   leadersOnly: boolean
-): SortDir {
-  if (leadersOnly) {
-    const locked = lockedSortDir(nextKey);
-    if (locked) return locked;
-  }
+): SortDir | null {
+  if (leadersOnly) return lockedSortDir(nextKey);
   if (nextKey === currentKey) return currentDir === 'asc' ? 'desc' : 'asc';
   return 'desc';
 }
@@ -140,6 +158,6 @@ export function leadersVisibleCount(total: number): number {
  * comes back untouched, so callers don't need to branch.
  */
 export function leadersSlice<T>(rows: T[], enabled: boolean): T[] {
-  if (!enabled) return rows;
+  if (!enabled || !LEADERS_TRIM) return rows;
   return rows.slice(0, leadersVisibleCount(rows.length));
 }
