@@ -9723,8 +9723,9 @@ export default function App() {
   };
 
   /**
-   * A queue player picker's options: the roster players `keep` lets through, sorted by last name,
-   * on-pitch players first and the bench after them (the picker draws a line between the two).
+   * A queue player picker's options: the roster players `keep` lets through, on-pitch players
+   * first (C C C K B B S, otherwise in roster order) and the bench after them by last name (the
+   * picker draws a line between the two).
    */
   const pickerGroups = (
     pool: (RosterPlayer & { player: Player })[],
@@ -9737,8 +9738,11 @@ export default function App() {
       const position = activePlayerPositions.get(rp.playerId) || null;
       return { id: rp.playerId, number: rp.number, name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
     };
+    const posOrder: Record<string, number> = { chaser: 1, keeper: 2, beater: 3, seeker: 4 };
+    const onPitch = pool.filter(rp => keep(rp) && activePlayerPositions.has(rp.playerId))
+      .sort((a, b) => (posOrder[activePlayerPositions.get(a.playerId) || 'chaser'] || 9) - (posOrder[activePlayerPositions.get(b.playerId) || 'chaser'] || 9));
     return [
-      list.filter(rp => activePlayerPositions.has(rp.playerId)).map(toOption),
+      onPitch.map(toOption),
       list.filter(rp => !activePlayerPositions.has(rp.playerId)).map(toOption),
     ];
   };
