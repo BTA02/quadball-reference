@@ -7154,8 +7154,8 @@ export default function App() {
     }
 
     // Every draft starts with a team picked: the queue's team toggle has no "none" state. The
-    // neutral events (clock, quadball start, flag released) are the exception and stay team-less.
-    if (!inferredTeamId && currentGame && type && !['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(type)) {
+    // neutral events (clock, flag released) are the exception and stay team-less.
+    if (!inferredTeamId && currentGame && type && !['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(type)) {
       inferredTeamId = currentGame.homeTeamId;
     }
 
@@ -9906,7 +9906,7 @@ export default function App() {
                                     setDraftEvents(prev => prev.map(d => {
                                       if (d.id !== draft.id) return d;
                                       const keepTag = !!d.specificEventType && tagsFor(newType).includes(d.specificEventType);
-                                      const neutral = ['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(newType);
+                                      const neutral = ['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(newType);
                                       return {
                                         ...d,
                                         type: newType,
@@ -9931,10 +9931,10 @@ export default function App() {
 
                               {/* Form Array */}
                               <div className="flex flex-col gap-2">
-                                {/* Team & player. Clock events have neither, and the two neutral phase events
-                                    have no team, so those show a label instead. Everything else always has a
+                                {/* Team & player. Clock events and Flag Released have neither, so those show a
+                                    label instead (Quadball Start does take a team: who won the ball). Everything else always has a
                                     team picked (the draft starts on one) and a plain "No player" default. */}
-                                {['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(draft.type || '') ? (
+                                {['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(draft.type || '') ? (
                                   <div className="w-full text-center text-xs border border-gray-200 rounded p-2 bg-gray-50 text-gray-600 font-bold flex items-center justify-center gap-1.5 uppercase tracking-tight shadow-sm">
                                     {EVENT_CONFIG[draft.type as EventType] ? React.cloneElement(EVENT_CONFIG[draft.type as EventType].icon as React.ReactElement<any>, { className: 'w-3 h-3' }) : null}
                                     {EVENT_CONFIG[draft.type as EventType]?.label || 'Event'}
