@@ -14,13 +14,13 @@ export interface PlayerPickerOption {
 }
 
 /** Rows in each section of the grid. Fixed, so the popup is the same size every time. */
-const PITCH_ROWS = 4; // "nobody" + up to 7 on pitch, two columns
+const PITCH_ROWS = 4; // C C C K | nobody B B S
 const BENCH_ROWS = 12; // up to 24 on the bench before the grid grows
 
 /**
  * The pending-queue player picker. Opens a fixed-size grid under the button instead of a
- * scrolling list: "nobody" and the on-pitch players on top (two columns, filled top to bottom,
- * so C C C sits beside K B B S), a line, then the bench in two columns by last name. Nothing
+ * scrolling list: the on-pitch players on top (C C C K down the left, "nobody" then B B S down
+ * the right), a line, then the bench in two columns by last name. Nothing
  * scrolls inside it; if it runs off the panel, the panel scrolls down to show it.
  */
 export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, className, ...rest }: {
@@ -91,12 +91,12 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
   );
 
   /** Two columns, filled top to bottom, at least `rows` tall (grows only past 2 x rows). */
-  const section = (items: (PlayerPickerOption | null)[], rows: number) => (
+  const section = (items: (PlayerPickerOption | null | React.ReactElement)[], rows: number) => (
     <div
       className="grid grid-cols-2 grid-flow-col gap-x-2 gap-y-px"
       style={{ gridTemplateRows: `repeat(${Math.max(rows, Math.ceil(items.length / 2))}, 1.75rem)` }}
     >
-      {items.map(cell)}
+      {items.map(o => (React.isValidElement(o) ? o : cell(o as PlayerPickerOption | null)))}
     </div>
   );
 
@@ -119,7 +119,15 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
           role="listbox"
           className="absolute right-0 top-full mt-1 z-30 w-[22rem] max-w-[calc(100vw-1rem)] bg-white border border-gray-300 rounded-lg shadow-lg p-2"
         >
-          {section([null, ...pitch], PITCH_ROWS)}
+          {(() => {
+            // On pitch: chasers then keeper down the left; "nobody", the beaters, then the
+            // seeker down the right. Padded so the right column starts at the top.
+            const left = pitch.filter(o => o.position !== 'beater' && o.position !== 'seeker');
+            const right: (PlayerPickerOption | null)[] = [null, ...pitch.filter(o => o.position === 'beater'), ...pitch.filter(o => o.position === 'seeker')];
+            const rows = Math.max(PITCH_ROWS, left.length, right.length);
+            const filler = Array.from({ length: rows - left.length }, (_, i) => <div key={`pad${i}`} />);
+            return section([...left, ...filler, ...right], rows);
+          })()}
           <div className="my-2 border-t border-gray-300" role="separator" />
           {section(bench, BENCH_ROWS)}
         </div>
