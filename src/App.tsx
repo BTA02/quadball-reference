@@ -5437,6 +5437,12 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
   );
 }
 
+/** "J. Doe #12": a name with the jersey number after it, when the roster has one. */
+const withJersey = (name: string, number?: string | null) => {
+  const n = (number || '').trim();
+  return n ? `${name} #${n}` : name;
+};
+
 const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
   if (!p) return 'Unknown';
   if (!p.firstName) return p.lastName || 'Unknown';
@@ -9090,6 +9096,14 @@ export default function App() {
 
                         return (
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
+                            {/* Back to the video list: the scoreboard has the room, so it lives here
+                                rather than on a line of its own. */}
+                            <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
+                              <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
+                                <ChevronLeft className="w-5 h-5" />
+                              </button>
+                            </div>
+
                             {/* Left: Home */}
                             <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
                               <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: homeColor }}>{homeName}</p>
@@ -9810,9 +9824,9 @@ export default function App() {
                     <div data-tour="draft-queue" className="flex flex-col gap-4">
                       {draftEvents.length > 0 ? (
                         <div className="flex flex-col gap-3">
-                          <h4 className="text-[11px] font-bold uppercase tracking-widest text-emerald-600 border-b border-emerald-100 pb-2">Pending Events Queue ({draftEvents.length})</h4>
+                          <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600 border-b border-emerald-100 pb-2">Pending Events Queue ({draftEvents.length})</h4>
                           {draftEvents.map(draft => (
-                            <div key={draft.id} className="p-2.5 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2 animate-in fade-in slide-in-from-top-2">
+                            <div key={draft.id} className="p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
                               {/* Header */}
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1.5">
@@ -9820,26 +9834,60 @@ export default function App() {
                                   <button
                                     onClick={() => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, videoTime: Math.max(0, d.videoTime - 1) } : d))}
                                     title="Shift timestamp back 1 second"
-                                    className="h-5 w-5 flex items-center justify-center rounded bg-gray-200 hover:bg-gray-300 active:scale-95 text-gray-700 text-[10px] font-bold transition-all select-none"
+                                    className="h-7 w-7 flex items-center justify-center rounded bg-gray-200 hover:bg-gray-300 active:scale-95 text-gray-700 text-sm font-bold transition-all select-none"
                                   >−</button>
-                                  <div className="px-2 py-0.5 bg-gray-800 text-white rounded text-[10px] font-mono shadow-inner tracking-wider">
+                                  <div className="px-2.5 py-1 bg-gray-800 text-white rounded text-sm font-mono shadow-inner tracking-wider">
                                     {formatTime(draft.videoTime)}
                                   </div>
                                   <button
                                     onClick={() => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, videoTime: d.videoTime + 1 } : d))}
                                     title="Shift timestamp forward 1 second"
-                                    className="h-5 w-5 flex items-center justify-center rounded bg-gray-200 hover:bg-gray-300 active:scale-95 text-gray-700 text-[10px] font-bold transition-all select-none"
+                                    className="h-7 w-7 flex items-center justify-center rounded bg-gray-200 hover:bg-gray-300 active:scale-95 text-gray-700 text-sm font-bold transition-all select-none"
                                   >+</button>
-                                  <span className="text-xs font-bold text-gray-600 ml-1">{draft.editingEventId ? 'Editing saved event' : 'Pending Log'}</span>
+                                  <span className="text-sm font-bold text-gray-600 ml-1 whitespace-nowrap">{draft.editingEventId ? 'Editing' : 'Pending'}</span>
                                 </div>
+                                {/* The type sits up here so the two player pickers below get the row to themselves. */}
+                                {!['gameStart', 'gamePause', 'gameEnd'].includes(draft.type || '') && (
+                                <select
+                                  value={draft.type || ''}
+                                  onChange={(e) => {
+                                    const newType = e.target.value as EventType;
+                                    // Position only means anything on a sub_in row. Flipping a chained
+                                    // draft's type away from sub_in must drop whatever position it was
+                                    // carrying, or a later sub_out submitted from this same row would
+                                    // silently inherit it (see the note in handleSaveDraftEvent).
+                                    // A tag only carries over where the new type takes it (goal and miss share
+                                    // Shot); switching to a miss otherwise asks for its tag.
+                                    setDraftEvents(prev => prev.map(d => {
+                                      if (d.id !== draft.id) return d;
+                                      const keepTag = !!d.specificEventType && tagsFor(newType).includes(d.specificEventType);
+                                      return {
+                                        ...d,
+                                        type: newType,
+                                        position: newType === 'sub_in' ? d.position : null,
+                                        specificEventType: keepTag ? d.specificEventType : null,
+                                        tagPending: newType === 'shot' && !keepTag,
+                                      };
+                                    }));
+                                  }}
+                                  className="ml-auto w-32 text-sm font-bold text-gray-700 border border-gray-300 rounded px-1.5 py-1 bg-white shadow-sm outline-none shrink-0"
+                                >
+                                  {!draft.type && <option value="">Type</option>}
+                                  {/* 'attempt' and 'miss_ko' are legacy; they are recorded as a tagged Shot. */}
+                                  {Object.entries(EVENT_CONFIG).filter(([typeKey]) => typeKey !== 'attempt' && typeKey !== 'miss_ko').map(([typeKey, config]) => (
+                                    <option key={typeKey} value={typeKey}>{config.label}</option>
+                                  ))}
+                                </select>
+                                )}
                               </div>
 
                               {/* Form Array */}
                               <div className="flex flex-col gap-2">
                                 {/* Team & Player Selects (Hidden for Clock Events) */}
                                 {!['gameStart', 'gamePause', 'gameEnd'].includes(draft.type || '') ? (
-                                  <div className="flex items-center gap-1.5 w-full">
+                                  <div className="flex items-center gap-2 w-full">
                                     <select
+                                      data-side="home"
                                       value={draft.teamId === currentGame?.homeTeamId ? (draft.playerId || 'TEAM_ONLY') : ''}
                                       onChange={(e) => {
                                         const newPlr = e.target.value;
@@ -9863,9 +9911,9 @@ export default function App() {
                                           return updatedDraft;
                                         }));
                                       }}
-                                      className={`flex-1 w-0 text-[10px] border rounded p-1.5 shadow-sm ${draft.teamId === currentGame?.homeTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
+                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.homeTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
                                     >
-                                      <option value="" disabled>⚠ Home Team - Select Player</option>
+                                      <option value="" disabled>⚠ Home player</option>
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.homeTeamId)?.nickname || teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Team'} / No Player -</option>
                                       {homeRosterPlayers
                                         .filter(rp => {
@@ -9894,41 +9942,11 @@ export default function App() {
                                         .map(rp => (
                                           <option key={rp.playerId} value={rp.playerId}>
                                             {draft.type !== 'sub_in' ? `[${(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] ` : ''}
-                                            {getPlayerShortName(rp.player, homeRosterPlayers)}
+                                            {withJersey(getPlayerShortName(rp.player, homeRosterPlayers), rp.number)}
                                           </option>
                                         ))}
                                     </select>
 
-                                    <select
-                                      value={draft.type || ''}
-                                      onChange={(e) => {
-                                        const newType = e.target.value as EventType;
-                                        // Position only means anything on a sub_in row. Flipping a chained
-                                        // draft's type away from sub_in must drop whatever position it was
-                                        // carrying, or a later sub_out submitted from this same row would
-                                        // silently inherit it (see the note in handleSaveDraftEvent).
-                                        // A tag only carries over where the new type takes it (goal and miss share
-                                        // Shot); switching to a miss otherwise asks for its tag.
-                                        setDraftEvents(prev => prev.map(d => {
-                                          if (d.id !== draft.id) return d;
-                                          const keepTag = !!d.specificEventType && tagsFor(newType).includes(d.specificEventType);
-                                          return {
-                                            ...d,
-                                            type: newType,
-                                            position: newType === 'sub_in' ? d.position : null,
-                                            specificEventType: keepTag ? d.specificEventType : null,
-                                            tagPending: newType === 'shot' && !keepTag,
-                                          };
-                                        }));
-                                      }}
-                                      className="w-20 text-[9px] font-bold text-gray-700 border border-gray-300 rounded p-1 bg-white shadow-sm outline-none shrink-0"
-                                    >
-                                      {!draft.type && <option value="">Type</option>}
-                                      {/* 'attempt' and 'miss_ko' are legacy; they are recorded as a tagged Shot. */}
-                                      {Object.entries(EVENT_CONFIG).filter(([typeKey]) => typeKey !== 'attempt' && typeKey !== 'miss_ko').map(([typeKey, config]) => (
-                                        <option key={typeKey} value={typeKey}>{config.label}</option>
-                                      ))}
-                                    </select>
 
                                     <select
                                       value={draft.teamId === currentGame?.awayTeamId ? (draft.playerId || 'TEAM_ONLY') : ''}
@@ -9954,9 +9972,9 @@ export default function App() {
                                           return updatedDraft;
                                         }));
                                       }}
-                                      className={`flex-1 w-0 text-[10px] border rounded p-1.5 shadow-sm ${draft.teamId === currentGame?.awayTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
+                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.awayTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
                                     >
-                                      <option value="" disabled>⚠ Away Team - Select Player</option>
+                                      <option value="" disabled>⚠ Away player</option>
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.awayTeamId)?.nickname || teams.find(t => t.id === currentGame?.awayTeamId)?.name || 'Team'} / No Player -</option>
                                       {awayRosterPlayers
                                         .filter(rp => {
@@ -9985,13 +10003,13 @@ export default function App() {
                                         .map(rp => (
                                           <option key={rp.playerId} value={rp.playerId}>
                                             {draft.type !== 'sub_in' ? `[${(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] ` : ''}
-                                            {getPlayerShortName(rp.player, awayRosterPlayers)}
+                                            {withJersey(getPlayerShortName(rp.player, awayRosterPlayers), rp.number)}
                                           </option>
                                         ))}
                                     </select>
                                   </div>
                                 ) : (
-                                  <div className="w-full text-center text-[10px] border border-gray-200 rounded p-1.5 bg-gray-50 text-gray-600 font-bold flex items-center justify-center gap-1.5 uppercase tracking-tight shadow-sm">
+                                  <div className="w-full text-center text-xs border border-gray-200 rounded p-2 bg-gray-50 text-gray-600 font-bold flex items-center justify-center gap-1.5 uppercase tracking-tight shadow-sm">
                                     {EVENT_CONFIG[draft.type as EventType] ? React.cloneElement(EVENT_CONFIG[draft.type as EventType].icon as React.ReactElement<any>, { className: 'w-3 h-3' }) : null}
                                     {EVENT_CONFIG[draft.type as EventType]?.label || 'Event'}
                                   </div>
@@ -10001,7 +10019,7 @@ export default function App() {
                                       <select
                                         value={draft.position || 'chaser'}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, position: e.target.value as PositionType } : d))}
-                                        className="text-xs border border-green-200 rounded p-1.5 bg-green-50 text-green-800 disabled:opacity-50 mt-1"
+                                        className="text-sm border border-green-200 rounded p-2 bg-green-50 text-green-800 disabled:opacity-50 mt-1"
                                       >
                                         <option value="chaser">Chaser</option>
                                         <option value="beater">Beater</option>
@@ -10014,7 +10032,7 @@ export default function App() {
                                       <select
                                         value={draft.subPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: e.target.value } : d))}
-                                        className="text-xs border border-green-200 rounded p-1.5 bg-green-50 text-green-800 disabled:opacity-50 mt-1"
+                                        className="text-sm border border-green-200 rounded p-2 bg-green-50 text-green-800 disabled:opacity-50 mt-1"
                                         disabled={!draft.teamId}
                                       >
                                         <option value="">Sub In... (Optional)</option>
@@ -10023,7 +10041,7 @@ export default function App() {
                                           .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
                                           .map(rp => (
                                             <option key={rp.playerId} value={rp.playerId}>
-                                              Sub in {getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                              Sub in {withJersey(getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers), rp.number)}
                                             </option>
                                           ))}
                                       </select>
@@ -10038,7 +10056,7 @@ export default function App() {
                                               type="button"
                                               onClick={() => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, color: c } : d))}
                                               className={cn(
-                                                "flex-1 py-1.5 text-[10px] font-bold uppercase tracking-tight capitalize transition-all",
+                                                "flex-1 py-2 text-xs font-bold uppercase tracking-tight capitalize transition-all",
                                                 draft.color === c
                                                   ? c === 'blue' ? 'bg-blue-500 text-white' : c === 'yellow' ? 'bg-yellow-400 text-yellow-900' : 'bg-red-500 text-white'
                                                   : 'bg-white text-gray-500 hover:bg-gray-50'
@@ -10051,11 +10069,11 @@ export default function App() {
 
                                         {draft.playerId && activePlayerPositions.get(draft.playerId) === 'keeper' && (
                                           <div className="flex flex-col gap-1 p-2 border border-indigo-200 bg-indigo-50 rounded-lg">
-                                            <span className="text-[9px] uppercase font-bold text-indigo-600 tracking-wider">Keeper Swap (optional)</span>
+                                            <span className="text-[11px] uppercase font-bold text-indigo-600 tracking-wider">Keeper Swap (optional)</span>
                                             <select
                                               value={draft.swapPlayerId || ''}
                                               onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: e.target.value || null } : d))}
-                                              className="text-xs border border-indigo-200 rounded p-1.5 bg-white text-indigo-800"
+                                              className="text-sm border border-indigo-200 rounded p-2 bg-white text-indigo-800"
                                             >
                                               <option value="">No swap</option>
                                               {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
@@ -10063,7 +10081,7 @@ export default function App() {
                                                 .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
                                                 .map(rp => (
                                                   <option key={rp.playerId} value={rp.playerId}>
-                                                    Swap in [{(activePlayerPositions.get(rp.playerId) || 'chaser').substring(0, 1).toUpperCase()}] {getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                                    Swap in [{(activePlayerPositions.get(rp.playerId) || 'chaser').substring(0, 1).toUpperCase()}] {withJersey(getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers), rp.number)}
                                                   </option>
                                                 ))}
                                             </select>
@@ -10082,13 +10100,14 @@ export default function App() {
                                       return (
                                         <div className="col-span-2 flex flex-wrap items-center gap-1.5 mt-1">
                                           {/* Red = required (a miss), gray = optional (a goal). Saving enforces it. */}
-                                          <span className={cn("text-[9px] uppercase font-bold tracking-wider", isShot ? 'text-red-600' : 'text-gray-400')}>
+                                          <span className={cn("text-[11px] uppercase font-bold tracking-wider", isShot ? 'text-red-600' : 'text-gray-400')}>
                                             Tag
                                           </span>
                                           {tags.map(tag => (
                                             <TagPill
                                               key={tag}
                                               tag={tag}
+                                              size="md"
                                               selected={current === tag}
                                               onClick={() => setDraftEvents(prev => prev.map(d => d.id !== draft.id ? d
                                                 : { ...d, tagPending: false, specificEventType: current === tag ? null : tag }))}
@@ -10102,7 +10121,7 @@ export default function App() {
                                       <select
                                         value={draft.assistedByPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: e.target.value } : d))}
-                                        className="col-span-2 text-xs border border-purple-200 rounded p-1.5 bg-purple-50 text-purple-800 disabled:opacity-50 mt-1"
+                                        className="col-span-2 text-sm border border-purple-200 rounded p-2 bg-purple-50 text-purple-800 disabled:opacity-50 mt-1"
                                         disabled={!draft.teamId}
                                       >
                                         <option value="">No Assist Data</option>
@@ -10122,7 +10141,7 @@ export default function App() {
                                           })
                                           .map(rp => (
                                             <option key={rp.playerId} value={rp.playerId}>
-                                              Assist - [{(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] {getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                              Assist - [{(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] {withJersey(getPlayerShortName(rp.player, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers), rp.number)}
                                             </option>
                                           ))}
                                       </select>
@@ -10135,30 +10154,30 @@ export default function App() {
                                   <div className="flex gap-1 flex-1">
                                     <button
                                       onClick={() => handleSaveDraftEvent(draft, false)}
-                                      className="flex-1 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] py-1.5 rounded-lg transition-colors shadow flex items-center justify-center gap-1 min-h-[32px] px-1"
+                                      className="flex-1 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2 rounded-lg transition-colors shadow flex items-center justify-center gap-1 min-h-[40px] px-1"
                                     >
-                                      <CheckCircle2 className="w-3.5 h-3.5" /> Save
+                                      <CheckCircle2 className="w-4 h-4" /> Save
                                     </button>
                                     <button
                                       onClick={() => handleSaveDraftEvent(draft, true)}
-                                      className="flex-1 shrink-0 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-[11px] py-1.5 rounded-lg transition-colors shadow flex items-center justify-center gap-1 min-h-[32px] px-1"
+                                      className="flex-1 shrink-0 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm py-2 rounded-lg transition-colors shadow flex items-center justify-center gap-1 min-h-[40px] px-1"
                                     >
-                                      <CheckCircle2 className="w-3.5 h-3.5" /> + Next
+                                      <CheckCircle2 className="w-4 h-4" /> + Next
                                     </button>
                                   </div>
                                 ) : (
                                   <button
                                     onClick={() => handleSaveDraftEvent(draft, false)}
-                                    className="flex-1 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] py-1.5 rounded-lg transition-colors shadow flex items-center justify-center gap-1.5 min-h-[32px]"
+                                    className="flex-1 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2 rounded-lg transition-colors shadow flex items-center justify-center gap-1.5 min-h-[40px]"
                                   >
-                                    <CheckCircle2 className="w-3.5 h-3.5" /> Save to Timeline
+                                    <CheckCircle2 className="w-4 h-4" /> Save to Timeline
                                   </button>
                                 )}
                                 <button
                                   onClick={() => handleDeleteDraftEvent(draft.id)}
-                                  className="w-10 shrink-0 bg-red-50 border border-red-100 hover:bg-red-100 text-red-500 font-bold p-1.5 text-[11px] rounded-lg transition-colors flex items-center justify-center min-h-[32px]"
+                                  className="w-10 shrink-0 bg-red-50 border border-red-100 hover:bg-red-100 text-red-500 font-bold p-2 text-sm rounded-lg transition-colors flex items-center justify-center min-h-[40px]"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-4 h-4" />
                                 </button>
                               </div>
                             </div>
@@ -11691,22 +11710,14 @@ export default function App() {
                 {player && renderScrubControls()}
               </div>
 
-              <div className="shrink-0 flex items-center justify-between gap-3 pb-1">
-                <button
-                  data-tour="switch-video"
-                  onClick={() => setCurrentVideo(null)}
-                  className="py-1 text-xs font-bold uppercase tracking-wider text-gray-400 hover:text-gray-900 flex items-center gap-2 transition-colors"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  Switch Video
-                </button>
-                {!user && (
+              {!user && (
+                <div className="shrink-0 flex items-center justify-end gap-3 pb-1">
                   <span className="text-xs text-gray-400 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4" />
                     Sign in to track stats and vote
                   </span>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* ---- Ungrouped views, in the order they were popped out ---- */}

@@ -48,7 +48,7 @@ import type { TutorialStep } from './types';
  *   [data-tour="draft-queue"]      Pending Events Queue
  *   [data-tour="rosters-panel"]    the Players panel body
  *   [data-tour="momentum-panel"]   the Momentum panel body
- *   [data-tour="switch-video"]     Switch Video button
+ *   [data-tour="switch-video"]     back-to-video-list button on the scoreboard
  *
  * Use `target: 'body'` with `placement: 'center'` for a card with no anchor.
  *
