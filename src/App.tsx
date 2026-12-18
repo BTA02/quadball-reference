@@ -6573,6 +6573,28 @@ export default function App() {
     [statsEvents, listsGames]
   );
 
+  // Playstyle Groups (on the Lists page) can widen past fully complete games: 'public' adds
+  // games with one complete side (only that side's players get stat lines), 'all' takes every
+  // game with events, both sides counted as tracked so far. Same privacy rule as the
+  // dashboard; the Stats page's own filters don't apply here.
+  const listsVisibleGames = useMemo(() => {
+    const withEvents = new Set(statsEvents.map(e => e.gameId));
+    return statsGames.filter(g => {
+      if (!withEvents.has(g.id)) return false;
+      if (!currentSeasonId || g.seasonId !== currentSeasonId) return true;
+      if (!isSignedIn) return false;
+      if (g.authorId === user.uid) return true;
+      return !!(currentUserTeamId && (g.authorTeamId === currentUserTeamId || g.homeTeamId === currentUserTeamId || g.awayTeamId === currentUserTeamId));
+    });
+  }, [statsGames, statsEvents, currentSeasonId, isSignedIn, user, currentUserTeamId]);
+  const listsScoped = useMemo(() => {
+    const partialGames = listsVisibleGames.filter(g => gameMatchesScope(g, 'public'));
+    return {
+      public: { games: partialGames, events: scopeEventsToCompleteTeams(statsEvents, partialGames, 'public') },
+      all: { games: listsVisibleGames, events: scopeEventsToCompleteTeams(statsEvents, listsVisibleGames, 'all') },
+    };
+  }, [statsEvents, listsVisibleGames]);
+
   // Contextually filter dropdowns to only show options that contain data
   const filteredDropdownSeasons = useMemo(() => {
     const activeSeasonIds = new Set(dashboardGames.map(g => g.seasonId));
@@ -11397,6 +11419,7 @@ export default function App() {
             events={listsEvents}
             teams={statsTeams}
             games={listsGames}
+            widerPools={listsScoped}
             seasons={statsSeasons}
             statsFilter="full"
             onPlayerSelect={handlePlayerProfileClick}
