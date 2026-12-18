@@ -6472,6 +6472,23 @@ export default function App() {
   const currentUserTeamId = useMemo(() => (isSignedIn ? teams.find(t => t.memberUids?.includes(user!.uid))?.id : undefined), [teams, user, isSignedIn]);
   const currentSeasonId = ''; // All stats public
 
+  /** A season's year: its `year` field, else the first 4-digit number in its name. */
+  const seasonYearOf = (seasonId?: string | null): string | null => {
+    const s = seasonId ? statsSeasons.find(x => x.id === seasonId) : undefined;
+    if (!s) return null;
+    return s.year || (s.name && s.name.match(/\d{4}/)?.[0]) || null;
+  };
+  /** A tournament's year for filtering: its season's year when it has one, else its own. */
+  const tournamentYearOf = (t: Tournament): string | null => seasonYearOf(t.seasonId) || t.year || null;
+
+  // The Stats filters' tournament list, with each tournament's year set to its season's year so
+  // the Year chips and the Tournament list agree.
+  const statsFilterTournaments = useMemo(
+    () => tournaments.map(t => ({ ...t, year: tournamentYearOf(t) || undefined })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tournaments, statsSeasons],
+  );
+
   const statsYears = useMemo(() => {
     const ySet = new Set<string>();
     statsSeasons.forEach(s => {
@@ -6529,14 +6546,22 @@ export default function App() {
       });
     }
 
-    // Year filtering (multi-select)
+    // Year filtering (multi-select). A year means a *season* year, never the calendar date a
+    // game was played: USQ's 2025 season runs fall 2025 into spring 2026, so picking 2025 keeps
+    // those spring 2026 games and drops spring 2025 ones (the 2024 season). A game with no
+    // season goes by its tournament's year, and only with neither by its date.
     if (statsSelectedYears.length > 0) {
       const yearSet = new Set(statsSelectedYears);
-      const validSeasonIds = new Set(statsSeasons.filter(s => {
-         const y = s.year || (s.name && s.name.match(/\d{4}/)?.[0]);
-         return y ? yearSet.has(y) : false;
-      }).map(s => s.id));
-      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && statsSelectedYears.some(y => g.date?.startsWith(y))));
+      filtered = filtered.filter(g => {
+        if (g.seasonId && statsSeasons.some(s => s.id === g.seasonId)) {
+          const y = seasonYearOf(g.seasonId);
+          return !!y && yearSet.has(y);
+        }
+        const t = g.tournamentId ? tournaments.find(x => x.id === g.tournamentId) : undefined;
+        const ty = t ? tournamentYearOf(t) : null;
+        if (ty) return yearSet.has(ty);
+        return !!g.date && statsSelectedYears.some(y => g.date!.startsWith(y));
+      });
     }
 
     // Tournament filtering (multi-select)
@@ -6546,7 +6571,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons, tournaments]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -11266,7 +11291,7 @@ export default function App() {
                 years={statsSelectedYears} onYearChange={setStatsSelectedYears}
                 availableYears={statsYears}
                 tournamentIds={statsTournamentIds} onTournamentChange={setStatsTournamentIds}
-                tournaments={tournaments}
+                tournaments={statsFilterTournaments}
                 teamIds={statsTeamIds} onTeamChange={setStatsTeamIds}
                 teams={filteredDropdownTeams}
                 search={statsSearch} onSearchChange={setStatsSearch}
