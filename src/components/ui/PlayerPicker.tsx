@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils';
 
 export interface PlayerPickerOption {
   id: string;
-  /** Jersey number, shown first in its own column. */
+  /** Jersey number, shown right-aligned at the end of the row. */
   number?: string | null;
   name: string;
   /** On-pitch position letter (C / K / B / S), shown after the name. */
@@ -13,27 +13,31 @@ export interface PlayerPickerOption {
   position?: string | null;
 }
 
+/** Rows in each section of the grid. Fixed, so the popup is the same size every time. */
+const PITCH_ROWS = 4; // "nobody" + up to 7 on pitch, two columns
+const BENCH_ROWS = 12; // up to 24 on the bench before the grid grows
+
 /**
- * The pending-queue player picker. A native <select> opens wherever the browser likes (upwards
- * near the bottom of the screen, scrolled to the current pick), so this one always opens
- * downwards with the top of the list showing: on-pitch players first, a line, then the bench.
- * Opening scrolls the list into view inside its panel if it would run off the bottom.
+ * The pending-queue player picker. Opens a fixed-size grid under the button instead of a
+ * scrolling list: "nobody" and the on-pitch players on top (two columns, filled top to bottom,
+ * so C C C sits beside K B B S), a line, then the bench in two columns by last name. Nothing
+ * scrolls inside it; if it runs off the panel, the panel scrolls down to show it.
  */
 export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, className, ...rest }: {
   value: string | null | undefined;
   onChange: (id: string | null) => void;
-  /** The "nobody" choice at the top of the list, also shown when nothing is picked. */
+  /** The "nobody" choice, first in the grid, also shown when nothing is picked. */
   emptyLabel: string;
-  /** Option groups, top to bottom, with a divider between non-empty ones (on pitch, bench). */
+  /** [on pitch, bench]. Either may be empty. */
   groups: PlayerPickerOption[][];
   disabled?: boolean;
   className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'onChange'>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const shown = groups.filter(g => g.length > 0);
-  const current = shown.flat().find(o => o.id === value) || null;
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [pitch = [], bench = []] = groups;
+  const current = [...pitch, ...bench].find(o => o.id === value) || null;
 
   // Close on a click elsewhere or Escape.
   useEffect(() => {
@@ -45,30 +49,55 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [open]);
 
-  // Always start at the top, and bring the whole list on screen by scrolling the panel down.
+  // Bring the whole grid on screen by scrolling the panel down if it runs off the bottom.
   useLayoutEffect(() => {
-    if (!open || !listRef.current) return;
-    listRef.current.scrollTop = 0;
-    listRef.current.scrollIntoView({ block: 'nearest' });
+    if (open) gridRef.current?.scrollIntoView({ block: 'nearest' });
   }, [open]);
 
   const pick = (id: string | null) => { onChange(id); setOpen(false); };
 
-  const row = (o: PlayerPickerOption | null) => (
-    <span className="flex items-baseline gap-2 min-w-0">
-      <span className="w-6 shrink-0 text-right font-bold tabular-nums text-gray-500">{o?.number?.trim() || ''}</span>
-      {o ? (() => {
-        // "C. Castilaw": the initial gets a fixed-width slot so last names start in one column.
-        const m = o.name.match(/^(\S+\.)\s+(.+)$/);
-        return (
-          <span className="flex items-baseline min-w-0 text-gray-900">
-            <span className="min-w-6 shrink-0">{m ? m[1] : ''}</span>
-            <span className="truncate">{m ? m[2] : o.name}</span>
-          </span>
-        );
-      })() : <span className="truncate text-gray-400">{emptyLabel}</span>}
-      {o?.pos && <span className="shrink-0 text-xs font-semibold text-gray-400">{o.pos}</span>}
-    </span>
+  /** Name left (initial in a fixed slot so last names line up), position, number right. */
+  const row = (o: PlayerPickerOption | null) => {
+    if (!o) return <span className="truncate text-gray-400">{emptyLabel}</span>;
+    const m = o.name.match(/^(\S+\.)\s+(.+)$/);
+    return (
+      <span className="flex items-baseline gap-1 w-full min-w-0">
+        <span className="flex items-baseline min-w-0 text-gray-900">
+          <span className="min-w-6 shrink-0">{m ? m[1] : ''}</span>
+          <span className="truncate">{m ? m[2] : o.name}</span>
+        </span>
+        {o.pos && <span className="shrink-0 text-xs font-semibold text-gray-400">{o.pos}</span>}
+        <span className="ml-auto pl-1 shrink-0 font-bold tabular-nums text-gray-500">{o.number?.trim() || ''}</span>
+      </span>
+    );
+  };
+
+  const cell = (o: PlayerPickerOption | null) => (
+    <button
+      key={o ? o.id : '__none'}
+      type="button"
+      role="option"
+      aria-selected={o ? o.id === value : !current}
+      data-picker-option={o ? '' : undefined}
+      data-position={o?.position || undefined}
+      onClick={() => pick(o ? o.id : null)}
+      className={cn(
+        'h-7 px-2 rounded text-left text-sm flex items-center min-w-0 hover:bg-gray-100',
+        (o ? o.id === value : !current) && 'bg-emerald-50 ring-1 ring-emerald-300',
+      )}
+    >
+      {row(o)}
+    </button>
+  );
+
+  /** Two columns, filled top to bottom, at least `rows` tall (grows only past 2 x rows). */
+  const section = (items: (PlayerPickerOption | null)[], rows: number) => (
+    <div
+      className="grid grid-cols-2 grid-flow-col gap-x-2 gap-y-px"
+      style={{ gridTemplateRows: `repeat(${Math.max(rows, Math.ceil(items.length / 2))}, 1.75rem)` }}
+    >
+      {items.map(cell)}
+    </div>
   );
 
   return (
@@ -79,41 +108,20 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
         onClick={() => setOpen(o => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="w-full flex items-center justify-between gap-1 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white text-left disabled:opacity-50"
+        className="w-full flex items-center justify-between gap-1 text-sm border border-gray-300 rounded px-2 py-2 shadow-sm bg-white text-left disabled:opacity-50"
       >
         {row(current)}
         <ChevronDown className="w-4 h-4 shrink-0 text-gray-400" />
       </button>
       {open && (
         <div
-          ref={listRef}
+          ref={gridRef}
           role="listbox"
-          className="absolute left-0 right-0 top-full mt-1 z-30 max-h-[50vh] overflow-y-auto bg-white border border-gray-300 rounded shadow-lg py-1 text-sm"
+          className="absolute right-0 top-full mt-1 z-30 w-[22rem] max-w-[calc(100vw-1rem)] bg-white border border-gray-300 rounded-lg shadow-lg p-2"
         >
-          <button type="button" role="option" aria-selected={!current} onClick={() => pick(null)}
-            className={cn('w-full px-1.5 py-1.5 text-left hover:bg-gray-100', !current && 'bg-gray-50')}>
-            {row(null)}
-          </button>
-          {shown.map((g, gi) => (
-            <React.Fragment key={gi}>
-              {/* The first group follows "nobody" directly; later ones (the bench) get a line. */}
-              {gi > 0 && <div className="my-1 border-t border-gray-300" role="separator" />}
-              {g.map(o => (
-                <button
-                  key={o.id}
-                  type="button"
-                  role="option"
-                  aria-selected={o.id === value}
-                  data-picker-option=""
-                  data-position={o.position || undefined}
-                  onClick={() => pick(o.id)}
-                  className={cn('w-full px-1.5 py-1.5 text-left hover:bg-gray-100', o.id === value && 'bg-emerald-50')}
-                >
-                  {row(o)}
-                </button>
-              ))}
-            </React.Fragment>
-          ))}
+          {section([null, ...pitch], PITCH_ROWS)}
+          <div className="my-2 border-t border-gray-300" role="separator" />
+          {section(bench, BENCH_ROWS)}
         </div>
       )}
     </div>
