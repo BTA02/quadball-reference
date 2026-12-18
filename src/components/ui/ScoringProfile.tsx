@@ -8,9 +8,10 @@ import { cn } from '../../lib/utils';
  * same games, so "is 4/7 good?" answers itself.
  *
  * Lanes follow lib/eventTags.ts and the Box Score:
- *   Shot  = goals tagged Shot vs misses tagged Shot                          (Ss%)
- *   Drive = goals tagged Dunk vs misses tagged Drive or KO                    (Sd%)
- *   ?     = untagged goals vs untagged misses, shown only when there are any (S?%)
+ *   Shot  = goals tagged Shot vs misses tagged Shot        (Ss%)
+ *   Drive = goals tagged Dunk vs misses tagged Drive or KO  (Sd%)
+ * Untagged goals and misses count only in aggregate totals, never in a breakdown, so they
+ * are left out here entirely (Andrew, 2026-12-18).
  */
 
 export interface ScoringCounts {
@@ -19,14 +20,11 @@ export interface ScoringCounts {
   dunkGoals: number;
   driveMisses: number;
   koMisses: number;
-  untaggedGoals: number;
-  untaggedMisses: number;
 }
 
 /** Pulls the counts out of an AdvancedPlayerStats row (or a sum of them). */
 export function scoringCounts(s: {
   shotGoals: number; shotMisses: number; dunkGoals: number; attempts: number; missKo: number;
-  untaggedGoals: number; untaggedMisses: number;
 }): ScoringCounts {
   return {
     shotGoals: s.shotGoals || 0,
@@ -34,26 +32,24 @@ export function scoringCounts(s: {
     dunkGoals: s.dunkGoals || 0,
     driveMisses: s.attempts || 0,
     koMisses: s.missKo || 0,
-    untaggedGoals: s.untaggedGoals || 0,
-    untaggedMisses: s.untaggedMisses || 0,
   };
 }
 
 export function sumCounts(rows: ScoringCounts[]): ScoringCounts {
-  const out: ScoringCounts = { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, koMisses: 0, untaggedGoals: 0, untaggedMisses: 0 };
+  const out: ScoringCounts = { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, koMisses: 0 };
   for (const r of rows) for (const k of Object.keys(out) as (keyof ScoringCounts)[]) out[k] += r[k];
   return out;
 }
 
 // Lane colours are the tag pill colours (TAG_COLORS): Shot orange-500, Dunk sky-600.
-const COLORS = { shot: '#f97316', drive: '#0284c7', untagged: '#9ca3af' };
+const COLORS = { shot: '#f97316', drive: '#0284c7' };
 type Kind = 'goal' | 'miss' | 'ko';
 
 /** Above this many chances in the busiest lane, every lane becomes one bar scaled to it. */
 const MAX_BLOCKS = 40;
 
 interface Lane {
-  key: 'shot' | 'drive' | 'untagged';
+  key: 'shot' | 'drive';
   label: string;
   hint: string;
   goals: number;
@@ -90,8 +86,8 @@ function Block({ kind, color, title }: { kind: Kind; color: string; title: strin
 function LaneMarks({ lane, color, maxTaken }: { lane: Lane; color: string; maxTaken: number }) {
   const taken = lane.goals + lane.misses + lane.kos;
   if (taken === 0) return <span className="text-xs text-gray-300">No chances</span>;
-  const missLabel = lane.key === 'drive' ? 'Missed drive' : lane.key === 'shot' ? 'Missed shot' : 'Untagged miss';
-  const goalLabel = lane.key === 'drive' ? 'Dunk (goal)' : lane.key === 'shot' ? 'Shot (goal)' : 'Untagged goal';
+  const missLabel = lane.key === 'drive' ? 'Missed drive' : 'Missed shot';
+  const goalLabel = lane.key === 'drive' ? 'Dunk (goal)' : 'Shot (goal)';
   if (maxTaken > MAX_BLOCKS) {
     const parts: [Kind, number, string][] = [['goal', lane.goals, goalLabel], ['miss', lane.misses, missLabel], ['ko', lane.kos, 'KO on a drive']];
     return (
@@ -154,16 +150,16 @@ function insights(c: ScoringCounts, field: ScoringCounts): string[] {
     const fieldTagged = field.shotGoals + field.shotMisses + field.dunkGoals + field.driveMisses + field.koMisses;
     const fieldDrive = fieldTagged > 0 ? Math.round(((field.dunkGoals + field.driveMisses + field.koMisses) / fieldTagged) * 100) : null;
     const style = drivePct >= 65 ? 'Finishes at the hoop' : drivePct <= 35 ? 'A shooter' : 'Balanced';
-    out.push(`${style}: ${drivePct}% of tagged chances are drives${fieldDrive !== null ? ` (${fieldDrive}% for everyone in these games)` : ''}.`);
+    out.push(`${style}: ${drivePct}% of chances are drives${fieldDrive !== null ? ` (${fieldDrive}% for everyone in these games)` : ''}.`);
   }
   const goals = c.shotGoals + c.dunkGoals;
   if (goals >= 3 && c.dunkGoals > 0 && c.shotGoals > 0) {
-    out.push(`${Math.round((c.dunkGoals / goals) * 100)}% of tagged goals are dunks.`);
+    out.push(`${Math.round((c.dunkGoals / goals) * 100)}% of goals are dunks.`);
   }
   if (driveTaken >= 3 && c.koMisses > 0) {
     out.push(`Knocked out on ${c.koMisses} of ${driveTaken} drives.`);
   }
-  if (tagged > 0 && tagged < 4) out.push('Small sample: only a few tagged chances so far.');
+  if (tagged > 0 && tagged < 4) out.push('Small sample: only a few chances so far.');
   return out;
 }
 
@@ -192,12 +188,6 @@ export function ScoringProfile({ counts: realCounts, field: realField, className
       avg: pct(field.dunkGoals, field.dunkGoals + field.driveMisses + field.koMisses),
     },
   ];
-  if (counts.untaggedGoals + counts.untaggedMisses > 0) {
-    lanes.push({
-      key: 'untagged', label: 'Untagged', hint: 'Goals and misses with no tag yet (S?%)',
-      goals: counts.untaggedGoals, misses: counts.untaggedMisses, kos: 0, avg: null,
-    });
-  }
   const total = lanes.reduce((n, l) => n + l.goals + l.misses + l.kos, 0);
   const maxTaken = Math.max(...lanes.map(l => l.goals + l.misses + l.kos));
   const notes = insights(counts, field);
@@ -214,7 +204,7 @@ export function ScoringProfile({ counts: realCounts, field: realField, className
         </div>
       </div>
       {total === 0 ? (
-        <div className="p-8 text-center text-gray-400 text-sm">No goals or misses for this selection.</div>
+        <div className="p-8 text-center text-gray-400 text-sm">No tagged goals or misses for this selection.</div>
       ) : (
         <div className="p-4 flex flex-col gap-3">
           {/* Label, made/taken and %, the % track, then one block per chance (wraps on phones). */}
@@ -234,9 +224,7 @@ export function ScoringProfile({ counts: realCounts, field: realField, className
                     <span className="ml-1.5 font-semibold text-gray-900">{fmtPct(value)}</span>
                   </div>
                   <div>
-                    {lane.key === 'untagged'
-                      ? <span className="text-[11px] text-gray-400">Tag these to compare</span>
-                      : <PctTrack value={value} avg={lane.avg} color={color} label={`${lane.label} scoring %`} />}
+                    <PctTrack value={value} avg={lane.avg} color={color} label={`${lane.label} scoring %`} />
                   </div>
                   <div className="col-span-3 sm:col-span-1 mb-1 sm:mb-0">
                     <LaneMarks lane={lane} color={color} maxTaken={maxTaken} />

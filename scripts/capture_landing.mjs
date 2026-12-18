@@ -198,8 +198,8 @@ const STAGED = {
   // The Scoring Profile chart (components/ui/ScoringProfile.tsx): Shot 1/4, Drive 4/6 with one KO,
   // matching the season row (5 goals, 5 misses). `field` is a made-up "everyone in these games" for the average ticks.
   scoring: {
-    counts: { shotGoals: 1, shotMisses: 3, dunkGoals: 4, driveMisses: 1, koMisses: 1, untaggedGoals: 0, untaggedMisses: 0 },
-    field: { shotGoals: 30, shotMisses: 49, dunkGoals: 61, driveMisses: 32, koMisses: 18, untaggedGoals: 0, untaggedMisses: 0 },
+    counts: { shotGoals: 1, shotMisses: 3, dunkGoals: 4, driveMisses: 1, koMisses: 1 },
+    field: { shotGoals: 30, shotMisses: 49, dunkGoals: 61, driveMisses: 32, koMisses: 18 },
   },
   // opponent, label, then GP MIN G A TO + − +/−
   games: [
