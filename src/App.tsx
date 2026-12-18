@@ -5438,9 +5438,9 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
 }
 
 /**
- * A roster player's option text for the pending-queue pickers: the short name, padded so every
- * jersey number in the list lines up in one column ("J. Doe       12"). The pickers use a
- * monospace font, and option text collapses ordinary spaces, so the padding is non-breaking.
+ * A roster player's option text for the pending-queue pickers: the short name, padded so the
+ * jersey numbers roughly line up in a column ("J. Doe       12"). Rough, not exact: the pickers
+ * keep the normal font. Option text collapses ordinary spaces, so the padding is non-breaking.
  */
 const rosterLabel = (rp: { player?: Player; number?: string | null }, pool: { player?: Player; number?: string | null }[]) => {
   const name = getPlayerShortName(rp.player, pool);
@@ -9979,7 +9979,7 @@ export default function App() {
                                             return updatedDraft;
                                           }));
                                         }}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white font-mono', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
                                       >
                                         <option value="" className="text-gray-500">No player</option>
                                         {pool
@@ -10040,7 +10040,7 @@ export default function App() {
                                       <select
                                         value={draft.subPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white font-mono', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                         disabled={!draft.teamId}
                                       >
                                         <option value="" className="text-gray-500">Nobody</option>
@@ -10085,7 +10085,7 @@ export default function App() {
                                             <select
                                               value={draft.swapPlayerId || ''}
                                               onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: e.target.value || null } : d))}
-                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white font-mono', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                             >
                                               <option value="" className="text-gray-500">No keeper swap</option>
                                               {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
@@ -10134,7 +10134,7 @@ export default function App() {
                                       <select
                                         value={draft.assistedByPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white font-mono', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                         disabled={!draft.teamId}
                                       >
                                         <option value="" className="text-gray-500">No assist</option>
