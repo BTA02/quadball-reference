@@ -8,14 +8,15 @@ import {
 import { toTagged } from '../lib/eventTags';
 import {
   clusterPlayers, clusterVerdict, onlySidesWithTrackedSubs, ClusterInputRow, ClusterResult, ClusterMember,
-  QUADBALL_CLUSTER_FEATURES, BEATER_CLUSTER_FEATURES,
+  QUADBALL_CLUSTER_FEATURES, BEATER_CLUSTER_FEATURES, SCORING_CLUSTER_FEATURES,
+  QUADBALL_ARCHETYPES, SCORING_ARCHETYPES,
 } from '../lib/playerClusters';
 import { cn, StatsTabSelector, StatsTabButton } from './ui/StatsTable';
 
 interface Player { id: string; firstName: string; lastName: string; [k: string]: any; }
 interface GameEvent { id: string; type: string; playerId?: string; [k: string]: any; }
 
-type Group = 'quadball' | 'beater';
+type Group = 'quadball' | 'scoring' | 'beater';
 
 // Categorical slots in fixed order (dataviz reference palette); shapes double-encode the
 // group, since past three colours a scatter can't rely on hue alone.
@@ -120,6 +121,79 @@ function buildQuadballRows(events: GameEvent[], players: Player[], games: any[],
     });
 }
 
+/**
+ * Games where the shot/dunk and shot/drive/KO tags can be trusted: at least 8 goals + misses,
+ * and 80% or more of them tagged. In other games an untagged goal could be either kind.
+ */
+export function taggedGameIds(events: GameEvent[]): Set<string> {
+  const tot = new Map<string, { all: number; tagged: number }>();
+  for (const e of events) {
+    const { type, specificEventType } = toTagged(e as any);
+    if (type !== 'goal' && type !== 'shot') continue;
+    const c = tot.get(e.gameId) || { all: 0, tagged: 0 };
+    c.all++;
+    if (specificEventType) c.tagged++;
+    tot.set(e.gameId, c);
+  }
+  const ids = new Set<string>();
+  tot.forEach((c, id) => { if (c.all >= 8 && c.tagged / c.all >= 0.8) ids.add(id); });
+  return ids;
+}
+
+function buildScoringRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
+  const ids = taggedGameIds(events);
+  const ev = events.filter(e => ids.has(e.gameId));
+  const gs = games.filter(g => ids.has(g.id));
+  const counts = new Map<string, { gs: number; gd: number; ms: number; md: number }>();
+  for (const e of ev) {
+    if (!e.playerId) continue;
+    const { type, specificEventType: tag } = toTagged(e as any);
+    if (type !== 'goal' && type !== 'shot') continue;
+    const c = counts.get(e.playerId) || { gs: 0, gd: 0, ms: 0, md: 0 };
+    if (type === 'goal' && tag === 'shot') c.gs++;
+    if (type === 'goal' && tag === 'dunk') c.gd++;
+    if (type === 'shot' && tag === 'shot') c.ms++;
+    if (type === 'shot' && (tag === 'drive' || tag === 'ko')) c.md++;
+    counts.set(e.playerId, c);
+  }
+  const rows = buildQuadballRows(ev, players, gs, filters);
+  const zero = { gs: 0, gd: 0, ms: 0, md: 0 };
+  // Pool rates the shares are shrunk toward.
+  let tGs = 0, tGd = 0, tMs = 0, tMd = 0, tA = 0;
+  rows.forEach(r => {
+    const c = counts.get(r.id) || zero;
+    tGs += c.gs; tGd += c.gd; tMs += c.ms; tMd += c.md; tA += (r.values.a20 ?? 0) * r.minutes / 20;
+  });
+  const shrink = (x: number, n: number, p: number) => 100 * (x + 4 * p) / (n + 4);
+  const rate = (x: number, n: number) => n > 0 ? x / n : 0.5;
+  const pShot = rate(tGs + tMs, tGs + tGd + tMs + tMd);
+  const pAst = rate(tA, tA + tGs + tGd);
+  const pDrv = rate(tGd, tGd + tMd);
+  const pSht = rate(tGs, tGs + tMs);
+  return rows.map(r => {
+    const c = counts.get(r.id) || zero;
+    const a = (r.values.a20 ?? 0) * r.minutes / 20;
+    const chances = c.gs + c.gd + c.ms + c.md;
+    const per20 = (v: number) => r.minutes > 0 ? (v / r.minutes) * 20 : 0;
+    return {
+      ...r,
+      chances: chances + a,
+      values: {
+        shotShare: shrink(c.gs + c.ms, chances, pShot),
+        astShare: shrink(a, a + c.gs + c.gd, pAst),
+        driveFin: shrink(c.gd, c.gd + c.md, pDrv),
+        shotFin: shrink(c.gs, c.gs + c.ms, pSht),
+        vol20: per20(chances + a),
+        gs20: per20(c.gs), gd20: per20(c.gd), ms20: per20(c.ms), md20: per20(c.md),
+        a20: r.values.a20, to20: r.values.to20, usg: r.values.usg, kpr: r.values.kpr,
+      },
+    };
+  })
+    // A style needs something to read: at least 5 goals, misses and assists in tagged games.
+    .filter(r => r.chances >= 5)
+    .map(({ chances, ...r }) => r);
+}
+
 function buildBeaterRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
   return computeBeaterActivityStats(events as any, players as any, games as any, filters).map(b => ({
     id: b.playerId,
@@ -152,25 +226,30 @@ export default function PlaystyleClusters({
   const subsTracked = useMemo(() => onlySidesWithTrackedSubs(scopedEvents), [scopedEvents]);
   const events = subsTracked.events;
   const games = scope !== 'full' && widerPools ? widerPools[scope].games : completeGames;
-  const [minMinutes, setMinMinutes] = useState<Record<Group, number>>({ quadball: 60, beater: 20 });
+  const [minMinutes, setMinMinutes] = useState<Record<Group, number>>({ quadball: 30, scoring: 20, beater: 20 });
   const [kChoice, setKChoice] = useState<number | 'auto'>('auto');
   const [showHelp, setShowHelp] = useState(false);
-  const featureDefs = group === 'quadball' ? QUADBALL_CLUSTER_FEATURES : BEATER_CLUSTER_FEATURES;
+  const featureDefs = group === 'quadball' ? QUADBALL_CLUSTER_FEATURES : group === 'scoring' ? SCORING_CLUSTER_FEATURES : BEATER_CLUSTER_FEATURES;
+  const templates = group === 'quadball' ? QUADBALL_ARCHETYPES : group === 'scoring' ? SCORING_ARCHETYPES : [];
   const [enabled, setEnabled] = useState<Record<Group, Set<string>>>(() => ({
     quadball: new Set(QUADBALL_CLUSTER_FEATURES.filter(f => f.defaultOn).map(f => f.key)),
+    scoring: new Set(SCORING_CLUSTER_FEATURES.filter(f => f.defaultOn).map(f => f.key)),
     beater: new Set(BEATER_CLUSTER_FEATURES.filter(f => f.defaultOn).map(f => f.key)),
   }));
   const [hover, setHover] = useState<ClusterMember | null>(null);
 
   const allRows = useMemo(
-    () => group === 'quadball' ? buildQuadballRows(events, players, games, filters) : buildBeaterRows(events, players, games, filters),
+    () => group === 'quadball' ? buildQuadballRows(events, players, games, filters)
+      : group === 'scoring' ? buildScoringRows(events, players, games, filters)
+        : buildBeaterRows(events, players, games, filters),
     [group, events, players, games, filters]
   );
+  const taggedCount = useMemo(() => group === 'scoring' ? taggedGameIds(events).size : 0, [group, events]);
   const rows = useMemo(() => allRows.filter(r => r.minutes >= minMinutes[group]), [allRows, minMinutes, group]);
   const features = useMemo(() => featureDefs.filter(f => enabled[group].has(f.key)), [featureDefs, enabled, group]);
 
   // Opted-out players stay in the pool (so everyone else's groups don't move) and come off the display.
-  const result: ClusterResult | null = useMemo(() => clusterPlayers(rows, features, kChoice), [rows, features, kChoice]);
+  const result: ClusterResult | null = useMemo(() => clusterPlayers(rows, features, kChoice, 7, templates), [rows, features, kChoice, templates]);
   const verdict = result ? clusterVerdict(result) : null;
   const visible = (m: ClusterMember) => !hiddenPlayerIds.has(m.id);
   const q = search.trim().toLowerCase();
@@ -225,6 +304,7 @@ export default function PlaystyleClusters({
         </div>
         <StatsTabSelector>
           <StatsTabButton isFirst active={group === 'quadball'} onClick={() => { setGroup('quadball'); setKChoice('auto'); }} label="Chasers & Keepers" activeClass="bg-emerald-600 text-white" />
+          <StatsTabButton active={group === 'scoring'} onClick={() => { setGroup('scoring'); setKChoice('auto'); }} label="Scoring Styles" activeClass="bg-emerald-600 text-white" />
           <StatsTabButton active={group === 'beater'} onClick={() => { setGroup('beater'); setKChoice('auto'); }} label="Beaters" activeClass="bg-neutral-900 text-white" />
         </StatsTabSelector>
       </div>
@@ -235,7 +315,8 @@ export default function PlaystyleClusters({
           <p className="opacity-80">No archetypes are defined up front. Each qualifying player becomes a row of the stats ticked below, all as rates (per 20 minutes, percentages, minutes per game) so a player's minutes don't decide their group. Every stat is z-scored against the pool, so each one counts equally, and <strong>k-means</strong> splits the pool into the number of groups picked. A group's <strong>traits</strong> are the stats where its average sits furthest from the pool's average, in standard deviations.</p>
           <p className="opacity-80"><strong>Is it real?</strong> Two checks, because with this few players k-means will always return groups. <strong>Separation</strong> (silhouette, -1 to 1) is compared with the same score on shuffled data, where every stat column is shuffled on its own: same spreads, no real playstyles. <strong>Holds up</strong> is bootstrap stability: resample the players 40 times, regroup, and measure how well each group is found again (0 to 1; about 0.75 or more is a solid group, under 0.5 is not).</p>
           <p className="opacity-80">The map squeezes all the stats into two directions (principal components); the axis titles say which stats each direction is made of. Players near their group's centre are listed first. A ~ marks a borderline player who sits about as close to another group.</p>
-          <p className="opacity-60 italic">Names are working suggestions from each group's two strongest traits. Games: All (the default here) uses every game with tracked events, so a half-tracked game can undercount someone; With Partial keeps games with at least one side marked complete and counts only that side; Complete matches the other lists on this page. Per-minute stats need real minutes, so a team's side of a game counts only if its subs were tracked (10+ sub-ins: the lineup plus a few real subs); otherwise its starters look like they played the whole video with almost no events.</p>
+          <p className="opacity-80"><strong>Names.</strong> Each named archetype (Shooter, Dunker, Slasher, Off-ball cutter...) is a direction: which stats should be high and which low. A group takes the name its centre points closest to (cosine match, 50% or more, each name used once); otherwise it's described by its two strongest traits. <strong>Scoring Styles</strong> uses the shot/dunk goal tags and shot/drive/KO miss tags, so it only counts games where at least 80% of goals and misses are tagged, and players with at least 5 goals, misses and assists there. Its default stats are mixes (what share of chances are shots, what share of output is assists, finishing % on drives and on shots) plus one volume stat, so a busy player and a quiet one with the same habits land together.</p>
+          <p className="opacity-60 italic"> Games: All (the default here) uses every game with tracked events, so a half-tracked game can undercount someone; With Partial keeps games with at least one side marked complete and counts only that side; Complete matches the other lists on this page. Per-minute stats need real minutes, so a team's side of a game counts only if its subs were tracked (10+ sub-ins: the lineup plus a few real subs); otherwise its starters look like they played the whole video with almost no events.</p>
         </div>
       )}
 
@@ -257,6 +338,7 @@ export default function PlaystyleClusters({
         )}
         <span className="text-xs text-gray-400 font-mono" title={`${subsTracked.droppedSides} team-games left out because their subs weren't tracked`}>
           {rows.length} qualified players &bull; {subsTracked.keptSides} team-games with tracked subs
+          {group === 'scoring' && <> &bull; {taggedCount} games with tags</>}
         </span>
         <button onClick={downloadCsv} disabled={!result} className="ml-auto flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800 border border-gray-200 rounded-lg px-2.5 py-1.5 disabled:opacity-40">
           <Download className="w-3.5 h-3.5" /> CSV
@@ -413,8 +495,10 @@ export default function PlaystyleClusters({
                     <div className="flex items-center gap-2">
                       <svg width={14} height={14}><Marker shape={p.index} x={7} y={7} r={5.5} fill={GROUP_COLORS[p.index]} /></svg>
                       <div>
-                        <div className="font-bold text-gray-900 text-sm leading-tight">Group {GROUP_LETTERS[p.index]}: {p.suggestedName}</div>
-                        <div className="text-[11px] text-gray-500">{p.size} players</div>
+                        <div className="font-bold text-gray-900 text-sm leading-tight">Group {GROUP_LETTERS[p.index]}: {p.archetype ? p.archetype.name : p.suggestedName}</div>
+                        <div className="text-[11px] text-gray-500" title={p.archetype?.description}>
+                          {p.size} players{p.archetype ? ` · matches ${p.archetype.name} ${Math.round(p.archetype.match * 100)}% · traits: ${p.suggestedName}` : ' · no named archetype fits'}
+                        </div>
                       </div>
                     </div>
                     <span className={cn('text-[10px] font-semibold rounded-full px-2 py-0.5 border whitespace-nowrap',
