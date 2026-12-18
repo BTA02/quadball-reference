@@ -310,7 +310,7 @@ export interface DraftEvent {
   subPlayerId?: string | null;
   color?: string | null;
   specificEventType?: EventTag | null;
-  tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet; blocks saving
+  tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet (it saves untagged)
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
   // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
@@ -6116,8 +6116,8 @@ export default function App() {
   const [seasons, setSeasons] = useState<Season[]>([]);
 
   // Roster Data for current video
-  const [homeRosterPlayers, setHomeRosterPlayers] = useState<(RosterPlayer & { player: Player })[]>([]);
-  const [awayRosterPlayers, setAwayRosterPlayers] = useState<(RosterPlayer & { player: Player })[]>([]);
+  const [homeRosterPlayers, setHomeRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
+  const [awayRosterPlayers, setAwayRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
   const [manualActivePlayerIds, setManualActivePlayerIds] = useState<Set<string>>(new Set());
 
   const [player, setPlayer] = useState<any>(null);
@@ -6929,7 +6929,10 @@ export default function App() {
         const rosterPlayers = snap.docs.map(doc => {
           const data = doc.data() as RosterPlayer;
           const playerInfo = allPlayers.find(p => p.id === data.playerId);
-          return { ...data, id: doc.id, player: playerInfo || { id: data.playerId, name: 'Unknown', createdAt: null } };
+          // Roster player docs don't store their team. The Players panel's quick actions and
+          // drag-to-sub read rp.teamId, so stamp it on here; without it a draft fell back to
+          // whoever had possession and came up with the wrong (or no) player selected.
+          return { ...data, teamId, id: doc.id, player: playerInfo || { id: data.playerId, name: 'Unknown', createdAt: null } };
         });
         setRoster(rosterPlayers);
       }, (error) => handleFirestoreError(error, OperationType.LIST, `rosters/${rosterId}/players`));
@@ -7136,7 +7139,7 @@ export default function App() {
     relatedEventId?: string | null,
     position?: PositionType | null,
     timeOverride?: number,
-    tagPending?: boolean // A new Shot: its Shot / Drive / KO tag must be picked before saving
+    tagPending?: boolean // A new Shot: no Shot / Drive / KO tag picked yet (optional)
   ) => {
     if (!currentVideo || !user) return;
     const vTime = timeOverride !== undefined ? timeOverride : (player ? (function(){ try { return player.getCurrentTime(); } catch(e){ return 0; }})() : 0);
@@ -7163,7 +7166,9 @@ export default function App() {
       playerId: playerId || null,
       relatedEventId: relatedEventId || null,
       assistedByPlayerId: null,
-      position: position || null,
+      // A sub-in that arrives with its player already picked gets the same Chaser default the
+      // player dropdown gives, so what the card shows is what saves.
+      position: position || (type === 'sub_in' && playerId ? 'chaser' : null),
       subPlayerId: null,
       tagPending: !!tagPending && type === 'shot',
     };
@@ -7520,10 +7525,6 @@ export default function App() {
   const handleSaveDraftEvent = (draft: DraftEvent, chainNext: boolean = false) => {
     if (!draft.type) {
       toast.error("Please select an event type");
-      return;
-    }
-    if (draft.type === 'shot' && (draft.tagPending || !draft.specificEventType)) {
-      toast.error("Tag the miss: Shot, Drive or KO");
       return;
     }
     if (draft.editingEventId) {
@@ -9691,6 +9692,23 @@ export default function App() {
     </div>
   );
 
+  /** The player picked in the Players panel, with their team, so a Record button can pre-fill
+   *  the draft with them. Null when nobody is picked (or they aren't on either roster). */
+  const pickedPlayer = (): { teamId: string; playerId: string } | null => {
+    if (!selectedPlayerId || !currentGame) return null;
+    if (homeRosterPlayers.some(rp => rp.playerId === selectedPlayerId)) return { teamId: currentGame.homeTeamId, playerId: selectedPlayerId };
+    if (awayRosterPlayers.some(rp => rp.playerId === selectedPlayerId)) return { teamId: currentGame.awayTeamId, playerId: selectedPlayerId };
+    return null;
+  };
+  /** Team context for team-only buttons (cards, flag catch) when no player is picked. */
+  const contextTeamId = () => selectedTeamContext === 'home' ? currentGame?.homeTeamId || null : selectedTeamContext === 'away' ? currentGame?.awayTeamId || null : null;
+  /** Drafts an event for the picked player (if any) and clears the pick, as the Players panel's own buttons do. */
+  const draftForPicked = (type: EventType, fallbackTeamId: string | null, tagPending?: boolean) => {
+    const pick = pickedPlayer();
+    handleCreateDraftEvent(type, pick?.teamId ?? fallbackTeamId, pick?.playerId ?? null, null, null, undefined, tagPending);
+    if (pick) setSelectedPlayerId(null);
+  };
+
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
 
@@ -9712,7 +9730,7 @@ export default function App() {
                                   return (
                                     <button
                                       key={type}
-                                      onClick={() => handleCreateDraftEvent(type as EventType, null, null, null, null, undefined, type === 'shot')}
+                                      onClick={() => draftForPicked(type as EventType, null, type === 'shot')}
                                       className="flex flex-col items-center justify-center py-2 px-1 rounded-lg border border-gray-200 hover:border-gray-500 hover:bg-gray-50 transition-all active:scale-95 text-center bg-white shadow-sm"
                                     >
                                       <span className="text-[9px] uppercase font-bold tracking-tight text-gray-900 leading-tight">{config.label}</span>
@@ -9780,9 +9798,9 @@ export default function App() {
                       <div className="flex flex-col gap-1.5 mt-1">
                         <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest pl-1">Penalties</span>
                         <div className="grid grid-cols-3 gap-1.5">
-                          <button onClick={() => { handleCreateDraftEvent('card', selectedTeamContext === 'home' ? currentGame?.homeTeamId || null : selectedTeamContext === 'away' ? currentGame?.awayTeamId || null : null, selectedPlayerId || null, null, null); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'blue'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-blue-200 hover:border-blue-500 hover:bg-blue-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-blue-700">Blue Card</span></button>
-                          <button onClick={() => { handleCreateDraftEvent('card', selectedTeamContext === 'home' ? currentGame?.homeTeamId || null : selectedTeamContext === 'away' ? currentGame?.awayTeamId || null : null, selectedPlayerId || null, null, null); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'yellow'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-yellow-200 hover:border-yellow-500 hover:bg-yellow-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-yellow-700">Yellow Card</span></button>
-                          <button onClick={() => { handleCreateDraftEvent('card', selectedTeamContext === 'home' ? currentGame?.homeTeamId || null : selectedTeamContext === 'away' ? currentGame?.awayTeamId || null : null, selectedPlayerId || null, null, null); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'red'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-red-200 hover:border-red-500 hover:bg-red-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-red-700">Red Card</span></button>
+                          <button onClick={() => { draftForPicked('card', contextTeamId()); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'blue'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-blue-200 hover:border-blue-500 hover:bg-blue-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-blue-700">Blue Card</span></button>
+                          <button onClick={() => { draftForPicked('card', contextTeamId()); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'yellow'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-yellow-200 hover:border-yellow-500 hover:bg-yellow-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-yellow-700">Yellow Card</span></button>
+                          <button onClick={() => { draftForPicked('card', contextTeamId()); setDraftEvents(d => { const last = d[0]; if (last) last.color = 'red'; return [...d]; }); }} className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg border border-red-200 hover:border-red-500 hover:bg-red-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[10px] uppercase font-bold tracking-tight text-red-700">Red Card</span></button>
                         </div>
                       </div>
 
@@ -9793,7 +9811,7 @@ export default function App() {
                           <button onClick={() => handleCreateDraftEvent('quadball_start', null, null, null, null)} className="flex flex-col items-center justify-center py-1.5 px-0.5 rounded-lg border border-gray-200 hover:border-red-500 hover:bg-red-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[8px] sm:text-[9px] uppercase font-bold tracking-tight text-gray-700 leading-tight text-center">Quadball Start</span></button>
                           <button onClick={() => handleCreateDraftEvent('control_start', null, null, null, null)} className="flex flex-col items-center justify-center py-1.5 px-0.5 rounded-lg border border-gray-200 hover:border-emerald-500 hover:bg-emerald-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[8px] sm:text-[9px] uppercase font-bold tracking-tight text-emerald-800 leading-tight text-center">Control Start</span></button>
                           <button onClick={() => handleCreateDraftEvent('flag_released', null, null, null, null)} className="flex flex-col items-center justify-center py-1.5 px-0.5 rounded-lg border border-gray-200 hover:border-purple-500 hover:bg-purple-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[8px] sm:text-[9px] uppercase font-bold tracking-tight text-purple-800 leading-tight text-center">Flag Released</span></button>
-                          <button onClick={() => handleCreateDraftEvent('flag_catch', selectedTeamContext === 'home' ? currentGame?.homeTeamId || null : currentGame?.awayTeamId || null, selectedPlayerId || null, null, null)} className="flex flex-col items-center justify-center py-1.5 px-0.5 rounded-lg border border-gray-200 hover:border-purple-500 hover:bg-purple-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[8px] sm:text-[9px] uppercase font-bold tracking-tight text-purple-800 leading-tight text-center">Flag Catch</span></button>
+                          <button onClick={() => draftForPicked('flag_catch', selectedTeamContext === 'away' ? currentGame?.awayTeamId || null : currentGame?.homeTeamId || null)} className="flex flex-col items-center justify-center py-1.5 px-0.5 rounded-lg border border-gray-200 hover:border-purple-500 hover:bg-purple-50 transition-all active:scale-95 bg-white shadow-sm"><span className="text-[8px] sm:text-[9px] uppercase font-bold tracking-tight text-purple-800 leading-tight text-center">Flag Catch</span></button>
                         </div>
                       </div>
 
@@ -9804,15 +9822,15 @@ export default function App() {
                           <div className="flex-1 flex flex-col gap-1">
                             <span className="text-[9px] text-gray-500 font-bold uppercase truncate">{getScoreboardName(teams.find(t => t.id === currentGame?.homeTeamId))}</span>
                             <div className="flex gap-1">
-                              <button onClick={() => handleCreateDraftEvent('sub_in', currentGame?.homeTeamId || null, null, null, null)} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">IN</button>
-                              <button onClick={() => handleCreateDraftEvent('sub_out', currentGame?.homeTeamId || null, null, null, null)} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">OUT</button>
+                              <button onClick={() => { const pick = pickedPlayer(); const mine = pick && pick.teamId === currentGame?.homeTeamId ? pick : null; handleCreateDraftEvent('sub_in', currentGame?.homeTeamId || null, mine?.playerId ?? null, null, null); if (mine) setSelectedPlayerId(null); }} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">IN</button>
+                              <button onClick={() => { const pick = pickedPlayer(); const mine = pick && pick.teamId === currentGame?.homeTeamId ? pick : null; handleCreateDraftEvent('sub_out', currentGame?.homeTeamId || null, mine?.playerId ?? null, null, null); if (mine) setSelectedPlayerId(null); }} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">OUT</button>
                             </div>
                           </div>
                           <div className="flex-1 flex flex-col gap-1">
                             <span className="text-[9px] text-gray-500 font-bold uppercase truncate">{getScoreboardName(teams.find(t => t.id === currentGame?.awayTeamId))}</span>
                             <div className="flex gap-1">
-                              <button onClick={() => handleCreateDraftEvent('sub_in', currentGame?.awayTeamId || null, null, null, null)} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">IN</button>
-                              <button onClick={() => handleCreateDraftEvent('sub_out', currentGame?.awayTeamId || null, null, null, null)} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">OUT</button>
+                              <button onClick={() => { const pick = pickedPlayer(); const mine = pick && pick.teamId === currentGame?.awayTeamId ? pick : null; handleCreateDraftEvent('sub_in', currentGame?.awayTeamId || null, mine?.playerId ?? null, null, null); if (mine) setSelectedPlayerId(null); }} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">IN</button>
+                              <button onClick={() => { const pick = pickedPlayer(); const mine = pick && pick.teamId === currentGame?.awayTeamId ? pick : null; handleCreateDraftEvent('sub_out', currentGame?.awayTeamId || null, mine?.playerId ?? null, null, null); if (mine) setSelectedPlayerId(null); }} className="flex-1 py-1.5 bg-gray-800 hover:bg-gray-900 rounded text-white text-[9px] font-bold shadow-sm transition-all active:scale-95">OUT</button>
                             </div>
                           </div>
                         </div>
@@ -9911,9 +9929,9 @@ export default function App() {
                                           return updatedDraft;
                                         }));
                                       }}
-                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.homeTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
+                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.homeTeamId ? 'bg-white border-gray-300' : draft.teamId ? 'bg-gray-50 border-gray-200 text-gray-400' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
                                     >
-                                      <option value="" disabled>⚠ Home player</option>
+                                      <option value="" disabled>{draft.teamId ? 'Home player' : '⚠ Home player'}</option>
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.homeTeamId)?.nickname || teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Team'} / No Player -</option>
                                       {homeRosterPlayers
                                         .filter(rp => {
@@ -9972,9 +9990,9 @@ export default function App() {
                                           return updatedDraft;
                                         }));
                                       }}
-                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.awayTeamId ? 'bg-white border-gray-300' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
+                                      className={`flex-1 w-0 text-sm border rounded px-1.5 py-2 shadow-sm ${draft.teamId === currentGame?.awayTeamId ? 'bg-white border-gray-300' : draft.teamId ? 'bg-gray-50 border-gray-200 text-gray-400' : 'bg-red-50 border-red-300 text-red-600 font-bold'}`}
                                     >
-                                      <option value="" disabled>⚠ Away player</option>
+                                      <option value="" disabled>{draft.teamId ? 'Away player' : '⚠ Away player'}</option>
                                       <option value="TEAM_ONLY" className="font-bold text-gray-500">- {teams.find(t => t.id === currentGame?.awayTeamId)?.nickname || teams.find(t => t.id === currentGame?.awayTeamId)?.name || 'Team'} / No Player -</option>
                                       {awayRosterPlayers
                                         .filter(rp => {
@@ -10093,14 +10111,13 @@ export default function App() {
                                     {isTaggedType(draft.type) && (() => {
                                       // Tags as pills: unselected ones are outlined, click to add. One tag at a time
                                       // for now, so adding one drops the other; click a selected one to remove it.
-                                      // A Miss needs a tag (Shot / Drive / KO) before it saves; a goal's (Shot / Dunk) is optional.
+                                      // Optional on both: a Miss (Shot / Drive / KO) and a goal (Shot / Dunk) save fine untagged.
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
                                       return (
                                         <div className="col-span-2 flex flex-wrap items-center gap-1.5 mt-1">
-                                          {/* Red = required (a miss), gray = optional (a goal). Saving enforces it. */}
-                                          <span className={cn("text-[11px] uppercase font-bold tracking-wider", isShot ? 'text-red-600' : 'text-gray-400')}>
+                                          <span className="text-[11px] uppercase font-bold tracking-wider text-gray-400">
                                             Tag
                                           </span>
                                           {tags.map(tag => (
