@@ -16,14 +16,14 @@ import { cn, StatsTabSelector, StatsTabButton } from './ui/StatsTable';
 interface Player { id: string; firstName: string; lastName: string; [k: string]: any; }
 interface GameEvent { id: string; type: string; playerId?: string; [k: string]: any; }
 
-type Group = 'quadball' | 'scoring' | 'beater';
+export type Group = 'quadball' | 'scoring' | 'beater';
 
 // Categorical slots in fixed order (dataviz reference palette); shapes double-encode the
 // group, since past three colours a scatter can't rely on hue alone.
-const GROUP_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'];
-const GROUP_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+export const GROUP_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'];
+export const GROUP_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-function Marker({ shape, x, y, r, fill, stroke = '#fff' }: { shape: number; x: number; y: number; r: number; fill: string; stroke?: string }) {
+export function Marker({ shape, x, y, r, fill, stroke = '#fff' }: { shape: number; x: number; y: number; r: number; fill: string; stroke?: string }) {
   const sw = 1.5;
   switch (shape % 6) {
     case 1: return <rect x={x - r * 0.85} y={y - r * 0.85} width={r * 1.7} height={r * 1.7} rx={1.5} fill={fill} stroke={stroke} strokeWidth={sw} />;
@@ -65,7 +65,7 @@ function positionsByPlayer(events: GameEvent[]): Map<string, Set<string>> {
   return m;
 }
 
-function buildQuadballRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
+export function buildQuadballRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
   const ext = computeExtendedStats(events as any, players as any, games as any, filters);
   const keeper = computeAdvancedStats(events as any, players as any, games as any, { ...filters, position: 'keeper' });
   const keeperMin = new Map(keeper.map(k => [k.playerId, k.minutesPlayed]));
@@ -140,7 +140,7 @@ export function taggedGameIds(events: GameEvent[]): Set<string> {
   return ids;
 }
 
-function buildScoringRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
+export function buildScoringRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
   const ids = taggedGameIds(events);
   const ev = events.filter(e => ids.has(e.gameId));
   const gs = games.filter(g => ids.has(g.id));
@@ -194,7 +194,7 @@ function buildScoringRows(events: GameEvent[], players: Player[], games: any[], 
     .map(({ chances, ...r }) => r);
 }
 
-function buildBeaterRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
+export function buildBeaterRows(events: GameEvent[], players: Player[], games: any[], filters: any): ClusterInputRow[] {
   return computeBeaterActivityStats(events as any, players as any, games as any, filters).map(b => ({
     id: b.playerId,
     name: playerName(b),
@@ -209,6 +209,19 @@ function buildBeaterRows(events: GameEvent[], players: Player[], games: any[], f
       bva: b.bva,
     },
   }));
+}
+
+export const DEFAULT_MIN_MINUTES: Record<Group, number> = { quadball: 30, scoring: 20, beater: 20 };
+export const GROUP_LABELS: Record<Group, string> = { quadball: 'Chasers & Keepers', scoring: 'Scoring Styles', beater: 'Beaters' };
+
+/** The tab's default run for one group (default stats, auto k), for the Player Profile tab. */
+export function defaultGroupResult(group: Group, events: GameEvent[], players: Player[], games: any[], filters: any): ClusterResult | null {
+  const rows = (group === 'quadball' ? buildQuadballRows(events, players, games, filters)
+    : group === 'scoring' ? buildScoringRows(events, players, games, filters)
+      : buildBeaterRows(events, players, games, filters)).filter(r => r.minutes >= DEFAULT_MIN_MINUTES[group]);
+  const defs = group === 'quadball' ? QUADBALL_CLUSTER_FEATURES : group === 'scoring' ? SCORING_CLUSTER_FEATURES : BEATER_CLUSTER_FEATURES;
+  const templates = group === 'quadball' ? QUADBALL_ARCHETYPES : group === 'scoring' ? SCORING_ARCHETYPES : [];
+  return clusterPlayers(rows, defs.filter(f => f.defaultOn), 'auto', 7, templates);
 }
 
 export default function PlaystyleClusters({
@@ -226,7 +239,7 @@ export default function PlaystyleClusters({
   const subsTracked = useMemo(() => onlySidesWithTrackedSubs(scopedEvents), [scopedEvents]);
   const events = subsTracked.events;
   const games = scope !== 'full' && widerPools ? widerPools[scope].games : completeGames;
-  const [minMinutes, setMinMinutes] = useState<Record<Group, number>>({ quadball: 30, scoring: 20, beater: 20 });
+  const [minMinutes, setMinMinutes] = useState<Record<Group, number>>(DEFAULT_MIN_MINUTES);
   const [kChoice, setKChoice] = useState<number | 'auto'>('auto');
   const [showHelp, setShowHelp] = useState(false);
   const featureDefs = group === 'quadball' ? QUADBALL_CLUSTER_FEATURES : group === 'scoring' ? SCORING_CLUSTER_FEATURES : BEATER_CLUSTER_FEATURES;
