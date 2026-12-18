@@ -14,6 +14,8 @@ import {
   cn, SortDir, sortBy, SortHeader, Cell,
   StatsTabSelector, StatsTabButton
 } from './ui/StatsTable';
+import PlaystyleClusters from './PlaystyleClusters';
+import PlayerStyleProfile from './PlayerStyleProfile';
 
 interface Player { id: string; firstName: string; lastName: string; preferredName?: string; nickname?: string; [k: string]: any; }
 interface GameEvent { id: string; videoId: string; gameId: string; type: string; videoTime: number; status: string; playerId?: string; teamId?: string; [k: string]: any; }
@@ -37,11 +39,13 @@ interface ListsViewProps {
    * measured against are the same as they were before anyone opted out. Empty for admins.
    */
   hiddenPlayerIds?: Set<string>;
+  /** Wider pools for Playstyle Groups: 'public' = one side complete, 'all' = any game with events. */
+  widerPools?: Record<'public' | 'all', { events: GameEvent[]; games: Game[] }>;
   onPlayerSelect?: (playerId: string) => void;
   onBack?: () => void;
 }
 
-type GroupKey = 'beater' | 'quadball';
+type GroupKey = 'beater' | 'quadball' | 'groups' | 'profile';
 type BeaterListKey = 'aggressive' | 'control';
 
 // Players who are only ever tagged as beater/seeker (never chaser/keeper) shouldn't
@@ -71,6 +75,7 @@ function getQuadballOnlyPlayerIds(events: GameEvent[], players: Player[]): Set<s
 export default function ListsView({
   players, events, teams, games, seasons, statsFilter = 'public',
   hiddenPlayerIds = EMPTY_HIDDEN,
+  widerPools,
   onPlayerSelect, onBack
 }: ListsViewProps) {
   const [groupKey, setGroupKey] = useState<GroupKey>('beater');
@@ -108,18 +113,32 @@ export default function ListsView({
         <StatsTabSelector>
           <StatsTabButton isFirst active={groupKey === 'beater'} onClick={() => setGroupKey('beater')} label="Beater Archetypes" activeClass="bg-neutral-900 text-white" />
           <StatsTabButton active={groupKey === 'quadball'} onClick={() => setGroupKey('quadball')} label="Quadball Archetypes" activeClass="bg-emerald-600 text-white" />
+          <StatsTabButton active={groupKey === 'groups'} onClick={() => setGroupKey('groups')} label="Playstyle Groups" activeClass="bg-blue-600 text-white" />
+          <StatsTabButton active={groupKey === 'profile'} onClick={() => setGroupKey('profile')} label="Player Profile" activeClass="bg-blue-600 text-white" />
         </StatsTabSelector>
-        <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+        {groupKey !== 'profile' && <div className="relative flex-1 min-w-[160px] max-w-[260px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400" />
           <input
             type="text" placeholder="Search a player..." value={search}
             onChange={e => setSearch(e.target.value)}
             className="w-full pl-7 pr-3 py-1.5 rounded-lg text-xs font-medium outline-none bg-white text-gray-700 border border-gray-200 hover:border-gray-300 focus:ring-1 focus:ring-red-500/50 focus:border-red-500/50"
           />
-        </div>
+        </div>}
       </div>
 
-      {groupKey === 'beater' ? (
+      {groupKey === 'profile' ? (
+        <PlayerStyleProfile
+          players={players} events={events} games={games} filters={filters} search={search}
+          widerPools={widerPools}
+          hiddenPlayerIds={hiddenPlayerIds} onPlayerSelect={onPlayerSelect}
+        />
+      ) : groupKey === 'groups' ? (
+        <PlaystyleClusters
+          players={players} events={events} games={games} filters={filters} search={search}
+          widerPools={widerPools}
+          hiddenPlayerIds={hiddenPlayerIds} onPlayerSelect={onPlayerSelect}
+        />
+      ) : groupKey === 'beater' ? (
         <BeaterArchetypeSection
           players={players} events={events} games={games} filters={filters} search={search}
           hiddenPlayerIds={hiddenPlayerIds}
