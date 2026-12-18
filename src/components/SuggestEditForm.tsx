@@ -25,7 +25,7 @@ interface SuggestEditFormProps {
   onCancel: () => void;
 }
 
-// 'attempt' and 'miss_ko' are legacy; they are suggested as a Shot tagged Drive / KO.
+// 'attempt' and 'miss_ko' are legacy; they are suggested as a Shot tagged Drive.
 const EVENT_TYPES = (Object.keys(TYPE_LABELS) as EventType[]).filter(t => t !== 'attempt' && t !== 'miss_ko');
 const POSITIONS = Object.keys(POSITION_LABELS) as PositionType[];
 const DELETE_REASONS = Object.keys(DELETE_REASON_LABELS) as DeleteReason[];
@@ -69,7 +69,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
   const showColor = type === 'card';
   const showPosition = type === 'sub_in' || type === 'sub_out';
-  // Shot: Shot / Drive / KO. Goal: Shot / Dunk. Both optional: an untagged one is just untagged.
+  // Shot: Shot / Drive. Goal: Shot / Dunk. Both optional: an untagged one is just untagged.
   const showTag = isTaggedType(type);
   const tagOptions: EventTag[] = type === 'shot' ? SHOT_TAGS : GOAL_TAGS;
   const effectiveTag: EventTag | null = showTag && tag && tagOptions.includes(tag) ? tag : null;

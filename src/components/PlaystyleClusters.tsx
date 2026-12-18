@@ -122,7 +122,7 @@ export function buildQuadballRows(events: GameEvent[], players: Player[], games:
 }
 
 /**
- * Games where the shot/dunk and shot/drive/KO tags can be trusted: at least 8 goals + misses,
+ * Games where the shot/dunk and shot/drive tags can be trusted: at least 8 goals + misses,
  * and 80% or more of them tagged. In other games an untagged goal could be either kind.
  */
 export function taggedGameIds(events: GameEvent[]): Set<string> {
@@ -153,7 +153,7 @@ export function buildScoringRows(events: GameEvent[], players: Player[], games: 
     if (type === 'goal' && tag === 'shot') c.gs++;
     if (type === 'goal' && tag === 'dunk') c.gd++;
     if (type === 'shot' && tag === 'shot') c.ms++;
-    if (type === 'shot' && (tag === 'drive' || tag === 'ko')) c.md++;
+    if (type === 'shot' && tag === 'drive') c.md++; // old KO tags read as Drive
     counts.set(e.playerId, c);
   }
   const rows = buildQuadballRows(ev, players, gs, filters);
@@ -328,7 +328,7 @@ export default function PlaystyleClusters({
           <p className="opacity-80">No archetypes are defined up front. Each qualifying player becomes a row of the stats ticked below, all as rates (per 20 minutes, percentages, minutes per game) so a player's minutes don't decide their group. Every stat is z-scored against the pool, so each one counts equally, and <strong>k-means</strong> splits the pool into the number of groups picked. A group's <strong>traits</strong> are the stats where its average sits furthest from the pool's average, in standard deviations.</p>
           <p className="opacity-80"><strong>Is it real?</strong> Two checks, because with this few players k-means will always return groups. <strong>Separation</strong> (silhouette, -1 to 1) is compared with the same score on shuffled data, where every stat column is shuffled on its own: same spreads, no real playstyles. <strong>Holds up</strong> is bootstrap stability: resample the players 40 times, regroup, and measure how well each group is found again (0 to 1; about 0.75 or more is a solid group, under 0.5 is not).</p>
           <p className="opacity-80">The map squeezes all the stats into two directions (principal components); the axis titles say which stats each direction is made of. Players near their group's centre are listed first. A ~ marks a borderline player who sits about as close to another group.</p>
-          <p className="opacity-80"><strong>Names.</strong> Each named archetype (Shooter, Dunker, Slasher, Off-ball cutter...) is a direction: which stats should be high and which low. A group takes the name its centre points closest to (cosine match, 50% or more, each name used once); otherwise it's described by its two strongest traits. <strong>Scoring Styles</strong> uses the shot/dunk goal tags and shot/drive/KO miss tags, so it only counts games where at least 80% of goals and misses are tagged, and players with at least 5 goals, misses and assists there. Its default stats are mixes (what share of chances are shots, what share of output is assists, finishing % on drives and on shots) plus one volume stat, so a busy player and a quiet one with the same habits land together.</p>
+          <p className="opacity-80"><strong>Names.</strong> Each named archetype (Shooter, Dunker, Slasher, Off-ball cutter...) is a direction: which stats should be high and which low. A group takes the name its centre points closest to (cosine match, 50% or more, each name used once); otherwise it's described by its two strongest traits. <strong>Scoring Styles</strong> uses the shot/dunk goal tags and shot/drive miss tags, so it only counts games where at least 80% of goals and misses are tagged, and players with at least 5 goals, misses and assists there. Its default stats are mixes (what share of chances are shots, what share of output is assists, finishing % on drives and on shots) plus one volume stat, so a busy player and a quiet one with the same habits land together.</p>
           <p className="opacity-60 italic"> Games: All (the default here) uses every game with tracked events, so a half-tracked game can undercount someone; With Partial keeps games with at least one side marked complete and counts only that side; Complete matches the other lists on this page. Per-minute stats need real minutes, so a team's side of a game counts only if its subs were tracked (10+ sub-ins: the lineup plus a few real subs); otherwise its starters look like they played the whole video with almost no events.</p>
         </div>
       )}

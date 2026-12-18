@@ -440,7 +440,7 @@ export const BEATER_CLUSTER_FEATURES: (ClusterFeature & { defaultOn: boolean })[
 ];
 
 /**
- * Scoring styles, from the shot/dunk goal tags and shot/drive/KO miss tags. Only games where
+ * Scoring styles, from the shot/dunk goal tags and shot/drive miss tags. Only games where
  * nearly every chance is tagged count (see the component), so a rate here means what it says.
  */
 export const SCORING_CLUSTER_FEATURES: (ClusterFeature & { defaultOn: boolean })[] = [
@@ -448,14 +448,14 @@ export const SCORING_CLUSTER_FEATURES: (ClusterFeature & { defaultOn: boolean })
   // (4 pseudo-chances) so a player with 6 chances doesn't read as 100% anything.
   { key: 'shotShare', label: 'SHOT MIX', name: 'Share of their chances (goals + misses) that were shots rather than drives', high: 'Shoots first', low: 'Drives first', format: pct, defaultOn: true },
   { key: 'astShare', label: 'AST MIX', name: 'Assists as a share of assists + goals', high: 'Pass-first', low: 'Finishes own chances', format: pct, defaultOn: true },
-  { key: 'driveFin', label: 'SD%', name: 'Drive finishing: dunks / (dunks + drive and KO misses)', high: 'Finishes drives', low: 'Drives get stopped', format: pct, defaultOn: true },
+  { key: 'driveFin', label: 'SD%', name: 'Drive finishing: dunks / (dunks + drive misses)', high: 'Finishes drives', low: 'Drives get stopped', format: pct, defaultOn: true },
   { key: 'shotFin', label: 'SS%', name: 'Shot finishing: shot goals / (shot goals + shot misses)', high: 'Accurate shooter', low: 'Shots miss', format: pct, defaultOn: true },
   { key: 'vol20', label: 'VOL/20', name: 'Goals + misses + assists per 20 min', high: 'High volume', low: 'Low volume', format: f2, defaultOn: true },
   // Raw rates, for volume-aware runs.
   { key: 'gs20', label: 'GS/20', name: 'Goals tagged Shot per 20 min', high: 'Shooter', low: 'Rarely shoots in', format: f2, defaultOn: false },
   { key: 'gd20', label: 'GD/20', name: 'Goals tagged Dunk per 20 min', high: 'Dunker', low: 'Rarely dunks', format: f2, defaultOn: false },
   { key: 'ms20', label: 'MS/20', name: 'Misses tagged Shot per 20 min', high: 'Takes many shots', low: 'Few missed shots', format: f2, defaultOn: false },
-  { key: 'md20', label: 'MD/20', name: 'Misses tagged Drive or KO per 20 min (failed drives)', high: 'Drives get stopped often', low: 'Few failed drives', format: f2, defaultOn: false },
+  { key: 'md20', label: 'MD/20', name: 'Misses tagged Drive per 20 min (failed drives)', high: 'Drives get stopped often', low: 'Few failed drives', format: f2, defaultOn: false },
   { key: 'a20', label: 'A/20', name: 'Assists per 20 min', high: 'Playmaker', low: 'Few assists', format: f2, defaultOn: false },
   { key: 'to20', label: 'TO/20', name: 'Turnovers per 20 min', high: 'Turnover-prone', low: 'Ball-secure', format: f2, defaultOn: false },
   { key: 'usg', label: 'USG%', name: 'Usage: share of team events they\'re in while on pitch', high: 'High usage', low: 'Off-ball', format: pct, defaultOn: false },
