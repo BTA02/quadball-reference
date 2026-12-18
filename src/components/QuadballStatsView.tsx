@@ -28,7 +28,7 @@ import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
   collapsedSortKey, BoxScoreExpandButton,
 } from './ui/BoxScore';
-import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, bestFirstDir, leadersHidesColumn } from '../lib/leadersOnly';
 
 // Tighter, grouped spacing for the Ms / Md / Mko trio on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
 const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
@@ -82,6 +82,10 @@ export default function QuadballStatsView({
   const [showHelp, setShowHelp] = useState(false);
   const perPage = 25;
 
+  // No Advanced tab in Leaders Only (e.g. after signing out while on it).
+  useEffect(() => {
+    if (leadersOnly && tab === 'advanced') { setTab('boxscore'); resetSortTo('goals'); }
+  }, [leadersOnly, tab]);
   useEffect(() => { setPage(1); }, [search, teamFilterIds, positionFilter, minGames, bludgerControlMode, flagFilter]);
 
   const toggleExpanded = () => {
@@ -242,7 +246,10 @@ export default function QuadballStatsView({
   const totalG = mergedPlayers.reduce((s, p) => s + p.goals, 0);
   const totalA = mergedPlayers.reduce((s, p) => s + p.assists, 0);
 
+  // Leaders Only hides the negative player columns; team tables keep them all.
+  const hides = (key?: string) => tab !== 'team' && !!key && leadersHidesColumn(key, leadersOnly);
   const HeaderCell = (props: any) => {
+    if (hides(props.sortKey)) return null;
     if (useSplit && tab !== 'team') return <SplitHeader {...props} />;
     return <SortHeader {...props} />;
   };
@@ -254,7 +261,7 @@ export default function QuadballStatsView({
   // Box Score columns come from ui/BoxScore.tsx; `expanded` says which groups show their breakdown.
   const isBox = tab === 'boxscore';
   const boxExpanded = expanded;
-  const boxColumns = visibleBoxScoreColumns(boxExpanded);
+  const boxColumns = visibleBoxScoreColumns(boxExpanded).filter(c => !hides(c.key));
   const boxUnavailable = useSplit ? UNAVAILABLE_IN_SPLIT : undefined;
   return (
     <div className="space-y-3">
@@ -278,7 +285,9 @@ export default function QuadballStatsView({
             <StatsTabButton isFirst active={tab === 'boxscore'} onClick={() => { setTab('boxscore'); resetSortTo('goals'); }} label="Box Score" />
             <StatsTabButton active={tab === 'rates'} onClick={() => { setTab('rates'); resetSortTo('goalsPerGame'); }} label="Rate Score" />
             <StatsTabButton active={tab === 'plusminus'} onClick={() => { setTab('plusminus'); resetSortTo('plusMinus'); }} label="Plus/Minus" />
-            <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" />
+            {!leadersOnly && (
+              <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" />
+            )}
             <StatsTabButton active={tab === 'team'} onClick={() => { setTab('team'); resetSortTo('netRtg'); }} label="Team" />
           </StatsTabSelector>
           <button onClick={() => setShowHelp(!showHelp)} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors ml-1 bg-white border border-gray-200 rounded-md" title="How stats are calculated">
@@ -445,6 +454,7 @@ export default function QuadballStatsView({
               ) : paged.map((row: any) => {
                 const rank = rankMap.get(tab === 'team' ? row.teamId : row.playerId) ?? '-';
                 const DataCell = ({ prop, fmt, bold, group }: { prop?: string, fmt?: (v: any, rowObj?: any) => string|number, bold?: boolean, group?: 'start' | 'mid' | 'end' }) => {
+                  if (hides(prop)) return null;
                   const groupClass = group === 'start' ? MISS_GROUP_START : group === 'mid' ? MISS_GROUP_MID : group === 'end' ? MISS_GROUP_END : undefined;
                   if (useSplit && tab !== 'team') {
                     let wVal = prop ? (row._with?.[prop] ?? '—') : '—';
@@ -551,7 +561,9 @@ export default function QuadballStatsView({
       <StatsPaginationFooter
         itemCount={data.length}
         itemName={tab === 'team' ? 'teams' : 'players'}
-        legend="Ms = misses tagged Shot • Md = misses tagged Drive • Mko = misses tagged KO • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %"
+        legend={leadersOnly
+          ? 'G = goals • A = assists • S% = scoring %'
+          : 'Ms = misses tagged Shot • Md = misses tagged Drive • Mko = misses tagged KO • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %'}
         page={page}
         totalPages={totalPages}
         setPage={setPage}

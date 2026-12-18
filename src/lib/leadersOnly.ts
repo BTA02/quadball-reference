@@ -1,12 +1,12 @@
 /**
  * Leaders Only — the stripped-down stats view for anyone who isn't signed in.
  *
- * Quadball is a casual sport, and a leaderboard that ranks everybody also ranks
- * somebody last. A signed-out visitor gets leaderboards that publish only the top
- * slice of the field for whichever column is being sorted, every sortable column
- * locked to its "best first" direction, and no filters (narrowing the pool to one
- * team would bring the whole roster above the cut). Seeing the full field, worst
- * included, takes a Google sign-in.
+ * Quadball is a casual sport, and a public leaderboard shouldn't double as a list
+ * of everyone's bad numbers. A signed-out visitor gets player tables without the
+ * negative columns (misses, turnovers, off-pitch and relative +/-), no Quadball
+ * Advanced tab, every sortable column locked to its "best first" direction, and no
+ * filters. Trimming to the top slice of the field is built but parked
+ * (LEADERS_TRIM). Seeing everything takes a Google sign-in.
  *
  * Whether it's on is decided in App.tsx from the viewer's role: on for a signed-out
  * visitor (effectiveRole 'user'), off for anyone signed in. An admin can check the
@@ -18,7 +18,34 @@
 // stays free of UI imports. Structurally identical to StatsTable's SortDir.
 type SortDir = 'asc' | 'desc';
 
-/** Fraction of the ranked field that stays visible. */
+/**
+ * Whether Leaders Only trims the tables to the top slice of the field. Parked for
+ * now (2026-12): the public view hides the negative columns instead (see
+ * LEADERS_HIDDEN_COLUMNS) and lists everyone. Flip this to bring the trim and its
+ * frosted veil back; nothing else needs to change.
+ */
+export const LEADERS_TRIM = false;
+
+/**
+ * Player columns a signed-out visitor never sees: misses, turnovers, and the
+ * off-pitch / relative plus-minus ratios. Team tables keep every column. The
+ * Quadball Advanced tab is hidden outright in the views.
+ */
+export const LEADERS_HIDDEN_COLUMNS: ReadonlySet<string> = new Set([
+  // Box Score
+  'missTotal', 'shotMisses', 'attempts', 'missKo', 'turnovers',
+  // Rate Score
+  'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer25Possessions',
+  // Plus/Minus (Quadball) and Pairs/Solo (Dodgeball)
+  'offPlusMinusRatio', 'relPlusMinusRatio',
+]);
+
+/** True when `key` is a player column Leaders Only hides. */
+export function leadersHidesColumn(key: string, leadersOnly: boolean): boolean {
+  return leadersOnly && LEADERS_HIDDEN_COLUMNS.has(key);
+}
+
+/** Fraction of the ranked field that stays visible (when LEADERS_TRIM is on). */
 export const LEADERS_TOP_FRACTION = 0.1;
 
 /**
@@ -131,6 +158,6 @@ export function leadersVisibleCount(total: number): number {
  * comes back untouched, so callers don't need to branch.
  */
 export function leadersSlice<T>(rows: T[], enabled: boolean): T[] {
-  if (!enabled) return rows;
+  if (!enabled || !LEADERS_TRIM) return rows;
   return rows.slice(0, leadersVisibleCount(rows.length));
 }

@@ -128,7 +128,6 @@ import GameBoxScoreView from './components/GameBoxScoreView';
 import StatsFilters from './components/StatsFilters';
 import {
   LEADERS_ONLY_FORCED,
-  LEADERS_TOP_FRACTION, LEADERS_MIN_ROWS,
 } from './lib/leadersOnly';
 import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
@@ -5666,8 +5665,8 @@ function CreateView({
         <div>
           <h3 className="text-sm font-bold text-gray-900">Signed-out visitors see Leaders Only</h3>
           <p className="text-xs text-gray-600 mt-0.5">
-            Without signing in, the Stats tables show the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of each column
-            (at least {LEADERS_MIN_ROWS} rows), sort best-first only, and have no filters. Signed in, you see the
+            Without signing in, the Stats tables hide misses, turnovers and the off-pitch / relative +/− columns,
+            drop the Advanced tab, sort best-first only, and have no filters. Signed in, you see the
             full field — add <code className="px-1 py-0.5 bg-amber-100/70 rounded font-mono">?leaders=on</code> to
             the URL to browse Stats the way the public does.
           </p>
@@ -10975,11 +10974,10 @@ export default function App() {
             <div className="mb-12" id="leaders-only">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Leaders Only</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Quadball is a casual sport. A leaderboard that ranks everybody also ranks somebody last, and being the worst name on a public table isn't why anyone shows up to play. So unless you're signed in, the Stats tables run in <strong>Leaders Only</strong>: they publish the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of the field for whichever column you're sorting by, and never fewer than {LEADERS_MIN_ROWS} rows — ten percent of a small pool is a podium, not a leaderboard.</p>
-                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one — most goals, but <em>fewest</em> turnovers — so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero), and names are just alphabetical; those don't sort in Leaders Only.</p>
-                <p>There are no <strong>filters</strong> either — no league, year, event, team, position or search. Narrow the pool to one team and its whole roster clears the cut, which would undo the point.</p>
-                <p>Everyone below the cut sits behind the frosted panel at the bottom of each table. It's there so you can tell a table is trimmed rather than complete — the bars behind the frost are placeholders, not blurred-out stat lines.</p>
-                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong>, a <strong>game's box score</strong>, and the <strong>team</strong> tables. Profiles and box scores are the full record of what happened, all stats good and bad, and teams are a public field of a dozen or so rather than individuals. If a name isn't showing up, they may simply be outside the top {Math.round(LEADERS_TOP_FRACTION * 100)}% for that column — try a different column, or open their profile directly.</p>
+                <p>Quadball is a casual sport, and a public stats page shouldn't double as a list of everyone's bad numbers. So unless you're signed in, the Stats tables run in <strong>Leaders Only</strong>: the player tables leave out <strong>misses</strong>, <strong>turnovers</strong>, and the <strong>off-pitch</strong> and <strong>relative +/−</strong> ratios, and the Quadball <strong>Advanced</strong> tab is hidden. Team tables keep every column.</p>
+                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one, so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero), and names are just alphabetical; those don't sort in Leaders Only.</p>
+                <p>There are no <strong>filters</strong> either: no league, year, event, team, position or search.</p>
+                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong> and a <strong>game's box score</strong>. Those are the full record of what happened, all stats good and bad.</p>
                 <p><strong>Sign in</strong> and all of this lifts: full tables, both sort directions, and every filter.</p>
               </div>
             </div>
@@ -11254,7 +11252,7 @@ export default function App() {
               {leadersOnly && (
                 <button
                   onClick={showLeadersOnlyInfo}
-                  title={`Signed out, these tables publish the top ${Math.round(LEADERS_TOP_FRACTION * 100)}% of each column, sorted best-first, with no filters. Read more on the Info page.`}
+                  title="Signed out, these tables leave out misses, turnovers and the off-pitch / relative +/− columns, sort best-first, and have no filters. Read more on the Info page."
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors"
                 >
                   <Trophy className="w-3.5 h-3.5" />

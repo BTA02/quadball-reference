@@ -51,11 +51,12 @@ Hosting; rollbacks redeploy an earlier tag through the same path. See
 
 ## Leaders Only
 
-The stripped-down Stats view for anyone who isn't signed in. The leaderboards
-publish only the top of each column, sorting is locked to best-first, and the
-filters are gone, so a casual league's stats page isn't also a public list of who
-is worst. Signing in (any Google account) lifts all of it. Implementation and
-rationale live in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
+The stripped-down Stats view for anyone who isn't signed in. Player tables leave
+out the negative columns (misses, turnovers, off-pitch and relative +/-), the
+Quadball Advanced tab is hidden, sorting is locked to best-first, and the filters
+are gone, so a casual league's stats page isn't also a public list of who is worst.
+Signing in (any Google account) lifts all of it. Implementation and rationale live
+in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
 
 ### Trying it out
 
@@ -65,7 +66,6 @@ use "View As: User". The parameter only ever turns the mode *on*; `?leaders=off`
 does nothing, on purpose, since a switch that could turn it off would be a public
 bypass of the whole feature.
 
-The frosted panel only appears when players are actually being hidden: it needs
-more than 10 ranked players (10 is the floor on published
-rows), and it sits at the foot of the **last** page. The Team tabs are never
-trimmed, so check Quadball → Box Score rather than Quadball → Team.
+Trimming the tables to the top 10% of each column (with a frosted panel over the
+rest) is built but parked: set `LEADERS_TRIM` in `src/lib/leadersOnly.ts` to bring
+it back.
