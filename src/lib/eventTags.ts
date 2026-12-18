@@ -143,9 +143,11 @@ export function addToSplit(split: ShotTypeSplit, e: TaggableLike): void {
  *   - a goal or miss with no tag (untagged, shown as ? in the stats)
  *   - a goal or miss with no player
  *   - a sub in with no player or no position
+ *   - a draft (proposed by the auto-tracker, not checked yet), whatever else it has
  * Legacy attempt / miss_ko count as tagged; pins and other events are never flagged.
  */
-export function needsUpdate(e: TaggableLike & { playerId?: string | null; position?: string | null }): string | null {
+export function needsUpdate(e: TaggableLike & { playerId?: string | null; position?: string | null; draft?: boolean | null }): string | null {
+  if (e.draft === true) return 'Draft: check and confirm';
   const raw = (e.type || '').toLowerCase();
   const { type, specificEventType } = toTagged(e);
   if (type === 'goal' || type === 'shot') {

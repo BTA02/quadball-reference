@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { RefreshCw, MessageSquareWarning, Inbox, PlayCircle, Activity, ChevronDown, ChevronUp } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { cn } from '../lib/utils';
+import { withoutDrafts } from '../lib/draftEvents';
 
 interface GameEvent {
   id: string;
@@ -94,7 +95,7 @@ export default function RecentEventsView({ games, teams, seasons = [], onOpenGam
 
       const flat: (GameEvent & { _gameId: string })[] = [];
       gameEventsSnap.docs.forEach(d => {
-        const docEvents = (d.data().events || []) as GameEvent[];
+        const docEvents = withoutDrafts((d.data().events || []) as GameEvent[]);
         docEvents.forEach(ev => flat.push({ ...ev, _gameId: ev.gameId || d.id }));
       });
       setEvents(flat);
