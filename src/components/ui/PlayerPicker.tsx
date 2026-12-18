@@ -57,7 +57,16 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
   const row = (o: PlayerPickerOption | null) => (
     <span className="flex items-baseline gap-2 min-w-0">
       <span className="w-6 shrink-0 text-right font-bold tabular-nums text-gray-500">{o?.number?.trim() || ''}</span>
-      <span className={cn('truncate', o ? 'text-gray-900' : 'text-gray-400')}>{o ? o.name : emptyLabel}</span>
+      {o ? (() => {
+        // "C. Castilaw": the initial gets a fixed-width slot so last names start in one column.
+        const m = o.name.match(/^(\S+\.)\s+(.+)$/);
+        return (
+          <span className="flex items-baseline min-w-0 text-gray-900">
+            <span className="min-w-6 shrink-0">{m ? m[1] : ''}</span>
+            <span className="truncate">{m ? m[2] : o.name}</span>
+          </span>
+        );
+      })() : <span className="truncate text-gray-400">{emptyLabel}</span>}
       {o?.pos && <span className="shrink-0 text-xs font-semibold text-gray-400">{o.pos}</span>}
     </span>
   );
