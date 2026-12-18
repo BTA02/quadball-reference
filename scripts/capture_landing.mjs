@@ -192,8 +192,8 @@ const LAYOUT_PLAYER = process.env.CAPTURE_LAYOUT_PLAYER || '2EBJCCjYvr';
 const STAGED = {
   name: 'Jane Doe',
   number: '#12',
-  // PLAYER GP MIN G A MTOT S% MS MATT MKO TO CTRL%
-  season: ['Jane Doe', '2', '59.3', '5', '2', '2', '71.4%', '2', '0', '0', '1', '43.6%'],
+  // PLAYER GP MIN G A PTS M S% TO CTRL%
+  season: ['Jane Doe', '2', '59.3', '5', '2', '7', '2', '71.4%', '1', '43.6%'],
   // opponent, label, then GP MIN G A TO + − +/−
   games: [
     ['Washington Generals', 'Game 1', '1', '31.4', '3', '1', '0', '12', '14', '-2'],
@@ -226,7 +226,7 @@ async function stageProfile(page) {
       const leaf = [...td.querySelectorAll('*')].reverse().find(el => el.children.length === 0 && el.textContent.trim()) || td;
       leaf.textContent = values[i];
     });
-    const season = byHeader('MTOT');
+    const season = byHeader('CTRL%');
     if (season) fill([...season.querySelectorAll('tbody tr')[0].children], staged.season); else problems.push('season table');
     const log = [...tables].find(t => /\+\/−|\+\/-/.test(t.querySelector('thead')?.textContent || '') && t.querySelector('tbody a, tbody button'));
     const rows = log ? [...log.querySelectorAll('tbody tr')].filter(r => r.children.length > 3) : [];
@@ -247,7 +247,7 @@ async function stageProfile(page) {
 
 async function captureProfile(viewport, suffix) {
   const page = await open(`#/player/${LAYOUT_PLAYER}`, viewport);
-  await page.waitForFunction(() => [...document.querySelectorAll('table thead')].some(t => t.textContent.toUpperCase().includes('MTOT'))
+  await page.waitForFunction(() => [...document.querySelectorAll('table thead')].some(t => t.textContent.toUpperCase().includes('CTRL%'))
     && document.querySelector('main h2.text-3xl'), { timeout: 45000 });
   await wait(2000);
   await stageProfile(page);
