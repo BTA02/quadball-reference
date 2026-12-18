@@ -58,7 +58,8 @@ import {
   Copy,
   Merge,
   Layers,
-  PanelRightOpen
+  PanelRightOpen,
+  ArrowRightLeft
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import {
@@ -6888,6 +6889,22 @@ export default function App() {
   });
 
   const isWatchUngroupedAll = groupedWatchTabs.length === 0;
+
+  // Which games show the away team on the left. View-only and per browser: it never touches the
+  // game's stored home/away, just flips the scoreboard, Record and Players panels to match the
+  // footage (or a game set up with the teams the wrong way round).
+  const [swappedSideGameIds, setSwappedSideGameIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('qr_swapped_sides') || '[]'); } catch { return []; }
+  });
+  const sidesSwapped = !!currentGame && swappedSideGameIds.includes(currentGame.id);
+  const toggleSidesSwapped = () => {
+    if (!currentGame) return;
+    setSwappedSideGameIds(prev => {
+      const next = prev.includes(currentGame.id) ? prev.filter(id => id !== currentGame.id) : [...prev, currentGame.id];
+      try { localStorage.setItem('qr_swapped_sides', JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  };
   const toggleUngroupAllWatchTabs = () => setOutWatchPanels(
     isWatchUngroupedAll ? [] : watchTabDefs.map(t => t.key as WatchPanelKey)
   );
@@ -9124,22 +9141,47 @@ export default function App() {
 
                         return (
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
-                            {/* Back to the video list: the scoreboard has the room, so it lives here
-                                rather than on a line of its own. */}
+                            {/* Toolbar: every scoreboard button sits on the left, in this order. */}
                             <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
                               <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
                                 <ChevronLeft className="w-5 h-5" />
                               </button>
+                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
+                                {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+                              </button>
+                              <button onClick={() => handleGameProfileClick(currentGame.id)} className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View Box Score">
+                                <Activity className="w-5 h-5" />
+                              </button>
+                              {user && (
+                                <button onClick={trackerTutorial.start} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors" title="Replay the tutorial">
+                                  <HelpCircle className="w-5 h-5" />
+                                </button>
+                              )}
+                              <button
+                                onClick={toggleSidesSwapped}
+                                className={cn("p-1.5 rounded transition-colors", sidesSwapped ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-gray-900")}
+                                title={sidesSwapped ? "Sides swapped: away team on the left. Click to put home back on the left" : "Swap which team shows on the left and right (view only)"}
+                                aria-pressed={sidesSwapped}
+                              >
+                                <ArrowRightLeft className="w-5 h-5" />
+                              </button>
                             </div>
 
-                            {/* Left: Home */}
-                            <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
-                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: homeColor }}>{homeName}</p>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <p className="text-xl font-mono font-bold" style={{ color: homeColor }}>{liveScores.home}</p>
-                                {currentDodgeballTeamId === currentGame.homeTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
-                              </div>
-                            </div>
+                            {/* Left team (home unless sides are swapped) */}
+                            {(() => {
+                              const side = sidesSwapped
+                                ? { id: currentGame.awayTeamId, name: awayName, color: awayColor, score: liveScores.away }
+                                : { id: currentGame.homeTeamId, name: homeName, color: homeColor, score: liveScores.home };
+                              return (
+                                <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
+                                  <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: side.color }}>{side.name}</p>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <p className="text-xl font-mono font-bold" style={{ color: side.color }}>{side.score}</p>
+                                    {currentDodgeballTeamId === side.id && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
+                                  </div>
+                                </div>
+                              );
+                            })()}
 
                             {/* Center: Clock & Win Cond */}
                             <div className="flex flex-col items-center justify-center shrink-0 border-x border-gray-100 px-1.5 sm:px-2.5 min-w-[72px] sm:min-w-[84px]">
@@ -9155,28 +9197,21 @@ export default function App() {
                               ) : null}
                             </div>
 
-                            {/* Right: Away */}
-                            <div className="flex items-center justify-start flex-1 w-0 gap-1.5 sm:gap-2">
-                              <div className="flex items-center gap-1 shrink-0">
-                                {currentDodgeballTeamId === currentGame.awayTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
-                                <p className="text-xl font-mono font-bold" style={{ color: awayColor }}>{liveScores.away}</p>
-                              </div>
-                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: awayColor }}>{awayName}</p>
-                            </div>
-
-                            <div className="pl-1 sm:pl-2 sm:ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
-                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
-                                {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-                              </button>
-                              <button onClick={() => handleGameProfileClick(currentGame.id)} className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View Box Score">
-                                <Activity className="w-5 h-5" />
-                              </button>
-                              {user && (
-                                <button onClick={trackerTutorial.start} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors" title="Replay the tutorial">
-                                  <HelpCircle className="w-5 h-5" />
-                                </button>
-                              )}
-                            </div>
+                            {/* Right team (away unless sides are swapped) */}
+                            {(() => {
+                              const side = sidesSwapped
+                                ? { id: currentGame.homeTeamId, name: homeName, color: homeColor, score: liveScores.home }
+                                : { id: currentGame.awayTeamId, name: awayName, color: awayColor, score: liveScores.away };
+                              return (
+                                <div className="flex items-center justify-start flex-1 w-0 gap-1.5 sm:gap-2">
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {currentDodgeballTeamId === side.id && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
+                                    <p className="text-xl font-mono font-bold" style={{ color: side.color }}>{side.score}</p>
+                                  </div>
+                                  <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: side.color }}>{side.name}</p>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })();
@@ -9817,10 +9852,10 @@ export default function App() {
                       {/* Control Change UI */}
                       <div data-tour="record-control" className="flex flex-col gap-1.5 mt-1">
                         <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest pl-1">Control Change</span>
-                        <div className="flex rounded-lg overflow-hidden border border-emerald-200 shadow-sm">
+                        <div className={cn("flex rounded-lg overflow-hidden border border-emerald-200 shadow-sm divide-x divide-emerald-100", sidesSwapped && "flex-row-reverse divide-x-reverse")}>
                           <button
                             onClick={() => handleCreateDraftEvent('control_change', currentGame?.homeTeamId || null, null, null, null)}
-                            className="flex-1 flex flex-col items-center justify-center py-1.5 px-1 bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-all border-r border-emerald-100 group"
+                            className="flex-1 flex flex-col items-center justify-center py-1.5 px-1 bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-all group"
                           >
                             <span className="text-[10px] uppercase font-bold tracking-tight text-emerald-700 leading-tight group-hover:text-emerald-800">Home Control</span>
                           </button>
@@ -9870,7 +9905,7 @@ export default function App() {
                       {/* Sub UI */}
                       <div data-tour="record-subs" className="flex flex-col gap-1.5 mt-1 border border-gray-200 bg-gray-50 p-2 rounded-lg">
                         <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest">Substitutions</span>
-                        <div className="flex gap-4">
+                        <div className={cn("flex gap-4", sidesSwapped && "flex-row-reverse")}>
                           <div className="flex-1 flex flex-col gap-1">
                             <span className="text-[9px] text-gray-500 font-bold uppercase truncate">{getScoreboardName(teams.find(t => t.id === currentGame?.homeTeamId))}</span>
                             <div className="flex gap-1">
@@ -9996,8 +10031,8 @@ export default function App() {
                                     <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Team</span>
                                       <div className="flex flex-1 min-w-0 rounded border border-gray-300 overflow-hidden shadow-sm divide-x divide-gray-300">
-                                        {teamButton('home')}
-                                        {teamButton('away')}
+                                        {teamButton(sidesSwapped ? 'away' : 'home')}
+                                        {teamButton(sidesSwapped ? 'home' : 'away')}
                                       </div>
                                     </div>
                                     <div className="flex items-center gap-2">
@@ -10196,6 +10231,8 @@ export default function App() {
                       const showHome = sides.includes('home');
                       const showAway = sides.includes('away');
                       const twoCol = showHome && showAway;
+                      // Swapped sides put the away column first: reverse the grid's column order only.
+                      const swapCols = sidesSwapped && twoCol ? '[direction:rtl] [&>*]:[direction:ltr]' : '';
                       const sideTeamLabel = (side: 'home' | 'away') => {
                         const t = teams.find(tm => tm.id === (side === 'home' ? currentGame?.homeTeamId : currentGame?.awayTeamId));
                         return t?.nickname || t?.name || (side === 'home' ? 'Home' : 'Away');
@@ -10343,7 +10380,7 @@ export default function App() {
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
                       return (
                         <div className="flex flex-col gap-4 w-full max-w-full">
-                          <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                          <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                             {showHome && (
                               <h4 className="text-[10px] font-bold uppercase tracking-widest text-[#FF4B4B] text-center truncate px-1" title={teams.find(t => t.id === currentGame?.homeTeamId)?.name}>
                                 {teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Home'}
@@ -10493,7 +10530,7 @@ export default function App() {
                                     };
 
                                     return (
-                                      <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                                      <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                                         {showHome && renderPlayer(hp)}
                                         {showAway && renderPlayer(ap)}
                                       </div>
@@ -10561,7 +10598,7 @@ export default function App() {
                                     Bench — drag here to sub out
                                   </div>
                                   {Array.from({ length: maxBenchRows }).map((_, i) => (
-                                    <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                                    <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                                       {showHome && renderBenchPlayer(homeBench[i])}
                                       {showAway && renderBenchPlayer(awayBench[i])}
                                     </div>
