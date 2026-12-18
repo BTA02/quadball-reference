@@ -53,6 +53,7 @@ export const BOX_SCORE_COLUMNS: BoxScoreColumn[] = [
   { key: 'shotPctShot', label: 'Ss%', group: 'scoring', detail: true, fmt: pct, tooltip: 'Shot scoring % (Gs / (Gs + Ms))', help: 'Shot Scoring Percentage. Goals tagged Shot ÷ (those + misses tagged Shot).' },
   { key: 'shotPctDunk', label: 'Sd%', group: 'scoring', detail: true, fmt: pct, tooltip: 'Dunk / drive scoring % (Gd / (Gd + Md + Mko)). Includes misses by KO.', help: 'Dunk Scoring Percentage. Goals tagged Dunk ÷ (those + misses tagged Drive or KO). Includes misses by KO: a player knocked out on the way in counts as a missed drive, as does a stuffed dunk.' },
   { key: 'turnovers', label: 'TO', tooltip: 'Turnovers', help: 'Turnovers. Loss of offensive possession without a shot attempt.' },
+  { key: 'turnoverValue', label: 'TOV', fmt: (v: any) => (typeof v === 'number' ? v.toFixed(1) : '–'), tooltip: 'Turnover Value: TO + team TOs on field ÷ 6 + misses × league turnover rate', help: "Turnover Value. Turnovers (1 each) + team turnovers with no player while on the field (1/6 each) + misses weighted by how often that kind of miss loses the ball, league-wide (Shot ~73%, Drive ~63%, KO ~67%, untagged ~71%)." },
   { key: 'controlPctOnField', label: 'CTRL%', fmt: pct, tooltip: 'Team Bludger Control % While On Field', help: "Bludger Control %. Percentage of game time the player's team held dodgeball control while the player was on the field." },
 ];
 
