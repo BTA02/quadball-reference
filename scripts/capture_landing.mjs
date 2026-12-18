@@ -264,7 +264,7 @@ async function draftGoal(page) {
     .find(b => b.textContent.trim().toLowerCase() === 'goal').click());
   await wait(800);
   const select = '[data-tour="draft-queue"] select[data-side="player"]';
-  const scorer = await page.$eval(select, el => [...el.options].find(o => /^\[C\]/.test(o.textContent.trim()))?.value);
+  const scorer = await page.$eval(select, el => [...el.options].find(o => /\(C\)$/.test(o.textContent.trim()))?.value);
   if (!scorer) throw new Error('No on-pitch player to credit the goal to. Are the rosters loaded?');
   await page.select(select, scorer);
   await wait(600);

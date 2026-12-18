@@ -5438,17 +5438,15 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
 }
 
 /**
- * A roster player's option text for the pending-queue pickers: the short name, padded so the
- * jersey numbers roughly line up in a column ("J. Doe       12"). Rough, not exact: the pickers
- * keep the normal font. Option text collapses ordinary spaces, so the padding is non-breaking.
+ * A roster player's option text in the pending-queue pickers: jersey number first, set off by a
+ * bar, then the name, then the on-pitch position if there is one ("26 │ C. Castilaw (C)"). The
+ * number is padded with figure spaces (digit-wide) so the bars and names line up down the list,
+ * which is sorted by last name. Option text collapses ordinary spaces, hence the special ones.
  */
-const rosterLabel = (rp: { player?: Player; number?: string | null }, pool: { player?: Player; number?: string | null }[]) => {
-  const name = getPlayerShortName(rp.player, pool);
+const rosterLabel = (rp: { player?: Player; number?: string | null }, pool: { player?: Player }[], pos?: string | null) => {
   const n = (rp.number || '').trim();
-  if (!n) return name;
-  const width = Math.max(...pool.map(p => getPlayerShortName(p.player, pool).length));
-  const numWidth = Math.max(2, ...pool.map(p => (p.number || '').trim().length));
-  return name + '\u00A0'.repeat(width - name.length + 2) + n.padStart(numWidth, '\u00A0');
+  const num = n ? n.padStart(2, '\u2007') : '\u2007\u2007';
+  return `${num}\u2002\u2502\u2002${getPlayerShortName(rp.player, pool)}${pos ? ` (${pos})` : ''}`;
 };
 
 const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
@@ -9979,7 +9977,7 @@ export default function App() {
                                             return updatedDraft;
                                           }));
                                         }}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
                                       >
                                         <option value="" className="text-gray-500">No player</option>
                                         {pool
@@ -9998,18 +9996,11 @@ export default function App() {
                                             const aActive = activePlayerPositions.has(a.playerId);
                                             const bActive = activePlayerPositions.has(b.playerId);
                                             if (aActive !== bActive) return aActive ? -1 : 1;
-                                            if (aActive) {
-                                              const posA = activePlayerPositions.get(a.playerId) || 'chaser';
-                                              const posB = activePlayerPositions.get(b.playerId) || 'chaser';
-                                              const order = { chaser: 1, keeper: 2, beater: 3, seeker: 4 } as Record<string, number>;
-                                              return order[posA] - order[posB];
-                                            }
                                             return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
                                           })
                                           .map(rp => (
                                             <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {draft.type !== 'sub_in' ? `[${(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] ` : ''}
-                                              {rosterLabel(rp, pool)}
+                                              {rosterLabel(rp, pool, draft.type !== 'sub_in' ? (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase() : null)}
                                             </option>
                                           ))}
                                       </select>
@@ -10040,7 +10031,7 @@ export default function App() {
                                       <select
                                         value={draft.subPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                         disabled={!draft.teamId}
                                       >
                                         <option value="" className="text-gray-500">Nobody</option>
@@ -10085,7 +10076,7 @@ export default function App() {
                                             <select
                                               value={draft.swapPlayerId || ''}
                                               onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: e.target.value || null } : d))}
-                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                             >
                                               <option value="" className="text-gray-500">No keeper swap</option>
                                               {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
@@ -10093,7 +10084,7 @@ export default function App() {
                                                 .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
                                                 .map(rp => (
                                                   <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                                    [{(activePlayerPositions.get(rp.playerId) || 'chaser').substring(0, 1).toUpperCase()}] {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                                    {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase())}
                                                   </option>
                                                 ))}
                                             </select>
@@ -10134,7 +10125,7 @@ export default function App() {
                                       <select
                                         value={draft.assistedByPlayerId || ''}
                                         onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
                                         disabled={!draft.teamId}
                                       >
                                         <option value="" className="text-gray-500">No assist</option>
@@ -10144,17 +10135,11 @@ export default function App() {
                                             const aActive = activePlayerPositions.has(a.playerId);
                                             const bActive = activePlayerPositions.has(b.playerId);
                                             if (aActive !== bActive) return aActive ? -1 : 1;
-                                            if (aActive) {
-                                              const posA = activePlayerPositions.get(a.playerId) || 'chaser';
-                                              const posB = activePlayerPositions.get(b.playerId) || 'chaser';
-                                              const order = { chaser: 1, keeper: 2, beater: 3, seeker: 4 } as Record<string, number>;
-                                              return order[posA] - order[posB];
-                                            }
                                             return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
                                           })
                                           .map(rp => (
                                             <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              [{(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                              {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase())}
                                             </option>
                                           ))}
                                       </select>
