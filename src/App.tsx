@@ -294,7 +294,7 @@ export interface GameEvent {
   teamId?: string; // The ID of the team if the event is team-based
   position?: PositionType; // For substitutions: the position being filled
   color?: string | null; // For cards: blue, yellow, red
-  // Tag refining the type: goal -> 'shot' | 'drive' (optional); shot -> 'shot' | 'drive' | 'ko'.
+  // Tag refining the type: goal -> 'shot' | 'dunk' (optional); shot -> 'shot' | 'drive' (stored 'ko' reads as 'drive').
   // Legacy 'attempt' / 'miss_ko' events have none; read every event through toTagged().
   specificEventType?: EventTag | null;
 }
@@ -312,7 +312,7 @@ export interface DraftEvent {
   subPlayerId?: string | null;
   color?: string | null;
   specificEventType?: EventTag | null;
-  tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet (it saves untagged)
+  tagPending?: boolean; // A new Shot whose Shot / Drive tag hasn't been picked yet (it saves untagged)
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
   // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
@@ -366,7 +366,7 @@ interface Video {
 const EVENT_LABELS: Record<EventType, string> = {
   goal: 'Goal',
   assist: 'Assist',
-  // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive / KO tag pill.
+  // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive tag pill.
   // 'attempt' and 'miss_ko' are legacy types, no longer recorded; toTagged() reads them as tagged Misses.
   shot: 'Miss',
   attempt: 'Miss',
@@ -7177,7 +7177,7 @@ export default function App() {
     relatedEventId?: string | null,
     position?: PositionType | null,
     timeOverride?: number,
-    tagPending?: boolean // A new Shot: no Shot / Drive / KO tag picked yet (optional)
+    tagPending?: boolean // A new Shot: no Shot / Drive tag picked yet (optional)
   ) => {
     if (!currentVideo || !user) return;
     const vTime = timeOverride !== undefined ? timeOverride : (player ? (function(){ try { return player.getCurrentTime(); } catch(e){ return 0; }})() : 0);
@@ -9808,7 +9808,7 @@ export default function App() {
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
                       {(() => {
-                        // Shot's Shot / Drive / KO tag is picked on the draft.
+                        // Shot's Shot / Drive tag is picked on the draft.
                         const chaserTypes = ['goal', 'shot', 'turnover'];
                         const clockTypes = ['gameStart', 'gamePause', 'gameEnd'];
 
@@ -10155,7 +10155,7 @@ export default function App() {
                                     {isTaggedType(draft.type) && (() => {
                                       // Tags as pills: unselected ones are outlined, click to add. One tag at a time
                                       // for now, so adding one drops the other; click a selected one to remove it.
-                                      // Optional on both: a Miss (Shot / Drive / KO) and a goal (Shot / Dunk) save fine untagged.
+                                      // Optional on both: a Miss (Shot / Drive) and a goal (Shot / Dunk) save fine untagged.
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
@@ -11106,8 +11106,8 @@ export default function App() {
                     <li><strong className="text-gray-900 w-16 inline-block">NET</strong> Net Rating. ORTG minus DRTG. Positive values indicate outscoring opponents.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">RAPM</strong> Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact by controlling for teammates and opponents on the field simultaneously.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">CVA</strong> Chaser Value Added. Overall estimated goals added/saved per 20 minutes vs. league average chaser.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">EPR</strong> Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot, attempt, or KO taken during that possession.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">fEPR</strong> Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot, attempt, or KO.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">EPR</strong> Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot or drive taken during that possession.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">fEPR</strong> Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot or drive.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">USG%</strong> Usage Rate. Estimates the percentage of team possessions a player is directly involved in (Goals + Assists + Shots + Turnovers ÷ Team Possessions while on field).</li>
                     <li><strong className="text-gray-900 w-16 inline-block">GmSc</strong> Game Score. A composite single-number rating of overall productivity based on counting stats.</li>
                   </ul>
@@ -11120,7 +11120,6 @@ export default function App() {
                     <li><strong className="text-gray-900 w-16 inline-block">A</strong> Total Assists recorded by the team.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Ms</strong> Misses, Shot. Thrown shots that did not score.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Md</strong> Misses, Drive. Drives that did not score.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">Mko</strong> Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Every missed chance, tagged or not.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers.</li>
                   </ul>
