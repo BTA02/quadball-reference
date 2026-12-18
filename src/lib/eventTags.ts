@@ -10,7 +10,7 @@
 // `toTagged` converts them when they are read:
 //   attempt          -> shot + 'drive'
 //   miss_ko          -> shot + 'ko'
-//   shot (no tag)    -> shot, untagged (null): shown with no pill, counted in M? / S?%
+//   shot (no tag)    -> shot, untagged (null): shown with no pill, counted only in the M total
 // Read events through these helpers rather than looking at `type` / `specificEventType` raw.
 
 export type GoalTag = 'shot' | 'dunk';
