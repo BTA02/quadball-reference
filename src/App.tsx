@@ -11046,8 +11046,7 @@ export default function App() {
                     <li><strong className="text-gray-900 w-16 inline-block">Ms</strong> Misses, Shot. Thrown shots that did not score.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Md</strong> Misses, Drive. Drives that did not score.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Mko</strong> Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">M?</strong> Misses, untagged. Recorded without a tag (most older games).</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Ms + Md + Mko + M? combined.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Every missed chance, tagged or not.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers.</li>
                   </ul>
                 </div>
