@@ -7571,6 +7571,12 @@ export default function App() {
       toast.error("Please select an event type");
       return;
     }
+    // A blank draft (clicked into the empty queue) starts with no team; every type but the
+    // neutral ones needs one before it saves.
+    if (!draft.teamId && !['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(draft.type)) {
+      toast.error("Please pick a team");
+      return;
+    }
     if (draft.editingEventId) {
       void handleSaveEdit(draft);
       return;
@@ -9929,7 +9935,15 @@ export default function App() {
                     <div data-tour="draft-queue" className="flex flex-col gap-4">
                       {draftEvents.length > 0 ? (
                         <div className="flex flex-col gap-3">
-                          <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600 border-b border-emerald-100 pb-2">Pending Events Queue ({draftEvents.length})</h4>
+                          <div className="flex items-center justify-between border-b border-emerald-100 pb-2">
+                            <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600">Pending Events Queue ({draftEvents.length})</h4>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateDraftEvent(null)}
+                              title="Add a blank event at the current time"
+                              className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700 hover:text-emerald-900 px-1.5 py-0.5 rounded hover:bg-emerald-50"
+                            ><Plus className="w-3.5 h-3.5" /> Blank</button>
+                          </div>
                           {draftEvents.map(draft => (
                             <div key={draft.id} className="relative has-[[aria-expanded=true]]:z-40 p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
                               {/* Header */}
@@ -9971,16 +9985,17 @@ export default function App() {
                                         ...d,
                                         type: newType,
                                         // Moving off a team-less type lands on the home team, so a team is always picked.
-                                        teamId: d.teamId || (neutral ? null : currentGame?.homeTeamId || null),
+                                        // A blank draft (no type yet) leaves the team for the user to pick.
+                                        teamId: neutral ? null : d.teamId || (d.type ? currentGame?.homeTeamId || null : null),
                                         position: newType === 'sub_in' ? d.position : null,
                                         specificEventType: keepTag ? d.specificEventType : null,
                                         tagPending: newType === 'shot' && !keepTag,
                                       };
                                     }));
                                   }}
-                                  className="ml-auto w-32 text-sm font-bold text-gray-700 border border-gray-300 rounded px-1.5 py-1 bg-white shadow-sm outline-none shrink-0"
+                                  className={cn("ml-auto w-32 text-sm font-bold border rounded px-1.5 py-1 bg-white shadow-sm outline-none shrink-0", draft.type ? 'text-gray-700 border-gray-300' : 'text-amber-700 border-amber-400 ring-2 ring-amber-200')}
                                 >
-                                  {!draft.type && <option value="">Type</option>}
+                                  {!draft.type && <option value="">Event…</option>}
                                   {/* 'attempt' and 'miss_ko' are legacy; they are recorded as a tagged Shot. */}
                                   {Object.entries(EVENT_CONFIG).filter(([typeKey]) => typeKey !== 'attempt' && typeKey !== 'miss_ko').map(([typeKey, config]) => (
                                     <option key={typeKey} value={typeKey}>{config.label}</option>
@@ -10035,13 +10050,15 @@ export default function App() {
                                         {teamButton(sidesSwapped ? 'home' : 'away')}
                                       </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
+                                    {/* A blank draft shows only the team until its type is picked. */}
+                                    {draft.type && <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Player</span>
                                       <PlayerPicker
                                         data-side="player"
                                         className="flex-1 min-w-0"
                                         value={draft.playerId}
                                         emptyLabel="No player"
+                                        disabled={!draft.teamId}
                                         groups={pickerGroups(pool, rp => {
                                           // The draft's own pick stays listed: an edit plays through the
                                           // event, so who is on pitch changes under it.
@@ -10062,7 +10079,7 @@ export default function App() {
                                           }));
                                         }}
                                       />
-                                    </div>
+                                    </div>}
                                     </div>
                                   );
                                 })()}
@@ -10212,11 +10229,18 @@ export default function App() {
                           ))}
                         </div>
                       ) : (
-                        <div className="flex flex-col items-center justify-center text-center py-6 px-4 bg-gray-100 rounded-xl border border-dashed border-gray-300">
-                          <History className="w-8 h-8 text-gray-300 mb-2" />
-                          <p className="text-[11px] font-bold text-gray-400">No pending events.</p>
-                          <p className="text-[10px] text-gray-400 mt-0.5">Select an action above to draft an event at the current video timestamp.</p>
-                        </div>
+                        // Clicking the empty queue drops a blank draft at the current time: no team, no
+                        // type. Fill it in once the play is over.
+                        <button
+                          type="button"
+                          data-tour="blank-event"
+                          onClick={() => handleCreateDraftEvent(null)}
+                          className="group flex flex-col items-center justify-center text-center py-8 px-4 bg-gray-100 hover:bg-emerald-50 rounded-xl border border-dashed border-gray-300 hover:border-emerald-400 transition-colors active:scale-[0.99]"
+                        >
+                          <Plus className="w-8 h-8 text-gray-300 group-hover:text-emerald-500 mb-2" />
+                          <p className="text-sm font-bold text-gray-500 group-hover:text-emerald-700">Click to mark an event</p>
+                          <p className="text-[11px] text-gray-400 mt-0.5">Adds a blank event at the current time. Pick what it was after, or use an action above.</p>
+                        </button>
                       )}
                     </div>
 
