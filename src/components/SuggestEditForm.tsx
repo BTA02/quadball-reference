@@ -69,11 +69,10 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
   const showColor = type === 'card';
   const showPosition = type === 'sub_in' || type === 'sub_out';
-  // Shot: Shot / Drive / KO, required. Goal: Shot / Drive, optional.
+  // Shot: Shot / Drive / KO. Goal: Shot / Dunk. Both optional: an untagged one is just untagged.
   const showTag = isTaggedType(type);
   const tagOptions: EventTag[] = type === 'shot' ? SHOT_TAGS : GOAL_TAGS;
   const effectiveTag: EventTag | null = showTag && tag && tagOptions.includes(tag) ? tag : null;
-  const tagMissing = type === 'shot' && !effectiveTag;
   const title = mode === 'delete' ? 'Suggest removal' : mode === 'add' ? 'Suggest a missing event' : 'Suggest a fix';
   const Icon = mode === 'delete' ? Ban : mode === 'add' ? Plus : MessageSquarePlus;
 
@@ -86,7 +85,6 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
       return;
     }
 
-    if (tagMissing) return; // the tag picker is highlighted
     const patch: SuggestablePatch = {};
     if (type) patch.type = type;
     patch.specificEventType = effectiveTag;
@@ -201,7 +199,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
 
             {showTag && (
               <div className="space-y-1">
-                <label className={cn(labelClass, type === 'shot' && 'text-red-600')}>Tag</label>
+                <label className={labelClass}>Tag (optional)</label>
                 <div className="flex flex-wrap gap-1.5">
                   {tagOptions.map(t => (
                     <TagPill key={t} tag={t} selected={effectiveTag === t} onClick={() => setTag(prev => (prev === t ? '' : t))} />
