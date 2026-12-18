@@ -10,12 +10,12 @@ export function TagPill({ tag, selected = true, onClick, size = 'sm', title }: {
   tag: EventTag;
   selected?: boolean;
   onClick?: () => void;
-  size?: 'xs' | 'sm';
+  size?: 'xs' | 'sm' | 'md';
   title?: string;
 }) {
   const className = cn(
     'inline-flex items-center rounded-full font-semibold leading-none transition-all select-none',
-    size === 'xs' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]',
+    size === 'xs' ? 'px-2 py-0.5 text-[10px]' : size === 'md' ? 'px-3 py-1.5 text-sm' : 'px-2.5 py-1 text-[11px]',
     selected
       ? cn(TAG_COLORS[tag], 'text-white border border-transparent')
       : 'bg-white text-gray-500 border border-dashed border-gray-300 hover:border-gray-500 hover:text-gray-800',
