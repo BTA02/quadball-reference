@@ -80,8 +80,10 @@ export default function BeaterStatsView({
   useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
+    const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
+    if (!dir) return; // Leaders Only: this column has no best-first direction.
     setSortKey(key);
-    setSortDir(resolveSortDir(key, sortKey, sortDir, leadersOnly));
+    setSortDir(dir);
   };
 
   // Switching tabs re-seeds the sort; in Leaders Only the seed has to be the
