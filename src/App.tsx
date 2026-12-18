@@ -5438,17 +5438,6 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
   );
 }
 
-/**
- * A roster player's option text in the pending-queue pickers: jersey number first, set off by a
- * bar, then the name, then the on-pitch position if there is one ("26 │ C. Castilaw (C)"). The
- * number is padded with figure spaces (digit-wide) so the bars and names line up down the list,
- * which is sorted by last name. Option text collapses ordinary spaces, hence the special ones.
- */
-const rosterLabel = (rp: { player?: Player; number?: string | null }, pool: { player?: Player }[], pos?: string | null) => {
-  const n = (rp.number || '').trim();
-  const num = n ? n.padStart(2, '\u2007') : '\u2007\u2007';
-  return `${num}\u2002\u2502\u2002${getPlayerShortName(rp.player, pool)}${pos ? ` (${pos})` : ''}`;
-};
 
 const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
   if (!p) return 'Unknown';
@@ -10419,6 +10408,7 @@ export default function App() {
                                           <div className="overflow-hidden">
                                             <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                               {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                              {rp.number?.trim() && <span className={cn("ml-1 font-semibold", selectedPlayerId === rp.playerId ? "text-slate-500" : "text-gray-400")}>{rp.number.trim()}</span>}
                                             </span>
                                           </div>
                                           <div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-mono justify-between overflow-hidden", selectedPlayerId === rp.playerId ? "text-slate-400" : "text-gray-500")}>
@@ -10512,6 +10502,7 @@ export default function App() {
                                   >
                                     <span className="text-[10px] font-bold truncate text-gray-500" title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                       {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                      {rp.number?.trim() && <span className="ml-1 font-semibold text-gray-400">{rp.number.trim()}</span>}
                                     </span>
                                     <div className="flex items-center gap-1.5 mt-0.5 text-[8px] font-mono text-gray-400 justify-between">
                                       <div className="flex items-center gap-1.5">
