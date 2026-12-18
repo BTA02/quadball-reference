@@ -142,6 +142,7 @@ import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
+import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
 import { needsUpdate } from './lib/eventTags';
@@ -9721,6 +9722,27 @@ export default function App() {
     if (pick) setSelectedPlayerId(null);
   };
 
+  /**
+   * A queue player picker's options: the roster players `keep` lets through, sorted by last name,
+   * on-pitch players first and the bench after them (the picker draws a line between the two).
+   */
+  const pickerGroups = (
+    pool: (RosterPlayer & { player: Player })[],
+    keep: (rp: RosterPlayer & { player: Player }) => boolean,
+    showPos: boolean,
+  ): PlayerPickerOption[][] => {
+    const list = pool.filter(keep).sort((a, b) =>
+      (a.player?.lastName || '').localeCompare(b.player?.lastName || '') || (a.player?.firstName || '').localeCompare(b.player?.firstName || ''));
+    const toOption = (rp: RosterPlayer & { player: Player }): PlayerPickerOption => {
+      const position = activePlayerPositions.get(rp.playerId) || null;
+      return { id: rp.playerId, number: rp.number, name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
+    };
+    return [
+      list.filter(rp => activePlayerPositions.has(rp.playerId)).map(toOption),
+      list.filter(rp => !activePlayerPositions.has(rp.playerId)).map(toOption),
+    ];
+  };
+
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
 
@@ -9856,7 +9878,7 @@ export default function App() {
                         <div className="flex flex-col gap-3">
                           <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600 border-b border-emerald-100 pb-2">Pending Events Queue ({draftEvents.length})</h4>
                           {draftEvents.map(draft => (
-                            <div key={draft.id} className="p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
+                            <div key={draft.id} className="relative has-[[aria-expanded=true]]:z-40 p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
                               {/* Header */}
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1.5">
@@ -9960,13 +9982,22 @@ export default function App() {
                                         {teamButton('away')}
                                       </div>
                                     </div>
-                                    <label className="flex items-center gap-2">
+                                    <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Player</span>
-                                      <select
+                                      <PlayerPicker
                                         data-side="player"
-                                        value={draft.playerId || ''}
-                                        onChange={(e) => {
-                                          const newPlr = e.target.value || null;
+                                        className="flex-1 min-w-0"
+                                        value={draft.playerId}
+                                        emptyLabel="No player"
+                                        groups={pickerGroups(pool, rp => {
+                                          // The draft's own pick stays listed: an edit plays through the
+                                          // event, so who is on pitch changes under it.
+                                          if (rp.playerId === draft.playerId) return true;
+                                          if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
+                                          if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
+                                          return true;
+                                        }, draft.type !== 'sub_in')}
+                                        onChange={(newPlr) => {
                                           setDraftEvents(prev => prev.map(d => {
                                             if (d.id !== draft.id) return d;
                                             const updatedDraft = { ...d, playerId: newPlr };
@@ -9977,34 +10008,8 @@ export default function App() {
                                             return updatedDraft;
                                           }));
                                         }}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
-                                      >
-                                        <option value="" className="text-gray-500">No player</option>
-                                        {pool
-                                          .filter(rp => {
-                                            // The draft's own pick stays listed: an edit plays through the
-                                            // event, so who is on pitch changes under it.
-                                            if (rp.playerId === draft.playerId) return true;
-                                            if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
-                                            if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
-                                            return true;
-                                          })
-                                          .sort((a, b) => {
-                                            if (draft.type === 'sub_in') {
-                                              return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                            }
-                                            const aActive = activePlayerPositions.has(a.playerId);
-                                            const bActive = activePlayerPositions.has(b.playerId);
-                                            if (aActive !== bActive) return aActive ? -1 : 1;
-                                            return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                          })
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {rosterLabel(rp, pool, draft.type !== 'sub_in' ? (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase() : null)}
-                                            </option>
-                                          ))}
-                                      </select>
-                                    </label>
+                                      />
+                                    </div>
                                     </div>
                                   );
                                 })()}
@@ -10026,25 +10031,17 @@ export default function App() {
                                     )}
 
                                     {draft.type === 'sub_out' && (
-                                      <label className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">In</span>
-                                      <select
-                                        value={draft.subPlayerId || ''}
-                                        onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                      <PlayerPicker
+                                        className="flex-1 min-w-0"
+                                        value={draft.subPlayerId}
+                                        emptyLabel="Nobody"
                                         disabled={!draft.teamId}
-                                      >
-                                        <option value="" className="text-gray-500">Nobody</option>
-                                        {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                          .filter(rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)))
-                                          .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
-                                            </option>
-                                          ))}
-                                      </select>
-                                      </label>
+                                        groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)), false) : []}
+                                        onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id || '' } : d))}
+                                      />
+                                      </div>
                                     )}
 
                                     {draft.type === 'card' && (
@@ -10071,24 +10068,16 @@ export default function App() {
                                         </div>
 
                                         {draft.playerId && activePlayerPositions.get(draft.playerId) === 'keeper' && (
-                                          <label className="flex items-center gap-2" title="Keeper swap: the on-pitch teammate who takes over at keeper">
+                                          <div className="flex items-center gap-2" title="Keeper swap: the on-pitch teammate who takes over at keeper">
                                             <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Keeper</span>
-                                            <select
-                                              value={draft.swapPlayerId || ''}
-                                              onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: e.target.value || null } : d))}
-                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
-                                            >
-                                              <option value="" className="text-gray-500">No keeper swap</option>
-                                              {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                                .filter(rp => rp.playerId !== draft.playerId && activePlayerPositions.has(rp.playerId))
-                                                .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
-                                                .map(rp => (
-                                                  <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                                    {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase())}
-                                                  </option>
-                                                ))}
-                                            </select>
-                                          </label>
+                                            <PlayerPicker
+                                              className="flex-1 min-w-0"
+                                              value={draft.swapPlayerId}
+                                              emptyLabel="No keeper swap"
+                                              groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && activePlayerPositions.has(rp.playerId), true) : []}
+                                              onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: id } : d))}
+                                            />
+                                          </div>
                                         )}
                                       </div>
                                     )}
@@ -10120,30 +10109,17 @@ export default function App() {
                                     })()}
 
                                     {draft.type === 'goal' && (
-                                      <label className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Assist</span>
-                                      <select
-                                        value={draft.assistedByPlayerId || ''}
-                                        onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white tabular-nums', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                      <PlayerPicker
+                                        className="flex-1 min-w-0"
+                                        value={draft.assistedByPlayerId}
+                                        emptyLabel="No assist"
                                         disabled={!draft.teamId}
-                                      >
-                                        <option value="" className="text-gray-500">No assist</option>
-                                        {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                          .filter(rp => rp.playerId !== draft.playerId)
-                                          .sort((a, b) => {
-                                            const aActive = activePlayerPositions.has(a.playerId);
-                                            const bActive = activePlayerPositions.has(b.playerId);
-                                            if (aActive !== bActive) return aActive ? -1 : 1;
-                                            return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                          })
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, (activePlayerPositions.get(rp.playerId) || '').substring(0, 1).toUpperCase())}
-                                            </option>
-                                          ))}
-                                      </select>
-                                      </label>
+                                        groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId, true) : []}
+                                        onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d))}
+                                      />
+                                      </div>
                                     )}
 
                               </div>
