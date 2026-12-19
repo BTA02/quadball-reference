@@ -8,6 +8,9 @@
  * filters. Trimming to the top slice of the field is built but parked
  * (LEADERS_TRIM). Seeing everything takes a Google sign-in.
  *
+ * For now (2026-12) the page carries no sign of the mode: no badge, no Info page
+ * section, no "sign in for filters" prompt. It's simply the public view.
+ *
  * Whether it's on is decided in App.tsx from the viewer's role: on for a signed-out
  * visitor (effectiveRole 'user'), off for anyone signed in. An admin can check the
  * public view with "View As: User", and anyone can with `?leaders=on`, which only

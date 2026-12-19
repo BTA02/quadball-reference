@@ -55,7 +55,8 @@ The stripped-down Stats view for anyone who isn't signed in. Player tables leave
 out the negative columns (misses, turnovers, off-pitch and relative +/-), the
 Quadball Advanced tab is hidden, sorting is locked to best-first, and the filters
 are gone, so a casual league's stats page isn't also a public list of who is worst.
-Signing in (any Google account) lifts all of it. Implementation and rationale live
+Signing in (any Google account) lifts all of it. The page shows no sign of the
+mode (no badge or Info section) for now. Implementation and rationale live
 in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
 
 ### Trying it out
