@@ -22,6 +22,7 @@ import {
   pickVideoWithHandle, reopenHandle, saveLastHandle, youtubeIdOf, ytDlpCommand, type FilmQuality,
 } from './filmSource';
 import { sideViewsFor, type SideViewKey } from './sideViews';
+import { bookmarkKeyFor, useFilmBookmarks } from './filmBookmarks';
 
 export interface FilmVideoOption {
   /** Firestore video doc id. */
@@ -36,6 +37,8 @@ export interface FilmVideoOption {
 
 interface Props {
   videos: FilmVideoOption[];
+  /** Signed-in (non-anonymous) uid. Bookmarks go to this account; without one they stay in the browser. */
+  uid?: string | null;
   /** The game open on the Track page, if any, so switching over starts on it. */
   initialVideoId?: string | null;
 }
@@ -109,9 +112,8 @@ function drawShape(ctx: CanvasRenderingContext2D, s: Shape, r: Rect) {
 // middle of the slider gives fine slow motion and the ends still get to 4x.
 const shuttleSpeed = (v: number) => (v === 0 ? 0 : 0.1 * Math.pow(40, Math.abs(v)));
 
-interface BookmarkItem { id: string; t: number; note: string }
 
-export default function FilmReviewView({ videos, initialVideoId }: Props) {
+export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -335,28 +337,18 @@ export default function FilmReviewView({ videos, initialVideoId }: Props) {
     else void stageRef.current?.requestFullscreen();
   }, []);
 
-  // --- Bookmarks (kept per file, in this browser) ---------------------------------
-  const bookmarkKey = file ? `qr_film_bookmarks:${file.name}:${file.size}` : '';
-  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
-  useEffect(() => {
-    if (!bookmarkKey) { setBookmarks([]); return; }
-    try { setBookmarks(JSON.parse(localStorage.getItem(bookmarkKey) || '[]')); } catch { setBookmarks([]); }
-  }, [bookmarkKey]);
-  const saveBookmarks = (next: BookmarkItem[]) => {
-    setBookmarks(next);
-    if (bookmarkKey) localStorage.setItem(bookmarkKey, JSON.stringify(next));
-  };
-  const addBookmark = useCallback(() => {
+  // --- Bookmarks (private to the person; see filmBookmarks.ts) ----------------------
+  const bookmarkKey = file ? bookmarkKeyFor(file, fileTag) : null;
+  const marks = useFilmBookmarks(bookmarkKey, uid ?? null, fileTag?.clipStart ?? 0, linkedVideo?.label || file?.name || '');
+  const bookmarks = marks.bookmarks;
+  const addBookmarkRef = useRef<() => void>(() => {});
+  addBookmarkRef.current = () => {
     const el = videoRef.current;
     if (!el || !bookmarkKey) return;
-    const item = { id: `${Date.now()}`, t: el.currentTime, note: '' };
-    setBookmarks(prev => {
-      const next = [...prev, item].sort((a, b) => a.t - b.t);
-      localStorage.setItem(bookmarkKey, JSON.stringify(next));
-      return next;
-    });
+    marks.add(el.currentTime);
     setSideView('bookmarks');
-  }, [bookmarkKey]);
+  };
+  const addBookmark = useCallback(() => addBookmarkRef.current(), []);
 
   // --- Side views -------------------------------------------------------------------
   const views = sideViewsFor('watch');
@@ -521,7 +513,8 @@ export default function FilmReviewView({ videos, initialVideoId }: Props) {
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
         {!src && <p className="text-sm text-gray-400 text-center py-8">Open a video to bookmark moments in it.</p>}
-        {src && bookmarks.length === 0 && <p className="text-sm text-gray-400 text-center py-8">No bookmarks yet. They’re saved in this browser, per file.</p>}
+        {src && marks.loading && <p className="text-sm text-gray-400 text-center py-8">Loading your bookmarks…</p>}
+        {src && !marks.loading && bookmarks.length === 0 && <p className="text-sm text-gray-400 text-center py-8">No bookmarks yet.</p>}
         {bookmarks.map(b => (
           <div key={b.id} className="flex items-start gap-2 rounded-lg border border-gray-200 p-2">
             <button onClick={() => seek(b.t)} className="shrink-0 rounded-md bg-gray-900 text-white text-xs font-bold tabular-nums px-2 py-1 hover:bg-red-600" title="Go to this moment">
@@ -530,15 +523,24 @@ export default function FilmReviewView({ videos, initialVideoId }: Props) {
             <input
               value={b.note}
               placeholder="Note"
-              onChange={e => saveBookmarks(bookmarks.map(x => (x.id === b.id ? { ...x, note: e.target.value } : x)))}
+              onChange={e => marks.setNote(b.id, e.target.value)}
               className="flex-1 min-w-0 text-sm px-2 py-1 rounded-md border border-transparent hover:border-gray-200 focus:border-gray-300 outline-none"
             />
-            <button onClick={() => saveBookmarks(bookmarks.filter(x => x.id !== b.id))} className="shrink-0 p-1 text-gray-300 hover:text-red-600" title="Delete">
+            <button onClick={() => marks.remove(b.id)} className="shrink-0 p-1 text-gray-300 hover:text-red-600" title="Delete">
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
         ))}
       </div>
+      {src && (
+        <div className="shrink-0 border-t border-gray-100 px-3 py-2 text-[11px] text-gray-400 leading-relaxed">
+          {marks.error
+            ? <span className="text-amber-600">{marks.error}</span>
+            : marks.where === 'account'
+              ? 'Saved to your account. Only you can see them.'
+              : 'Saved in this browser only. Sign in to keep them on your account (only you can see them).'}
+        </div>
+      )}
     </div>
   );
 

@@ -416,6 +416,18 @@ service cloud.firestore {
     }
 
     // Votes
+    // Watch-page film bookmarks. Private: only the owner reads or writes them, not even admins.
+    // Signed-in (non-anonymous) accounts only; signed-out bookmarks stay in the browser.
+    // Doc: { items: [{ id, t, note }], label, updatedAt }
+    match /filmBookmarks/{uid}/videos/{key} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.keys().hasOnly(['items', 'label', 'updatedAt'])
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 500;
+    }
+
     match /events/{eventId}/votes/{voteId} {
       allow read: if true;
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;

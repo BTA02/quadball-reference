@@ -10944,7 +10944,7 @@ export default function App() {
 
       <main className={cn("mx-auto w-full", ((view === 'tracker' && currentVideo) || view === 'watch') ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
         {view === 'watch' ? (
-          <FilmReviewView videos={filmVideos} initialVideoId={currentVideo?.id} />
+          <FilmReviewView videos={filmVideos} initialVideoId={currentVideo?.id} uid={user && !user.isAnonymous ? user.uid : null} />
         ) : view === 'info' ? (
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
