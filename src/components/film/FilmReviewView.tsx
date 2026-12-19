@@ -862,8 +862,9 @@ function FilmSourcePanel({ videos, initialVideoId, onOpenFile, savedHandleName, 
                 </button>
               </div>
               <p className="text-[11px] text-gray-400 mt-2 leading-relaxed">
-                Paste it into PowerShell. It needs yt-dlp and ffmpeg; install them once with{' '}
-                <code className="font-mono text-gray-600">winget install yt-dlp.yt-dlp Gyan.FFmpeg</code>.
+                Paste it into PowerShell. It needs yt-dlp, ffmpeg and Deno (yt-dlp uses Deno for YouTube). Install them once with{' '}
+                <code className="font-mono text-gray-600">winget install yt-dlp.yt-dlp Gyan.FFmpeg DenoLand.Deno</code>,
+                then <span className="font-bold text-gray-500">open a new PowerShell window</span>: windows that were already open don’t pick up the new programs.
                 Keep the <code className="font-mono text-gray-600">[qr-…]</code> part of the filename: it tells this page which game the file is.
               </p>
             </>
