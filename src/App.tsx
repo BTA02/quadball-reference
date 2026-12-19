@@ -127,8 +127,7 @@ import ListsView from './components/ListsView';
 import GameBoxScoreView from './components/GameBoxScoreView';
 import StatsFilters from './components/StatsFilters';
 import {
-  LEADERS_ONLY_ENABLED, LEADERS_ONLY_FORCED,
-  LEADERS_TOP_FRACTION, LEADERS_MIN_ROWS,
+  LEADERS_ONLY_FORCED,
 } from './lib/leadersOnly';
 import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
@@ -5658,24 +5657,6 @@ function CreateView({
         </div>
       </div>
 
-      {/* Moderators are exempt from Leaders Only, so their Stats tables look
-          different from everyone else's. Say so, and point at the one way to
-          check the public view. */}
-      {LEADERS_ONLY_ENABLED && (
-        <div className="flex items-start gap-3 p-4 bg-amber-50/60 border border-amber-200/70 rounded-xl">
-          <Trophy className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-sm font-bold text-gray-900">Leaders Only is on for this release</h3>
-            <p className="text-xs text-gray-600 mt-0.5">
-              The public Stats tables show the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of each column
-              (at least {LEADERS_MIN_ROWS} rows) and can't be sorted worst-first. As a moderator you're exempt
-              and see the full field — add <code className="px-1 py-0.5 bg-amber-100/70 rounded font-mono">?leaders=on</code> to
-              the URL to browse Stats the way everyone else does.
-            </p>
-          </div>
-        </div>
-      )}
-
       {activeTab === 'activity' ? (
         <div className="space-y-8">
           <RecentEventsView games={games} teams={teams} seasons={seasons} onOpenGame={onOpenGame} />
@@ -6044,17 +6025,22 @@ function splitParam(params: URLSearchParams, key: string): string[] {
   return params.has(key) ? params.get(key)!.split(',').filter(Boolean) : [];
 }
 
+// Stable empty filter list, so the public view's pinned filters don't churn memo deps.
+const NO_FILTER_IDS: string[] = [];
+
 /**
- * Reads the Stats page's data scope out of the URL. Old links carry `verify=verified` /
- * `verified_events` / `all` from the retired verification model; anything that asked for
- * the strictest slice lands on 'full', everything else on 'public'. `scope=all` (the
- * current "All" tab) is read separately so an old `verify=all` link doesn't widen.
+ * Reads the Stats page's data scope out of the URL. No scope means 'full' (Complete Games,
+ * the default). Old links carry `verify=verified` / `verified_events` / `all` from the
+ * retired verification model: 'verified' lands on 'full', the other two on 'public'.
+ * `scope=all` (the "All Stats" tab) is read separately so an old `verify=all` link
+ * doesn't widen.
  */
 function parseScopeParam(scope: string | null | undefined, legacyVerify: string | null | undefined): CompletionScope {
   if (scope === 'all') return 'all';
-  const raw = scope || legacyVerify;
-  if (raw === 'full' || raw === 'verified') return 'full';
-  return 'public';
+  if (scope === 'public') return 'public';
+  if (scope === 'full') return 'full';
+  if (legacyVerify && legacyVerify !== 'verified') return 'public';
+  return 'full';
 }
 
 type StatsSubView = 'quadball' | 'beaters' | 'seekers';
@@ -6267,7 +6253,7 @@ export default function App() {
       if (statsSelectedYears.length > 0) params.set('years', statsSelectedYears.join(','));
       if (statsTournamentIds.length > 0) params.set('events', statsTournamentIds.join(','));
       if (statsTeamIds.length > 0) params.set('teams', statsTeamIds.join(','));
-      if (statsFilter !== 'public') params.set('scope', statsFilter);
+      if (statsFilter !== 'full') params.set('scope', statsFilter);
       if (statsPositionFilter !== 'all') params.set('pos', statsPositionFilter);
       if (bludgerControlMode !== 'all') params.set('bc', bludgerControlMode);
       if (statsFlagFilter !== 'all') params.set('flag', statsFlagFilter);
@@ -6355,20 +6341,24 @@ export default function App() {
     localStorage.setItem('qr_stats_filters_expanded', String(next));
   };
 
-  // Leaders Only trims the public leaderboards to the top of each column (see
-  // src/lib/leadersOnly.ts). Moderators are exempt — they need the whole field to
-  // check tracking — and `?leaders=on` overrides that exemption, so a moderator can
-  // still check the public view. (An admin can also just use "View As: User", which
-  // downgrades effectiveRole and so drops the exemption the same way.)
-  const leadersOnly = LEADERS_ONLY_FORCED || (LEADERS_ONLY_ENABLED && !canModerate);
-  // The Info page is long, so jump to the Leaders Only section rather than the top
-  // of it. The timeout lets the view finish switching before we look for the anchor.
-  const showLeadersOnlyInfo = () => {
-    setView('info');
-    setTimeout(() => {
-      document.getElementById('leaders-only')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 50);
-  };
+  // Leaders Only is the stripped-down Stats view for anyone who isn't signed in: the
+  // tables publish the top of each column, sort best-first only, and take no filters
+  // (see src/lib/leadersOnly.ts). Signing in lifts all of it. An admin can check the
+  // public view with "View As: User", and anyone with `?leaders=on`.
+  const leadersOnly = LEADERS_ONLY_FORCED || effectiveRole === 'user';
+  // The filter values the Stats page actually applies. In Leaders Only they're pinned
+  // to "no filter", so a shared link carrying ?teams=… or a filter left set before
+  // signing out can't narrow the pool (one team's roster would all clear the cut).
+  const appliedLeagueDivs = leadersOnly ? NO_FILTER_IDS : statsLeagueDivs;
+  const appliedYears = leadersOnly ? NO_FILTER_IDS : statsSelectedYears;
+  const appliedTournamentIds = leadersOnly ? NO_FILTER_IDS : statsTournamentIds;
+  const appliedTeamIds = leadersOnly ? NO_FILTER_IDS : statsTeamIds;
+  const appliedSearch = leadersOnly ? '' : statsSearch;
+  const appliedMinGames = leadersOnly ? 1 : statsMinGames;
+  const appliedBludgerControlMode = leadersOnly ? 'all' : bludgerControlMode;
+  const appliedFlagFilter = leadersOnly ? 'all' : statsFlagFilter;
+  const appliedPositionFilter = leadersOnly ? 'all' : statsPositionFilter;
+
 
   // Same idea for the floating header above the Watch tab's event feed: density toggle,
   // suggestion queue, and per-team completion controls all live under it, and a plain viewer
@@ -6532,8 +6522,8 @@ export default function App() {
     }
 
     // League Division filtering (multi-select)
-    if (statsLeagueDivs.length > 0) {
-      const comboSet = new Set(statsLeagueDivs);
+    if (appliedLeagueDivs.length > 0) {
+      const comboSet = new Set(appliedLeagueDivs);
       filtered = filtered.filter(g => {
         if (!g.leagueId) return false;
         const combo = `${g.leagueId}|${g.division || ''}`;
@@ -6542,23 +6532,23 @@ export default function App() {
     }
 
     // Year filtering (multi-select)
-    if (statsSelectedYears.length > 0) {
-      const yearSet = new Set(statsSelectedYears);
+    if (appliedYears.length > 0) {
+      const yearSet = new Set(appliedYears);
       const validSeasonIds = new Set(statsSeasons.filter(s => {
          const y = s.year || (s.name && s.name.match(/\d{4}/)?.[0]);
          return y ? yearSet.has(y) : false;
       }).map(s => s.id));
-      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && statsSelectedYears.some(y => g.date?.startsWith(y))));
+      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && appliedYears.some(y => g.date?.startsWith(y))));
     }
 
     // Tournament filtering (multi-select)
-    if (statsTournamentIds.length > 0) {
-      const tSet = new Set(statsTournamentIds);
+    if (appliedTournamentIds.length > 0) {
+      const tSet = new Set(appliedTournamentIds);
       filtered = filtered.filter(g => g.tournamentId && tSet.has(g.tournamentId));
     }
 
     return filtered;
-  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, appliedLeagueDivs, appliedYears, appliedTournamentIds, statsSeasons]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -10956,22 +10946,9 @@ export default function App() {
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become an Author</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>Just... sign in. That's it. Any event you author counts immediately — nothing waits on approval. If an event is wrong, votes and suggested edits are how it gets corrected, not hidden.</p>
-                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial</strong> tab even if nobody has covered the other side yet. Games with both teams finished also appear under <strong>Complete</strong>. The <strong>All</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
+                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial Games</strong> tab even if nobody has covered the other side yet. Games with both teams finished appear under <strong>Complete Games</strong>, which is what the Stats page shows by default. The <strong>All Stats</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
               </div>
             </div>
-
-            {LEADERS_ONLY_ENABLED && (
-            <div className="mb-12" id="leaders-only">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Leaders Only</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Quadball is a casual sport. A leaderboard that ranks everybody also ranks somebody last, and being the worst name on a public table isn't why anyone shows up to play. So the Stats tables run in <strong>Leaders Only</strong>: they publish the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of the field for whichever column you're sorting by, and never fewer than {LEADERS_MIN_ROWS} rows — ten percent of a small pool is a podium, not a leaderboard.</p>
-                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one — most goals, but <em>fewest</em> turnovers — so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero); those still sort both ways, but they're still cut to the same top slice.</p>
-                <p>Everyone below the cut sits behind the frosted panel at the bottom of each table. It's there so you can tell a table is trimmed rather than complete — the bars behind the frost are placeholders, not blurred-out stat lines.</p>
-                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong>, a <strong>game's box score</strong>, and the <strong>team</strong> tables. Profiles and box scores are the full record of what happened, all stats good and bad, and teams are a public field of a dozen or so rather than individuals. Search on the Stats page only searches the players who made the cut, so a name that isn't showing up may simply be outside the top {Math.round(LEADERS_TOP_FRACTION * 100)}% for that column — try a different column, or open their profile directly.</p>
-                <p>Moderators always see the full tables, since they need the whole field to check that games are tracked properly.</p>
-              </div>
-            </div>
-            )}
 
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become a Moderator</h2>
@@ -11240,42 +11217,32 @@ export default function App() {
                 <StatsTabButton active={statsSubView === 'beaters'} onClick={() => setStatsSubView('beaters')} label="Dodgeball" activeClass="bg-neutral-900 text-white" />
                 <StatsTabButton active={statsSubView === 'seekers'} onClick={() => setStatsSubView('seekers')} label="Flag" activeClass="bg-yellow-400 text-black" />
               </StatsTabSelector>
-              {leadersOnly && (
-                <button
-                  onClick={showLeadersOnlyInfo}
-                  title={`These tables publish the top ${Math.round(LEADERS_TOP_FRACTION * 100)}% of each column. Read more on the Info page.`}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors"
-                >
-                  <Trophy className="w-3.5 h-3.5" />
-                  Leaders Only
-                </button>
-              )}
-              {/* All = every game with any events, nothing gated on completion. With Partial =
-                  every game with at least one side complete, counting only the complete side.
-                  Complete = both sides done. */}
+              {/* Complete Games (the default) = both sides done. With Partial Games = every game
+                  with at least one side complete, counting only the complete side. All Stats =
+                  every game with any events, nothing gated on completion. */}
               <div className="flex border rounded-lg bg-gray-50 overflow-hidden text-xs font-bold shadow-sm">
                 {([
-                  { value: 'all' as const, label: 'All', title: 'Every game with any recorded stats, finished or not. Both teams are counted as tracked so far.' },
-                  { value: 'public' as const, label: 'With Partial', title: 'Every game with at least one team complete. Only the complete team\u2019s stats are counted.' },
-                  { value: 'full' as const, label: 'Complete', title: 'Only games where both teams are marked complete.' },
+                  { value: 'full' as const, label: 'Complete Games', title: 'Only games where both teams are marked complete.' },
+                  { value: 'public' as const, label: 'With Partial Games', title: 'Every game with at least one team complete. Only the complete team\u2019s stats are counted.' },
+                  { value: 'all' as const, label: 'All Stats', title: 'Every game with any recorded stats, finished or not. Both teams are counted as tracked so far.' },
                 ]).map(option => (
                   <button
                     key={option.value}
                     onClick={() => setStatsFilter(option.value)}
                     title={option.title}
                     className={cn(
-                      'flex items-center gap-1.5 px-3 py-1.5 transition-all outline-none',
+                      'px-3 py-1.5 transition-all outline-none',
                       statsFilter === option.value
                         ? (option.value === 'full' ? 'bg-amber-500/10 text-amber-600 shadow-sm border border-amber-500/30' : 'bg-white shadow-sm border border-gray-200 text-gray-800')
                         : 'text-gray-400 hover:text-gray-600 border border-transparent hover:bg-white/50'
                     )}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
                     {option.label}
                   </button>
                 ))}
               </div>
-              {(() => {
+              {/* The public (signed-out) view takes no filters, and says nothing about it. */}
+              {!leadersOnly && (() => {
                 const activeFilterCount = statsLeagueDivs.length + statsSelectedYears.length + statsTournamentIds.length + statsTeamIds.length
                   + (statsPositionFilter !== 'all' ? 1 : 0) + (bludgerControlMode !== 'all' ? 1 : 0) + (statsFlagFilter !== 'all' ? 1 : 0)
                   + (statsMinGames > 1 ? 1 : 0) + (statsSearch ? 1 : 0);
@@ -11302,7 +11269,7 @@ export default function App() {
 
             {/* Shared Filters component — collapsed by default for a plain viewer, since it's
                 tall enough to bury the table below the fold before they've even used it. */}
-            {statsFiltersExpanded && (
+            {statsFiltersExpanded && !leadersOnly && (
               <StatsFilters
                 viewType={statsSubView as 'quadball' | 'beaters' | 'seekers'}
                 leagueDivisions={statsLeagueDivs} onLeagueDivisionChange={setStatsLeagueDivs}
@@ -11338,16 +11305,15 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
-                positionFilter={statsPositionFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
+                positionFilter={appliedPositionFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : statsSubView === 'beaters' ? (
               <BeaterStatsView
@@ -11358,17 +11324,16 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 tab={beaterStatsTab}
                 onTabChange={setBeaterStatsTab}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : statsSubView === 'seekers' ? (
               <SeekerStatsView
@@ -11379,14 +11344,13 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={statsTeamIds}
-                search={statsSearch}
-                minGames={statsMinGames}
-                bludgerControlMode={bludgerControlMode}
-                flagFilter={statsFlagFilter}
+                teamIds={appliedTeamIds}
+                search={appliedSearch}
+                minGames={appliedMinGames}
+                bludgerControlMode={appliedBludgerControlMode}
+                flagFilter={appliedFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : null}
           </div>

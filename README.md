@@ -21,7 +21,7 @@ npm run dev                  # http://localhost:3000
 ```
 
 `GEMINI_API_KEY` is only needed for the stats-extraction scripts. See
-[.env.example](.env.example) for the rest, including `VITE_LEADERS_ONLY`.
+[.env.example](.env.example) for the rest.
 
 ## Scripts
 
@@ -51,26 +51,22 @@ Hosting; rollbacks redeploy an earlier tag through the same path. See
 
 ## Leaders Only
 
-An optional, release-time mode that trims the public leaderboards to the top of
-each column and locks sorting to best-first, so a casual league's stats page isn't
-also a public list of who is worst. Off by default; turned on per-release with the
-`LEADERS_ONLY` repository variable. Implementation and rationale live in
-[`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
+The stripped-down Stats view for anyone who isn't signed in. Player tables leave
+out the negative columns (misses, turnovers, off-pitch and relative +/-), the
+Quadball Advanced tab is hidden, sorting is locked to best-first, and the filters
+are gone, so a casual league's stats page isn't also a public list of who is worst.
+Signing in (any Google account) lifts all of it. The page shows no sign of the
+mode (no badge or Info section) for now. Implementation and rationale live
+in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
 
 ### Trying it out
 
-`?leaders=on` on any URL (`http://localhost:3000/?leaders=on`) turns the mode on
-for that page load, whatever the build shipped with and whatever your role — which
-matters because moderators are otherwise exempt from it. It's the way to check the
-public view on a deployed build too. The parameter only ever turns the mode *on*;
-`?leaders=off` does nothing, on purpose, since a switch that could turn it off
-would be a public bypass of the whole feature.
+Sign out, or open any URL with `?leaders=on` (`http://localhost:3000/?leaders=on`),
+which turns the mode on for that page load even while signed in. An admin can also
+use "View As: User". The parameter only ever turns the mode *on*; `?leaders=off`
+does nothing, on purpose, since a switch that could turn it off would be a public
+bypass of the whole feature.
 
-To exercise the real release path instead, put `VITE_LEADERS_ONLY=true` in
-`.env.local` and restart the dev server — Vite reads env files only at startup —
-then sign out, since a signed-in moderator is exempt.
-
-The frosted panel only appears when players are actually being hidden: it needs
-more than 10 ranked players in the current filter (10 is the floor on published
-rows), and it sits at the foot of the **last** page. The Team tabs are never
-trimmed, so check Quadball → Box Score rather than Quadball → Team.
+Trimming the tables to the top 10% of each column (with a frosted panel over the
+rest) is built but parked: set `LEADERS_TRIM` in `src/lib/leadersOnly.ts` to bring
+it back.
