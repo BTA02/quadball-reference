@@ -13,7 +13,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import {
   Bookmark, Check, Circle, Clapperboard, Copy, Eraser, FastForward, Film, FolderOpen, Maximize, Minimize,
   MousePointer2, MoveUpRight, Pause, PenLine, Play, Rewind, Search, StepBack, StepForward, Trash2, Undo2,
-  Volume2, VolumeX,
+  Volume2, VolumeX, Minimize2, PanelRightOpen, Clock,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { cn } from '../../lib/utils';
@@ -37,6 +37,15 @@ export interface FilmVideoOption {
 
 interface Props {
   videos: FilmVideoOption[];
+  /**
+   * Renders a Track-page side view (Events) for the linked game. App owns that state; it gets the
+   * local video through onPlayerLink, which speaks YouTube-player and YouTube time.
+   */
+  renderAppSideView?: (key: SideViewKey) => React.ReactNode;
+  /** Called with the linked game's video id and a player adapter while a tagged file is open; null when not. */
+  onPlayerLink?: (link: { videoDocId: string; player: FilmPlayerAdapter } | null) => void;
+  /** The Track page's scoreboard, compact, for the linked game. */
+  renderScoreboard?: () => React.ReactNode;
   /** Signed-in (non-anonymous) uid. Bookmarks go to this account; without one they stay in the browser. */
   uid?: string | null;
   /** The game open on the Track page, if any, so switching over starts on it. */
@@ -55,7 +64,9 @@ type Shape =
 const COLORS = ['#ef4444', '#facc15', '#ffffff', '#22d3ee'];
 const FRAME = 1 / 30;
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
-const SIDE_WIDTH = 372;
+// Fixed widths per side view, like the Track page, so the tab group can take its widest member's width.
+const SIDE_WIDTH: Partial<Record<SideViewKey, number>> = { film: 400, markup: 372, bookmarks: 340, live_events: 356 };
+const OUT_VIEWS_KEY = 'qr_watch_out_views';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -108,12 +119,33 @@ function drawShape(ctx: CanvasRenderingContext2D, s: Shape, r: Rect) {
   ctx.fill();
 }
 
+function sideViewIcon(k: SideViewKey): React.ReactNode {
+  if (k === 'film') return <Film className="w-3.5 h-3.5 shrink-0" />;
+  if (k === 'markup') return <PenLine className="w-3.5 h-3.5 shrink-0" />;
+  if (k === 'bookmarks') return <Bookmark className="w-3.5 h-3.5 shrink-0" />;
+  if (k === 'live_events') return <Clock className="w-3.5 h-3.5 shrink-0" />;
+  return null;
+}
+
 // Shuttle: slider position (-1..1) to playback speed. A curve rather than a line, so the
 // middle of the slider gives fine slow motion and the ends still get to 4x.
 const shuttleSpeed = (v: number) => (v === 0 ? 0 : 0.1 * Math.pow(40, Math.abs(v)));
 
 
-export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
+/**
+ * The handful of YouTube IFrame player methods App calls, backed by the local <video>. Times are
+ * YouTube-video times: the file's tagged clip start is added on the way out and taken off on the way in.
+ */
+export interface FilmPlayerAdapter {
+  __film: true;
+  getCurrentTime: () => number;
+  seekTo: (t: number, allowSeekAhead?: boolean) => void;
+  playVideo: () => void;
+  pauseVideo: () => void;
+  getPlayerState: () => number;
+}
+
+export default function FilmReviewView({ videos, initialVideoId, uid, renderAppSideView, onPlayerLink, renderScoreboard }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -170,6 +202,24 @@ export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
 
   const fileTag = file ? parseFilmTag(file.name) : null;
   const linkedVideo = fileTag ? videos.find(v => v.id === fileTag.videoDocId) : undefined;
+
+  const onPlayerLinkRef = useRef(onPlayerLink);
+  onPlayerLinkRef.current = onPlayerLink;
+  const clipStart = fileTag?.clipStart ?? 0;
+  useEffect(() => {
+    if (!src || !linkedVideo) return;
+    const adapter: FilmPlayerAdapter = {
+      __film: true,
+      getCurrentTime: () => (videoRef.current?.currentTime ?? 0) + clipStart,
+      seekTo: (t: number) => { const el = videoRef.current; if (el) el.currentTime = Math.max(0, t - clipStart); },
+      playVideo: () => { void videoRef.current?.play(); },
+      pauseVideo: () => { videoRef.current?.pause(); },
+      // YouTube's codes: 1 playing, 2 paused.
+      getPlayerState: () => (videoRef.current && !videoRef.current.paused ? 1 : 2),
+    };
+    onPlayerLinkRef.current?.({ videoDocId: linkedVideo.id, player: adapter });
+    return () => onPlayerLinkRef.current?.(null);
+  }, [src, linkedVideo?.id, clipStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Playback state ----------------------------------------------------------
   const [playing, setPlaying] = useState(false);
@@ -350,9 +400,51 @@ export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
   };
   const addBookmark = useCallback(() => addBookmarkRef.current(), []);
 
+  const scoreboard = src && linkedVideo ? renderScoreboard?.() : null;
+
   // --- Side views -------------------------------------------------------------------
   const views = sideViewsFor('watch');
   const [sideView, setSideView] = useState<SideViewKey>('film');
+  // Break-out panels, same model as the Track page: any tab can get a view of its own.
+  const [outViews, setOutViews] = useState<SideViewKey[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(OUT_VIEWS_KEY) || '[]');
+      return Array.isArray(saved) ? saved.filter((k: string) => views.some(v => v.key === k)) : [];
+    } catch { return []; }
+  });
+  useEffect(() => { localStorage.setItem(OUT_VIEWS_KEY, JSON.stringify(outViews)); }, [outViews]);
+  const groupedViews = views.filter(v => !outViews.includes(v.key));
+  const activeView: SideViewKey | undefined = groupedViews.some(v => v.key === sideView) ? sideView : groupedViews[0]?.key;
+  const groupWidth = groupedViews.length ? Math.max(...groupedViews.map(v => SIDE_WIDTH[v.key] ?? 360)) : 0;
+  const breakOutView = (k: SideViewKey) => setOutViews(prev => (prev.includes(k) ? prev : [...prev, k]));
+  const regroupView = (k: SideViewKey) => { setOutViews(prev => prev.filter(x => x !== k)); setSideView(k); };
+
+  const renderSideBody = (k: SideViewKey): React.ReactNode => {
+    if (k === 'film') {
+      return (
+        <FilmSourcePanel
+          videos={videos}
+          initialVideoId={initialVideoId}
+          onOpenFile={openFile}
+          savedHandleName={savedHandle?.name}
+          onReopen={reopen}
+        />
+      );
+    }
+    if (k === 'markup') return renderMarkup();
+    if (k === 'bookmarks') return renderBookmarks();
+    // The rest are the Track page's own panels, rendered by App against this file's game.
+    if (!src || !linkedVideo) {
+      return (
+        <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-gray-400">
+          {src
+            ? 'This file isn’t linked to a game. Download it from the Film panel (the [qr-…] tag in the name links it), and this panel shows that game.'
+            : 'Open a video downloaded from the Film panel to see its game here.'}
+        </div>
+      );
+    }
+    return renderAppSideView?.(k) ?? null;
+  };
   // Once there's film to look at, the markup tools are what the coach wants in front of them.
   useEffect(() => { if (src) setSideView(prev => (prev === 'film' ? 'markup' : prev)); }, [src]);
 
@@ -614,8 +706,9 @@ export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
           )}
         </div>
 
-        {/* ---- Transport ---- */}
-        <div className="shrink-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
+        {/* ---- Transport, with the linked game's scoreboard right-aligned beside it ---- */}
+        <div className="shrink-0 flex flex-wrap items-stretch gap-2">
+        <div className="flex-1 basis-[420px] min-w-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
           <button onClick={togglePlay} disabled={!src} className="p-2 rounded-full bg-gray-900 text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
@@ -646,6 +739,8 @@ export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
             {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
           </button>
         </div>
+        {scoreboard && <div className="shrink-0 w-full sm:w-[340px] flex items-center">{scoreboard}</div>}
+        </div>
         {file && (
           <div className="shrink-0 flex items-center gap-2 px-2 text-xs text-gray-500 min-w-0">
             <Film className="w-3.5 h-3.5 shrink-0" />
@@ -659,46 +754,74 @@ export default function FilmReviewView({ videos, initialVideoId, uid }: Props) {
         )}
       </div>
 
-      {/* ---- The side view group ---- */}
-      <div
-        style={{ '--panel-w': `${SIDE_WIDTH}px` } as React.CSSProperties}
-        className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
-      >
-        <div className="border-b border-gray-200 bg-gray-50/50 shrink-0 flex">
-          {views.map(sv => (
-            <button
-              key={sv.key}
-              onClick={() => setSideView(sv.key)}
-              title={sv.blurb}
-              className={cn(
-                'flex-1 min-w-0 px-2 py-2.5 text-[11px] font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors',
-                sideView === sv.key ? 'bg-white text-red-600 border-red-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100',
-              )}
-            >
-              {sv.key === 'film' && <Film className="w-3.5 h-3.5 shrink-0" />}
-              {sv.key === 'markup' && <PenLine className="w-3.5 h-3.5 shrink-0" />}
-              {sv.key === 'bookmarks' && <Bookmark className="w-3.5 h-3.5 shrink-0" />}
-              <span className="truncate">{sv.label}</span>
-              {sv.key === 'bookmarks' && bookmarks.length > 0 && (
-                <span className="flex min-w-4 h-4 items-center justify-center bg-red-600 text-white text-[9px] font-bold rounded-full px-1 shrink-0">{bookmarks.length}</span>
-              )}
-            </button>
-          ))}
+      {/* ---- Broken-out side views, in the order they were popped out ---- */}
+      {outViews.map(k => {
+        const sv = views.find(v => v.key === k);
+        if (!sv) return null;
+        return (
+          <div
+            key={k}
+            style={{ '--panel-w': `${SIDE_WIDTH[k] ?? 360}px` } as React.CSSProperties}
+            className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
+          >
+            <div className="px-2 py-1.5 border-b border-gray-200 bg-gray-50/50 flex items-center gap-1 shrink-0">
+              <span className="flex items-center gap-1.5 min-w-0 flex-1 text-[11px] font-bold uppercase tracking-wider text-gray-600" title={sv.blurb}>
+                {sideViewIcon(k)}
+                <span className="truncate">{sv.label}</span>
+                {k === 'bookmarks' && bookmarks.length > 0 && (
+                  <span className="flex min-w-4 h-4 items-center justify-center bg-red-600 text-white text-[9px] font-bold rounded-full px-1 shrink-0">{bookmarks.length}</span>
+                )}
+              </span>
+              <button onClick={() => regroupView(k)} title="Move back into the tab group" className="p-1 rounded text-gray-400 hover:text-gray-800 hover:bg-gray-200/70 transition-colors shrink-0">
+                <Minimize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 relative">{renderSideBody(k)}</div>
+          </div>
+        );
+      })}
+
+      {/* ---- The tab group, sized to its widest member so switching tabs never moves anything ---- */}
+      {groupedViews.length > 0 && (
+        <div
+          style={{ '--panel-w': `${groupWidth}px` } as React.CSSProperties}
+          className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
+        >
+          <div className="border-b border-gray-200 bg-gray-50/50 shrink-0 flex">
+            {groupedViews.map(sv => {
+              const isActive = activeView === sv.key;
+              return (
+                <div
+                  key={sv.key}
+                  onClick={() => setSideView(sv.key)}
+                  title={sv.blurb}
+                  className={cn(
+                    'group relative flex-1 min-w-0 px-2 py-2.5 text-[11px] font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer select-none',
+                    isActive ? 'bg-white text-red-600 border-red-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-100',
+                  )}
+                >
+                  {sideViewIcon(sv.key)}
+                  <span className="truncate">{sv.label}</span>
+                  {sv.key === 'bookmarks' && bookmarks.length > 0 && (
+                    <span className="flex min-w-4 h-4 items-center justify-center bg-red-600 text-white text-[9px] font-bold rounded-full px-1 shrink-0">{bookmarks.length}</span>
+                  )}
+                  <button
+                    onClick={e => { e.stopPropagation(); breakOutView(sv.key); }}
+                    title="Give this panel its own view"
+                    className={cn(
+                      'absolute top-0 right-0 p-1 rounded text-gray-300 hover:text-gray-800 hover:bg-gray-200/70 transition-all group-hover:opacity-100',
+                      isActive ? 'opacity-60' : 'opacity-0',
+                    )}
+                  >
+                    <PanelRightOpen className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex-1 min-h-0 relative">{activeView && renderSideBody(activeView)}</div>
         </div>
-        <div className="flex-1 min-h-0 relative">
-          {sideView === 'film' && (
-            <FilmSourcePanel
-              videos={videos}
-              initialVideoId={initialVideoId}
-              onOpenFile={openFile}
-              savedHandleName={savedHandle?.name}
-              onReopen={reopen}
-            />
-          )}
-          {sideView === 'markup' && renderMarkup()}
-          {sideView === 'bookmarks' && renderBookmarks()}
-        </div>
-      </div>
+      )}
 
       <input
         ref={fileInputRef}

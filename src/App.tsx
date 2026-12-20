@@ -9030,9 +9030,10 @@ export default function App() {
     hasAutoSeekedRef.current = false;
   }, [currentVideo?.id]);
 
-  // Auto-seek to first event or pending seek time
+  // Auto-seek to first event or pending seek time. Not for the Watch page's local file: it opens
+  // where the coach left it, and its clip already starts at the game.
   useEffect(() => {
-    if (!player) return;
+    if (!player || player.__film) return;
     if (pendingSeekTimeRef.current !== null) {
       try {
         player.seekTo(pendingSeekTimeRef.current, true);
@@ -9098,7 +9099,8 @@ export default function App() {
     </div>
   );
 
-  const renderWatchScoreboard = () =>
+  // compact: the Watch page's version, just the heart of it (teams, score, clock, target).
+  const renderWatchScoreboard = (compact = false) =>
                       (() => {
                         if (!currentGame) return null;
                         const pastEvents = activeTrackingEvents.filter(e => e.videoTime <= currentTime);
@@ -9116,11 +9118,11 @@ export default function App() {
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
                             {/* Back to the video list: the scoreboard has the room, so it lives here
                                 rather than on a line of its own. */}
-                            <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
+                            {!compact && <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
                               <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
                                 <ChevronLeft className="w-5 h-5" />
                               </button>
-                            </div>
+                            </div>}
 
                             {/* Left: Home */}
                             <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
@@ -9154,7 +9156,7 @@ export default function App() {
                               <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: awayColor }}>{awayName}</p>
                             </div>
 
-                            <div className="pl-1 sm:pl-2 sm:ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
+                            {!compact && <div className="pl-1 sm:pl-2 sm:ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
                               <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
                                 {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                               </button>
@@ -9166,7 +9168,7 @@ export default function App() {
                                   <HelpCircle className="w-5 h-5" />
                                 </button>
                               )}
-                            </div>
+                            </div>}
                           </div>
                         );
                       })();
@@ -10623,7 +10625,20 @@ export default function App() {
     </div>
   );
 
-  // --- Watch (film review) page: every game with a video, newest first ---------
+  // --- Watch (film review) page ----------------------------------------------------
+  // A downloaded file names its game, so the Watch page hands App a player adapter over the local
+  // video. With it, currentVideo/player drive the Events panel and scoreboard exactly as on Track.
+  const handleFilmPlayerLink = useCallback((link: { videoDocId: string; player: any } | null) => {
+    if (!link) {
+      setPlayer((prev: any) => (prev?.__film ? null : prev));
+      return;
+    }
+    const vid = statsVideos.find(v => v.id === link.videoDocId);
+    if (vid) setCurrentVideo(prev => (prev?.id === vid.id ? prev : vid));
+    setPlayer(link.player);
+  }, [statsVideos]);
+
+  // Every game with a video, newest first.
   const filmVideos: FilmVideoOption[] = useMemo(() => {
     const gameById = new Map(statsGames.map(g => [g.id, g]));
     const teamName = (id: string) => {
@@ -10944,7 +10959,14 @@ export default function App() {
 
       <main className={cn("mx-auto w-full", ((view === 'tracker' && currentVideo) || view === 'watch') ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
         {view === 'watch' ? (
-          <FilmReviewView videos={filmVideos} initialVideoId={currentVideo?.id} uid={user && !user.isAnonymous ? user.uid : null} />
+          <FilmReviewView
+            videos={filmVideos}
+            initialVideoId={currentVideo?.id}
+            uid={user && !user.isAnonymous ? user.uid : null}
+            onPlayerLink={handleFilmPlayerLink}
+            renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : null)}
+            renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
+          />
         ) : view === 'info' ? (
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
