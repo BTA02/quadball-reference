@@ -197,7 +197,7 @@ console.log('\nmoderator-only collections');
 for (const [name, payload] of [
   ['games', { id: 'g2', seasonId: 's1', homeTeamId: 'team1', awayTeamId: 'team2', authorTeamId: null, isVerified: false, createdAt: null }],
   ['players', { firstName: 'A', lastName: 'B', preferredName: null, nickname: null, gender: null, createdAt: null }],
-  ['seasons', { name: 'Season 1', createdAt: null }],
+  ['teams', { name: 'New Team', createdAt: null }],
   ['videos', { videoId: 'v9', gameId: GAME_ID, youtubeId: 'yt1', title: 'T', createdAt: null }],
 ]) {
   await it(`an author may NOT create ${name}`, async () => {
@@ -207,6 +207,61 @@ for (const [name, payload] of [
     await assertSucceeds(setDoc(doc(asModerator(), name, `mod-${name}`), payload));
   });
 }
+
+console.log('\nManage tab: admin-only controls (src/lib/permissions.ts)');
+
+await it('a moderator may NOT create a season', async () => {
+  await assertFails(setDoc(doc(asModerator(), 'seasons', 'mod-season'), { name: 'Season 1', createdAt: null }));
+});
+
+await it('the admin may create a season', async () => {
+  await assertSucceeds(setDoc(doc(asAdmin(), 'seasons', 'admin-season'), { name: 'Season 1', createdAt: null }));
+});
+
+await it('a moderator may NOT delete a season', async () => {
+  await assertFails(deleteDoc(doc(asModerator(), 'seasons', 'admin-season')));
+});
+
+await it('a moderator may rename a team', async () => {
+  await assertSucceeds(updateDoc(doc(asModerator(), 'teams', 'team1'), { name: 'Renamed Team' }));
+});
+
+await it('a moderator may NOT change a team\'s managers', async () => {
+  await assertFails(updateDoc(doc(asModerator(), 'teams', 'team1'), { memberUids: [MOD_UID] }));
+});
+
+await it('a moderator may NOT create a team with managers', async () => {
+  await assertFails(setDoc(doc(asModerator(), 'teams', 'team-with-managers'), { name: 'T', memberUids: [MOD_UID] }));
+});
+
+await it('the admin may change a team\'s managers', async () => {
+  await assertSucceeds(updateDoc(doc(asAdmin(), 'teams', 'team1'), { memberUids: [AUTHOR_UID] }));
+});
+
+await it('a moderator may NOT delete a team', async () => {
+  await assertFails(deleteDoc(doc(asModerator(), 'teams', 'team1')));
+});
+
+await it('a moderator may NOT set a player\'s gender', async () => {
+  await assertFails(setDoc(doc(asModerator(), 'players', 'p-gender'), { firstName: 'A', lastName: 'B', gender: 'W', createdAt: null }));
+});
+
+await it('a moderator may rename a player without touching gender', async () => {
+  await assertSucceeds(setDoc(doc(asAdmin(), 'players', 'p-edit'), { firstName: 'A', lastName: 'B', preferredName: null, nickname: null, gender: 'W', createdAt: null }));
+  await assertSucceeds(updateDoc(doc(asModerator(), 'players', 'p-edit'), { firstName: 'Alex' }));
+  await assertFails(updateDoc(doc(asModerator(), 'players', 'p-edit'), { gender: 'M' }));
+});
+
+await it('a moderator may NOT delete a player, game or video', async () => {
+  await assertFails(deleteDoc(doc(asModerator(), 'players', 'p-edit')));
+  await assertFails(deleteDoc(doc(asModerator(), 'games', 'mod-games')));
+  await assertFails(deleteDoc(doc(asModerator(), 'videos', 'mod-videos')));
+});
+
+await it('a moderator may NOT add a league or grant a role', async () => {
+  await assertFails(setDoc(doc(asModerator(), 'leagues', 'l1'), { name: 'L' }));
+  await assertFails(setDoc(doc(asModerator(), 'appConfig', 'roles'), { moderators: [MOD_UID, AUTHOR_UID] }));
+});
 
 await it('a moderator may set per-team completion on a game', async () => {
   await assertSucceeds(setDoc(doc(asModerator(), 'games', 'completion-ok'), {

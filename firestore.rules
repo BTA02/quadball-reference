@@ -127,6 +127,18 @@ service cloud.firestore {
              removed[0].downvoterIds.toSet().difference(added[0].downvoterIds.toSet()).hasOnly([request.auth.uid]);
     }
 
+    // The Manage tab's permission table (src/lib/permissions.ts) is enforced here. A moderator
+    // adds and edits games, teams, rosters, tournaments and players; seasons, leagues, roles and
+    // every delete except taking a player off a roster are the admin's.
+    //
+    // A field only the admin may change: unchanged on update, absent or null on create.
+    function adminOnlyFieldUntouched(field) {
+      return isAdmin() ||
+        (resource == null
+          ? request.resource.data.get(field, null) == null
+          : request.resource.data.get(field, null) == resource.data.get(field, null));
+    }
+
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
     }
@@ -285,8 +297,9 @@ service cloud.firestore {
     // Players
     match /players/{playerId} {
       allow read: if true;
-      allow create: if isModerator() && isValidPlayer(request.resource.data);
-      allow update: if isModerator() && isValidPlayer(request.resource.data);
+      // Roster-eligibility gender is the admin's to set.
+      allow create: if isModerator() && isValidPlayer(request.resource.data) && adminOnlyFieldUntouched('gender');
+      allow update: if isModerator() && isValidPlayer(request.resource.data) && adminOnlyFieldUntouched('gender');
       allow delete: if isAdmin();
     }
 
@@ -298,8 +311,10 @@ service cloud.firestore {
     // Teams
     match /teams/{teamId} {
       allow read: if true;
-      allow create: if isAdmin() && isValidTeam(request.resource.data);
-      allow update: if (isModerator() || isTeamManager(teamId)) && isValidTeam(request.resource.data);
+      allow create: if isModerator() && isValidTeam(request.resource.data) && adminOnlyFieldUntouched('memberUids');
+      // Team managers can edit their team's rosters, so naming them is handing out access:
+      // only the admin may change memberUids.
+      allow update: if (isModerator() || isTeamManager(teamId)) && isValidTeam(request.resource.data) && adminOnlyFieldUntouched('memberUids');
       allow delete: if isAdmin();
     }
 
@@ -319,9 +334,9 @@ service cloud.firestore {
     // Seasons
     match /seasons/{seasonId} {
       allow read: if true;
-      allow create: if isModerator() && isValidSeason(request.resource.data);
-      allow update: if isModerator() && isValidSeason(request.resource.data);
-      allow delete: if isModerator();
+      allow create: if isAdmin() && isValidSeason(request.resource.data);
+      allow update: if isAdmin() && isValidSeason(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     // Rosters
