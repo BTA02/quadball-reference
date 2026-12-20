@@ -47,8 +47,7 @@ export function canOpenSection(role: UserRole, section: ManageSection) {
 
 /**
  * Every write the Manage tab can make. Mirrors firestore.rules: a moderator can add and edit the
- * five moderator sections, and nothing on the Manage tab deletes for anyone but the admin, apart
- * from taking a player off a roster.
+ * five moderator sections, and every delete is the admin's, including taking a player off a roster.
  */
 const ACTIONS = {
   'game.add': 'moderator',
@@ -64,6 +63,7 @@ const ACTIONS = {
 
   'roster.add': 'moderator',
   'roster.editPlayers': 'moderator',
+  'roster.removePlayer': 'admin',
   'roster.delete': 'admin',
 
   'tournament.add': 'moderator',

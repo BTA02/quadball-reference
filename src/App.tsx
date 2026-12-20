@@ -1467,8 +1467,6 @@ function PlayerEditRow({
   leagues: leaguesProp = [],
   onEditPlayer,
   onDeletePlayer,
-  initialGender,
-  showGenderField = false,
   hiddenFromStats = false,
   onToggleHiddenFromStats,
   canEdit = true,
@@ -1482,12 +1480,7 @@ function PlayerEditRow({
   leagues?: any[];
   onEditPlayer: (id: string, f: string, l: string, gender?: PlayerGender) => void;
   onDeletePlayer: (id: string) => void;
-  // Roster-eligibility gender. Only ever passed in (and only ever editable) for the admin —
-  // never for a moderator, and never rendered as read-only text anywhere in this component.
-  initialGender?: PlayerGender;
-  showGenderField?: boolean;
-  // Opt-out state, and the admin-only toggle for it. Like the gender field above, both are
-  // only ever passed in for the admin.
+  // Opt-out state, and the admin-only toggle for it. Only ever passed in for the admin.
   hiddenFromStats?: boolean;
   onToggleHiddenFromStats?: (id: string, hidden: boolean) => Promise<void> | void;
   canEdit?: boolean;
@@ -1496,22 +1489,11 @@ function PlayerEditRow({
   const [editing, setEditing] = useState(false);
   const [firstName, setFirstName] = useState(p.firstName || '');
   const [lastName, setLastName] = useState(p.lastName || '');
-  const [gender, setGender] = useState<PlayerGender | ''>(initialGender || '');
   const [saving, setSaving] = useState(false);
 
-  // initialGender arrives asynchronously (fetched separately from the players list itself,
-  // after this row has already mounted with initialGender=undefined), so the useState
-  // initializer above only catches it if the fetch happens to beat the render. Re-sync
-  // whenever the real value shows up, unless the user already has an unsaved edit pending.
-  useEffect(() => {
-    if (gender === (initialGender || '')) return;
-    if (saving || editing) return;
-    setGender(initialGender || '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialGender]);
 
-  const reset = () => { setFirstName(p.firstName || ''); setLastName(p.lastName || ''); setGender(initialGender || ''); };
-  const hasChanges = firstName !== (p.firstName || '') || lastName !== (p.lastName || '') || (showGenderField && gender !== (initialGender || ''));
+  const reset = () => { setFirstName(p.firstName || ''); setLastName(p.lastName || ''); };
+  const hasChanges = firstName !== (p.firstName || '') || lastName !== (p.lastName || '');
 
   const pRosters = allRosterPlayers.filter((rp: any) => rp.playerId === p.id);
   const rosterLabels = pRosters.map((rp: any) => {
@@ -1555,7 +1537,7 @@ function PlayerEditRow({
       onSave={async () => {
         setSaving(true);
         try {
-          await onEditPlayer(p.id, firstName.trim(), lastName.trim(), showGenderField ? (gender || undefined) : undefined);
+          await onEditPlayer(p.id, firstName.trim(), lastName.trim());
           setEditing(false);
         } finally { setSaving(false); }
       }}
@@ -1571,16 +1553,6 @@ function PlayerEditRow({
       <Field label="Last name">
         <input type="text" value={lastName} onChange={e => setLastName(e.target.value)} className={fieldClass(lastName !== (p.lastName || ''))} />
       </Field>
-      {showGenderField && (
-        <Field label="Gender" hint="(internal, never displayed)">
-          <select value={gender} onChange={e => setGender(e.target.value as PlayerGender | '')} className={fieldClass(gender !== (initialGender || ''))}>
-            <option value="">Unset</option>
-            <option value="M">Man (M)</option>
-            <option value="W">Woman (W)</option>
-            <option value="NB">Non-binary (NB)</option>
-          </select>
-        </Field>
-      )}
     </RowShell>
   );
 }
@@ -2027,13 +1999,13 @@ function UnifiedRosterEditor({
                       />
                       <span className="font-bold text-sm text-gray-900">{rp.player?.firstName} {rp.player?.lastName}</span>
                     </div>
-                    <button
+                    {onRemovePlayerFromRoster && <button
                       onClick={() => { if (confirm(`Take ${rp.player?.firstName || 'this player'} ${rp.player?.lastName || ''} off this roster?`)) onRemovePlayerFromRoster(selectedRosterId, rp.id); }}
                       title="Remove from roster"
                       className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold uppercase text-gray-400 border border-gray-200 bg-white rounded-md hover:text-red-600 hover:border-red-400 hover:bg-red-50 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" /> Remove
-                    </button>
+                    </button>}
                   </div>
                 ))}
                 {rosterPlayers.length === 0 && (
@@ -2782,27 +2754,13 @@ function ManagementView({
   const [newItemLastName, setNewItemLastName] = useState('');
   const [newPlayerPreferredName, setNewPlayerPreferredName] = useState('');
   const [newPlayerNickname, setNewPlayerNickname] = useState('');
-  const [newPlayerGender, setNewPlayerGender] = useState<PlayerGender | ''>('');
-  // Admin-only lookup of current gender per player id. Fetched directly from the players
-  // collection (never from the aggregated/players blob) so this never reaches public views.
-  const [playerGenderMap, setPlayerGenderMap] = useState<Record<string, PlayerGender | undefined>>({});
-  const hiddenPlayerIdSet = useMemo(() => new Set(hiddenPlayerIds), [hiddenPlayerIds]);
-  useEffect(() => {
-    if (activeTab !== 'players') return;
-    let cancelled = false;
-    getDocs(collection(db, 'players')).then(snap => {
-      if (cancelled) return;
-      const map: Record<string, PlayerGender | undefined> = {};
-      snap.docs.forEach(d => { const g = d.data().gender; if (g) map[d.id] = g; });
-      setPlayerGenderMap(map);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [activeTab]);
 
   // League Creation State
   const [newLeagueName, setNewLeagueName] = useState('');
   const [newLeagueDivisionsStr, setNewLeagueDivisionsStr] = useState('');
   
+  const hiddenPlayerIdSet = useMemo(() => new Set(hiddenPlayerIds), [hiddenPlayerIds]);
+
   // Tournament Creation State
   const [newTournament, setNewTournament] = useState(EMPTY_TOURNAMENT);
   
@@ -4827,7 +4785,7 @@ function ManagementView({
               onAddTeam={allowed('team.add') ? onAddTeam : undefined}
               onAddPlayer={onAddPlayer}
               onAddPlayerToRoster={onAddPlayerToRoster}
-              onRemovePlayerFromRoster={onRemovePlayerFromRoster}
+              onRemovePlayerFromRoster={allowed('roster.removePlayer') ? onRemovePlayerFromRoster : undefined}
               onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
               onCreateRoster={onCreateRoster}
               onCopyRoster={onCopyRoster}
@@ -5064,7 +5022,6 @@ function ManagementView({
           );
         })() : activeTab === 'players' ? (() => {
           const list = players.filter(p => matches('players', p.firstName, p.lastName, p.preferredName, p.nickname, p.id));
-          const showGender = allowed('player.editGender');
           return (
             <div className="lg:col-span-3">
               <SectionCard
@@ -5132,10 +5089,10 @@ function ManagementView({
                     note="Legal or roster name first; that's what official rosters match against. Preferred name and nickname are what the site shows."
                     canSubmit={!!newItemFirstName.trim() && !!newItemLastName.trim()}
                     onSubmit={async () => {
-                      const id = await onAddPlayer(newItemFirstName.trim(), newItemLastName.trim(), newPlayerPreferredName.trim(), newPlayerNickname.trim(), showGender ? (newPlayerGender || undefined) : undefined);
+                      const id = await onAddPlayer(newItemFirstName.trim(), newItemLastName.trim(), newPlayerPreferredName.trim(), newPlayerNickname.trim(), );
                       if (!id) return;
                       toast.success(`Added ${newItemFirstName.trim()} ${newItemLastName.trim()}`);
-                      setNewItemFirstName(''); setNewItemLastName(''); setNewPlayerPreferredName(''); setNewPlayerNickname(''); setNewPlayerGender('');
+                      setNewItemFirstName(''); setNewItemLastName(''); setNewPlayerPreferredName(''); setNewPlayerNickname('');
                       setAddingIn(null);
                     }}
                     onCancel={() => setAddingIn(null)}
@@ -5152,24 +5109,12 @@ function ManagementView({
                     <Field label="Nickname">
                       <input type="text" value={newPlayerNickname} onChange={e => setNewPlayerNickname(e.target.value)} className={fieldClass()} />
                     </Field>
-                    {showGender && (
-                      <Field label="Gender" hint="(internal, never displayed)">
-                        <select value={newPlayerGender} onChange={e => setNewPlayerGender(e.target.value as PlayerGender | '')} className={fieldClass()}>
-                          <option value="">Unset</option>
-                          <option value="M">Man (M)</option>
-                          <option value="W">Woman (W)</option>
-                          <option value="NB">Non-binary (NB)</option>
-                        </select>
-                      </Field>
-                    )}
                   </AddPanel>
                 )}
                 {list.map(p => (
                   <PlayerEditRow
                     key={p.id}
                     player={p}
-                    initialGender={showGender ? playerGenderMap[p.id] : undefined}
-                    showGenderField={showGender}
                     hiddenFromStats={hiddenPlayerIdSet.has(p.id)}
                     onToggleHiddenFromStats={allowed('player.hideFromStats') ? onToggleHiddenPlayer : undefined}
                     allRosterPlayers={allRosterPlayers}
@@ -7669,7 +7614,7 @@ export default function App() {
   };
 
   const handleRemovePlayerFromRoster = async (rosterId: string, playerId: string) => {
-    if (!requirePermission('roster.editPlayers')) return;
+    if (!requirePermission('roster.removePlayer')) return;
     try {
       await deleteDoc(doc(db, 'rosters', rosterId, 'players', playerId));
     } catch (error) {

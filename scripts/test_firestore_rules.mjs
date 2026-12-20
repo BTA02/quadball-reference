@@ -258,6 +258,15 @@ await it('a moderator may NOT delete a player, game or video', async () => {
   await assertFails(deleteDoc(doc(asModerator(), 'videos', 'mod-videos')));
 });
 
+await it('a moderator may NOT take a player off a roster; the admin may', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'rosters', 'r1'), { teamId: 'team1', seasonId: 's1' });
+    await setDoc(doc(ctx.firestore(), 'rosters', 'r1', 'players', 'p1'), { playerId: 'p1', number: '7' });
+  });
+  await assertFails(deleteDoc(doc(asModerator(), 'rosters', 'r1', 'players', 'p1')));
+  await assertSucceeds(deleteDoc(doc(asAdmin(), 'rosters', 'r1', 'players', 'p1')));
+});
+
 await it('a moderator may NOT add a league or grant a role', async () => {
   await assertFails(setDoc(doc(asModerator(), 'leagues', 'l1'), { name: 'L' }));
   await assertFails(setDoc(doc(asModerator(), 'appConfig', 'roles'), { moderators: [MOD_UID, AUTHOR_UID] }));
@@ -510,9 +519,10 @@ await it('another author may NOT delete someone else\'s suggestion', async () =>
   await assertFails(deleteDoc(suggDoc(asAuthor(OTHER_UID))));
 });
 
-await it('a moderator may delete any suggestion', async () => {
+await it('a moderator may NOT delete someone else\'s suggestion; the admin may', async () => {
   await testEnv.withSecurityRulesDisabled(async ctx => { await setDoc(suggDoc(ctx.firestore()), makeSuggestion()); });
-  await assertSucceeds(deleteDoc(suggDoc(asModerator())));
+  await assertFails(deleteDoc(suggDoc(asModerator())));
+  await assertSucceeds(deleteDoc(suggDoc(asAdmin())));
 });
 
 console.log('\nrevisions');

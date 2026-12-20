@@ -129,7 +129,7 @@ service cloud.firestore {
 
     // The Manage tab's permission table (src/lib/permissions.ts) is enforced here. A moderator
     // adds and edits games, teams, rosters, tournaments and players; seasons, leagues, roles and
-    // every delete except taking a player off a roster are the admin's.
+    // every delete (taking a player off a roster included) are the admin's.
     //
     // A field only the admin may change: unchanged on update, absent or null on create.
     function adminOnlyFieldUntouched(field) {
@@ -350,7 +350,7 @@ service cloud.firestore {
         allow read: if true;
         allow create: if isModerator() && isValidRosterPlayer(request.resource.data);
         allow update: if isModerator() && isValidRosterPlayer(request.resource.data);
-        allow delete: if isModerator();
+        allow delete: if isAdmin();
       }
     }
 
@@ -411,10 +411,11 @@ service cloud.firestore {
         // Resolve (accept/reject/supersede), or any other moderator edit.
         allow update: if isModerator();
 
-        // Withdraw your own still-open suggestion; a moderator may remove any (e.g. an
-        // abusive note) — deleting is also how a suggestion is withdrawn, there being no
-        // real ongoing use for a 'withdrawn' status once nothing points back at the doc.
-        allow delete: if isModerator() || (isOwner(resource.data.authorId) && resource.data.status == 'open');
+        // Withdraw your own still-open suggestion; the admin may remove any (e.g. an abusive
+        // note). Moderators resolve with reject instead: every delete is the admin's.
+        // Deleting is also how a suggestion is withdrawn, there being no real ongoing use for
+        // a 'withdrawn' status once nothing points back at the doc.
+        allow delete: if isAdmin() || (isOwner(resource.data.authorId) && resource.data.status == 'open');
       }
 
       // Append-only audit trail, written when a suggestion is accepted.
