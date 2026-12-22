@@ -13,6 +13,7 @@ function pctOrNA(made: number, missed: number): number {
   return taken > 0 ? Math.round((made / taken) * 1000) / 10 : ('N/A' as any);
 }
 import { isFullyCompleteWithSubs, isTeamComplete, type TeamCompletion } from './gameCompletion';
+import { computeMissTurnoverRates, turnoverValue } from './turnoverValue';
 
 // Re-declare minimal types to avoid circular imports
 interface GameEvent {
@@ -328,6 +329,7 @@ export interface AdvancedPlayerStats {
   teamTurnoversOn: number;
   oppTurnoversOn: number;
   teamEmptyTurnoversOn: number;
+  teamUnassignedTurnoversOn: number; // own-team turnovers with no player, while on field
   oppEmptyTurnoversOn: number;
   goalsPerTwenty: number;
   assistsPerTwenty: number;
@@ -639,6 +641,7 @@ export function computeAdvancedStats(
     teamTurnoversOn: number;
     oppTurnoversOn: number;
     teamEmptyTurnoversOn: number;
+  teamUnassignedTurnoversOn: number; // own-team turnovers with no player, while on field
     oppEmptyTurnoversOn: number;
     teamGoalsInGames: number;
     oppGoalsInGames: number;
@@ -682,6 +685,7 @@ export function computeAdvancedStats(
         teamTurnoversOn: 0,
         oppTurnoversOn: 0,
         teamEmptyTurnoversOn: 0,
+        teamUnassignedTurnoversOn: 0,
         oppEmptyTurnoversOn: 0,
         teamGoalsInGames: 0,
         oppGoalsInGames: 0,
@@ -905,6 +909,7 @@ export function computeAdvancedStats(
           if (eventTeamId === resolvedHomeId) { 
             accum.teamTurnoversOn++; 
             if (isEmptyTurnover) accum.teamEmptyTurnoversOn++;
+            if (!isValidPlayerId(e.playerId)) accum.teamUnassignedTurnoversOn++;
           }
           else if (eventTeamId === resolvedAwayId) { 
             accum.oppTurnoversOn++; 
@@ -966,6 +971,7 @@ export function computeAdvancedStats(
           if (eventTeamId === resolvedAwayId) { 
             accum.teamTurnoversOn++; 
             if (isEmptyTurnover) accum.teamEmptyTurnoversOn++;
+            if (!isValidPlayerId(e.playerId)) accum.teamUnassignedTurnoversOn++;
           }
           else if (eventTeamId === resolvedHomeId) { 
             accum.oppTurnoversOn++;
@@ -1193,6 +1199,7 @@ export function computeAdvancedStats(
       teamTurnoversOn: accum.teamTurnoversOn,
       oppTurnoversOn: accum.oppTurnoversOn,
       teamEmptyTurnoversOn: accum.teamEmptyTurnoversOn,
+      teamUnassignedTurnoversOn: accum.teamUnassignedTurnoversOn,
       oppEmptyTurnoversOn: accum.oppEmptyTurnoversOn,
       points,
     });
@@ -1261,6 +1268,7 @@ export interface ExtendedPlayerStats {
   shotPctDunk: number;
   shotPctUntagged: number; // S?%: untagged goals / (those + untagged misses); 'N/A' when none   // Sd%: goals tagged Dunk / (those + misses tagged Drive or KO); 'N/A' when none
   turnovers: number;
+  turnoverValue: number; // TOV: turnovers + team turnovers on field / 6 + misses x league turnover rate (lib/turnoverValue.ts)
   fouls: number;
   points: number;
   // Merged basic metrics
@@ -1466,6 +1474,7 @@ export function computeExtendedStats(
   // Reuse advanced stats computation for the heavy lifting
   const advanced = computeAdvancedStats(events, players, games, filters);
   const rapmScores = computeRAPM(events, players, games, filters, 'quadball');
+  const missRates = computeMissTurnoverRates(events, games);
   const playerMap = new Map<string, Player>();
   players.forEach(p => playerMap.set(p.id, p));
 
@@ -1596,6 +1605,7 @@ export function computeExtendedStats(
       shotPctDunk: pctOrNA(a.dunkGoals, a.attempts + a.missKo), // a miss by KO counts as a missed drive
       shotPctUntagged: pctOrNA(a.untaggedGoals, a.untaggedMisses),
       turnovers: a.turnovers,
+      turnoverValue: turnoverValue(a, missRates),
       fouls: a.fouls,
       points,
       // Merged basic metrics

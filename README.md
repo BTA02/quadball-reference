@@ -51,13 +51,11 @@ Hosting; rollbacks redeploy an earlier tag through the same path. See
 
 ## Leaders Only
 
-The stripped-down Stats view for anyone who isn't signed in. Player tables leave
-out the negative columns (misses, turnovers, off-pitch and relative +/-), the
-Quadball Advanced tab is hidden, sorting is locked to best-first, and the filters
-are gone, so a casual league's stats page isn't also a public list of who is worst.
-Signing in (any Google account) lifts all of it. The page shows no sign of the
-mode (no badge or Info section) for now. Implementation and rationale live
-in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
+The public Stats view for anyone who isn't signed in. Player tables leave out the
+negative columns (misses, turnovers, shooting %, off-pitch and relative +/-) and the Quadball
+Advanced tab is hidden; sorting, filters and search work as normal. Signing in (any
+Google account) shows everything. The page shows no sign of the mode. Implementation
+and rationale live in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).
 
 ### Trying it out
 
@@ -67,6 +65,7 @@ use "View As: User". The parameter only ever turns the mode *on*; `?leaders=off`
 does nothing, on purpose, since a switch that could turn it off would be a public
 bypass of the whole feature.
 
-Trimming the tables to the top 10% of each column (with a frosted panel over the
-rest) is built but parked: set `LEADERS_TRIM` in `src/lib/leadersOnly.ts` to bring
-it back.
+Two stricter pieces are built but parked in `src/lib/leadersOnly.ts`: trimming the
+tables to the top 10% of each column with a frosted panel over the rest
+(`LEADERS_TRIM`), and locking every column to best-first sorting
+(`LEADERS_LOCK_SORT`).

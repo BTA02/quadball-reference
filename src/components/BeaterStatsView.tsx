@@ -26,7 +26,7 @@ import {
   StatsTabSelector, StatsTabButton, StatsPaginationFooter 
 } from './ui/StatsTable';
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
-import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM } from '../lib/leadersOnly';
 
 // Stable identity so the memos below don't re-run on every render when the prop is defaulted.
 const EMPTY_HIDDEN: Set<string> = new Set();
@@ -74,14 +74,14 @@ export default function BeaterStatsView({
   };
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('plusMinus');
-  const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('plusMinus') : 'desc');
+  const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('plusMinus', leadersOnly));
   const perPage = 25;
 
   useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
     const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
-    if (!dir) return; // Leaders Only: this column has no best-first direction.
+    if (!dir) return; // Locked sort: this column has no best-first direction.
     setSortKey(key);
     setSortDir(dir);
   };
@@ -90,7 +90,7 @@ export default function BeaterStatsView({
   // column's good direction, not a blanket descending.
   const resetSortTo = (key: string) => {
     setSortKey(key);
-    setSortDir(leadersOnly ? bestFirstDir(key) : 'desc');
+    setSortDir(seedSortDir(key, leadersOnly));
   };
   
   const filteredSeasons = useMemo(() => {
@@ -259,7 +259,7 @@ export default function BeaterStatsView({
             <tbody>
               {paged.length === 0 ? (
                 <tr><td colSpan={16} className="py-8 text-center text-gray-400 text-xs">
-                  {leadersOnly && search ? 'Nothing among the leaders matches that search' : 'No beater stats found'}
+                  {leadersOnly && LEADERS_TRIM && search ? 'Nothing among the leaders matches that search' : 'No beater stats found'}
                 </td></tr>
               ) : paged.map((row: any) => {
                 const rank = rankMap.get(tab === 'team' ? row.teamId : tab === 'pairs' ? row.pairKey : row.playerId) ?? '-';
