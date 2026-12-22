@@ -6014,9 +6014,6 @@ function splitParam(params: URLSearchParams, key: string): string[] {
   return params.has(key) ? params.get(key)!.split(',').filter(Boolean) : [];
 }
 
-// Stable empty filter list, so the public view's pinned filters don't churn memo deps.
-const NO_FILTER_IDS: string[] = [];
-
 /**
  * Reads the Stats page's data scope out of the URL. No scope means 'full' (Complete Games,
  * the default). Old links carry `verify=verified` / `verified_events` / `all` from the
@@ -6330,24 +6327,11 @@ export default function App() {
     localStorage.setItem('qr_stats_filters_expanded', String(next));
   };
 
-  // Leaders Only is the stripped-down Stats view for anyone who isn't signed in: the
-  // tables publish the top of each column, sort best-first only, and take no filters
-  // (see src/lib/leadersOnly.ts). Signing in lifts all of it. An admin can check the
-  // public view with "View As: User", and anyone with `?leaders=on`.
+  // The public (signed-out) Stats view hides the negative player columns and the
+  // Advanced tab; everything else works as normal (see src/lib/leadersOnly.ts).
+  // Signing in shows it all. An admin can check the public view with "View As: User",
+  // and anyone with `?leaders=on`.
   const leadersOnly = LEADERS_ONLY_FORCED || effectiveRole === 'user';
-  // The filter values the Stats page actually applies. In Leaders Only they're pinned
-  // to "no filter", so a shared link carrying ?teams=… or a filter left set before
-  // signing out can't narrow the pool (one team's roster would all clear the cut).
-  const appliedLeagueDivs = leadersOnly ? NO_FILTER_IDS : statsLeagueDivs;
-  const appliedYears = leadersOnly ? NO_FILTER_IDS : statsSelectedYears;
-  const appliedTournamentIds = leadersOnly ? NO_FILTER_IDS : statsTournamentIds;
-  const appliedTeamIds = leadersOnly ? NO_FILTER_IDS : statsTeamIds;
-  const appliedSearch = leadersOnly ? '' : statsSearch;
-  const appliedMinGames = leadersOnly ? 1 : statsMinGames;
-  const appliedBludgerControlMode = leadersOnly ? 'all' : bludgerControlMode;
-  const appliedFlagFilter = leadersOnly ? 'all' : statsFlagFilter;
-  const appliedPositionFilter = leadersOnly ? 'all' : statsPositionFilter;
-
 
   // Same idea for the floating header above the Watch tab's event feed: density toggle,
   // suggestion queue, and per-team completion controls all live under it, and a plain viewer
@@ -6528,8 +6512,8 @@ export default function App() {
     }
 
     // League Division filtering (multi-select)
-    if (appliedLeagueDivs.length > 0) {
-      const comboSet = new Set(appliedLeagueDivs);
+    if (statsLeagueDivs.length > 0) {
+      const comboSet = new Set(statsLeagueDivs);
       filtered = filtered.filter(g => {
         if (!g.leagueId) return false;
         const combo = `${g.leagueId}|${g.division || ''}`;
@@ -6541,8 +6525,8 @@ export default function App() {
     // game was played: USQ's 2025 season runs fall 2025 into spring 2026, so picking 2025 keeps
     // those spring 2026 games and drops spring 2025 ones (the 2024 season). A game with no
     // season goes by its tournament's year, and only with neither by its date.
-    if (appliedYears.length > 0) {
-      const yearSet = new Set(appliedYears);
+    if (statsSelectedYears.length > 0) {
+      const yearSet = new Set(statsSelectedYears);
       filtered = filtered.filter(g => {
         if (g.seasonId && statsSeasons.some(s => s.id === g.seasonId)) {
           const y = seasonYearOf(g.seasonId);
@@ -6551,18 +6535,18 @@ export default function App() {
         const t = g.tournamentId ? tournaments.find(x => x.id === g.tournamentId) : undefined;
         const ty = t ? tournamentYearOf(t) : null;
         if (ty) return yearSet.has(ty);
-        return !!g.date && appliedYears.some(y => g.date!.startsWith(y));
+        return !!g.date && statsSelectedYears.some(y => g.date!.startsWith(y));
       });
     }
 
     // Tournament filtering (multi-select)
-    if (appliedTournamentIds.length > 0) {
-      const tSet = new Set(appliedTournamentIds);
+    if (statsTournamentIds.length > 0) {
+      const tSet = new Set(statsTournamentIds);
       filtered = filtered.filter(g => g.tournamentId && tSet.has(g.tournamentId));
     }
 
     return filtered;
-  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, appliedLeagueDivs, appliedYears, appliedTournamentIds, statsSeasons, tournaments]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons, tournaments]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -11282,8 +11266,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {/* The public (signed-out) view takes no filters, and says nothing about it. */}
-              {!leadersOnly && (() => {
+              {(() => {
                 const activeFilterCount = statsLeagueDivs.length + statsSelectedYears.length + statsTournamentIds.length + statsTeamIds.length
                   + (statsPositionFilter !== 'all' ? 1 : 0) + (bludgerControlMode !== 'all' ? 1 : 0) + (statsFlagFilter !== 'all' ? 1 : 0)
                   + (statsMinGames > 1 ? 1 : 0) + (statsSearch ? 1 : 0);
@@ -11310,7 +11293,7 @@ export default function App() {
 
             {/* Shared Filters component — collapsed by default for a plain viewer, since it's
                 tall enough to bury the table below the fold before they've even used it. */}
-            {statsFiltersExpanded && !leadersOnly && (
+            {statsFiltersExpanded && (
               <StatsFilters
                 viewType={statsSubView as 'quadball' | 'beaters' | 'seekers'}
                 leagueDivisions={statsLeagueDivs} onLeagueDivisionChange={setStatsLeagueDivs}
@@ -11346,12 +11329,12 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={appliedTeamIds}
-                search={appliedSearch}
-                minGames={appliedMinGames}
-                bludgerControlMode={appliedBludgerControlMode}
-                flagFilter={appliedFlagFilter}
-                positionFilter={appliedPositionFilter}
+                teamIds={statsTeamIds}
+                search={statsSearch}
+                minGames={statsMinGames}
+                bludgerControlMode={bludgerControlMode}
+                flagFilter={statsFlagFilter}
+                positionFilter={statsPositionFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 leadersOnly={leadersOnly}
@@ -11365,11 +11348,11 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={appliedTeamIds}
-                search={appliedSearch}
-                minGames={appliedMinGames}
-                bludgerControlMode={appliedBludgerControlMode}
-                flagFilter={appliedFlagFilter}
+                teamIds={statsTeamIds}
+                search={statsSearch}
+                minGames={statsMinGames}
+                bludgerControlMode={bludgerControlMode}
+                flagFilter={statsFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 tab={beaterStatsTab}
@@ -11385,11 +11368,11 @@ export default function App() {
                 games={dashboardGames}
                 seasons={statsSeasons}
                 statsFilter={statsFilter}
-                teamIds={appliedTeamIds}
-                search={appliedSearch}
-                minGames={appliedMinGames}
-                bludgerControlMode={appliedBludgerControlMode}
-                flagFilter={appliedFlagFilter}
+                teamIds={statsTeamIds}
+                search={statsSearch}
+                minGames={statsMinGames}
+                bludgerControlMode={bludgerControlMode}
+                flagFilter={statsFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 leadersOnly={leadersOnly}
               />
