@@ -357,7 +357,6 @@ export default function QuadballStatsView({
               <li><strong>A</strong> — Total Assists recorded by the team.</li>
               <li><strong>Ms</strong> — Misses, Shot. Thrown shots that did not score.</li>
               <li><strong>Md</strong> — Misses, Drive. Drives that did not score.</li>
-              <li><strong>Mko</strong> — Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
               <li><strong>M</strong> — Misses. Every missed chance, tagged or not.</li>
               <li><strong>TO</strong> — Turnovers.</li>
               <li><strong>G/G</strong> — Goals per Game.</li>
@@ -432,8 +431,7 @@ export default function QuadballStatsView({
                   <HeaderCell label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals" />
                   <HeaderCell label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Assists" />
                   <HeaderCell label="Ms" sortKey="shotMisses" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Shot" className={MISS_GROUP_START} />
-                  <HeaderCell label="Md" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Drive" className={MISS_GROUP_MID} />
-                  <HeaderCell label="Mko" sortKey="missKo" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged KO" className={MISS_GROUP_END} />
+                  <HeaderCell label="Md" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Drive" className={MISS_GROUP_END} />
                   <HeaderCell label="M" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses" />
                   <HeaderCell label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Turnovers" />
                   <HeaderCell label="G/G" sortKey="goalsPerGame" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals per Game" />
@@ -534,8 +532,7 @@ export default function QuadballStatsView({
                       <DataCell prop="goals" bold />
                       <DataCell prop="assists" bold />
                       <DataCell prop="shotMisses" group="start" />
-                      <DataCell prop="attempts" group="mid" />
-                      <DataCell prop="missKo" group="end" />
+                      <DataCell prop="attempts" group="end" />
                       <DataCell prop="missTotal" />
                       <DataCell prop="turnovers" />
                       <DataCell prop="goalsPerGame" />
