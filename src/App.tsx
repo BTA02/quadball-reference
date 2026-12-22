@@ -60,7 +60,8 @@ import {
   Copy,
   Merge,
   Layers,
-  PanelRightOpen
+  PanelRightOpen,
+  ArrowRightLeft
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import {
@@ -130,8 +131,7 @@ import ListsView from './components/ListsView';
 import GameBoxScoreView from './components/GameBoxScoreView';
 import StatsFilters from './components/StatsFilters';
 import {
-  LEADERS_ONLY_ENABLED, LEADERS_ONLY_FORCED,
-  LEADERS_TOP_FRACTION, LEADERS_MIN_ROWS,
+  LEADERS_ONLY_FORCED,
 } from './lib/leadersOnly';
 import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
@@ -145,6 +145,7 @@ import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
+import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
 import { needsUpdate } from './lib/eventTags';
@@ -295,7 +296,7 @@ export interface GameEvent {
   teamId?: string; // The ID of the team if the event is team-based
   position?: PositionType; // For substitutions: the position being filled
   color?: string | null; // For cards: blue, yellow, red
-  // Tag refining the type: goal -> 'shot' | 'drive' (optional); shot -> 'shot' | 'drive' | 'ko'.
+  // Tag refining the type: goal -> 'shot' | 'dunk' (optional); shot -> 'shot' | 'drive' (stored 'ko' reads as 'drive').
   // Legacy 'attempt' / 'miss_ko' events have none; read every event through toTagged().
   specificEventType?: EventTag | null;
 }
@@ -313,7 +314,7 @@ export interface DraftEvent {
   subPlayerId?: string | null;
   color?: string | null;
   specificEventType?: EventTag | null;
-  tagPending?: boolean; // A new Shot whose Shot / Drive / KO tag hasn't been picked yet (it saves untagged)
+  tagPending?: boolean; // A new Shot whose Shot / Drive tag hasn't been picked yet (it saves untagged)
   swapPlayerId?: string | null; // For keeper cards: the on-field teammate swapping into keeper
   editingEventId?: string; // Set when this draft is a change to an event already on the timeline
   // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
@@ -367,7 +368,7 @@ interface Video {
 const EVENT_LABELS: Record<EventType, string> = {
   goal: 'Goal',
   assist: 'Assist',
-  // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive / KO tag pill.
+  // Stored type 'shot' is a missed chance, shown as "Miss" with a Shot / Drive tag pill.
   // 'attempt' and 'miss_ko' are legacy types, no longer recorded; toTagged() reads them as tagged Misses.
   shot: 'Miss',
   attempt: 'Miss',
@@ -5440,19 +5441,6 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
   );
 }
 
-/**
- * A roster player's option text for the pending-queue pickers: the short name, padded so the
- * jersey numbers roughly line up in a column ("J. Doe       12"). Rough, not exact: the pickers
- * keep the normal font. Option text collapses ordinary spaces, so the padding is non-breaking.
- */
-const rosterLabel = (rp: { player?: Player; number?: string | null }, pool: { player?: Player; number?: string | null }[]) => {
-  const name = getPlayerShortName(rp.player, pool);
-  const n = (rp.number || '').trim();
-  if (!n) return name;
-  const width = Math.max(...pool.map(p => getPlayerShortName(p.player, pool).length));
-  const numWidth = Math.max(2, ...pool.map(p => (p.number || '').trim().length));
-  return name + '\u00A0'.repeat(width - name.length + 2) + n.padStart(numWidth, '\u00A0');
-};
 
 const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
   if (!p) return 'Unknown';
@@ -5660,24 +5648,6 @@ function CreateView({
           ))}
         </div>
       </div>
-
-      {/* Moderators are exempt from Leaders Only, so their Stats tables look
-          different from everyone else's. Say so, and point at the one way to
-          check the public view. */}
-      {LEADERS_ONLY_ENABLED && (
-        <div className="flex items-start gap-3 p-4 bg-amber-50/60 border border-amber-200/70 rounded-xl">
-          <Trophy className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-          <div>
-            <h3 className="text-sm font-bold text-gray-900">Leaders Only is on for this release</h3>
-            <p className="text-xs text-gray-600 mt-0.5">
-              The public Stats tables show the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of each column
-              (at least {LEADERS_MIN_ROWS} rows) and can't be sorted worst-first. As a moderator you're exempt
-              and see the full field — add <code className="px-1 py-0.5 bg-amber-100/70 rounded font-mono">?leaders=on</code> to
-              the URL to browse Stats the way everyone else does.
-            </p>
-          </div>
-        </div>
-      )}
 
       {activeTab === 'activity' ? (
         <div className="space-y-8">
@@ -6048,16 +6018,18 @@ function splitParam(params: URLSearchParams, key: string): string[] {
 }
 
 /**
- * Reads the Stats page's data scope out of the URL. Old links carry `verify=verified` /
- * `verified_events` / `all` from the retired verification model; anything that asked for
- * the strictest slice lands on 'full', everything else on 'public'. `scope=all` (the
- * current "All" tab) is read separately so an old `verify=all` link doesn't widen.
+ * Reads the Stats page's data scope out of the URL. No scope means 'full' (Complete Games,
+ * the default). Old links carry `verify=verified` / `verified_events` / `all` from the
+ * retired verification model: 'verified' lands on 'full', the other two on 'public'.
+ * `scope=all` (the "All Stats" tab) is read separately so an old `verify=all` link
+ * doesn't widen.
  */
 function parseScopeParam(scope: string | null | undefined, legacyVerify: string | null | undefined): CompletionScope {
   if (scope === 'all') return 'all';
-  const raw = scope || legacyVerify;
-  if (raw === 'full' || raw === 'verified') return 'full';
-  return 'public';
+  if (scope === 'public') return 'public';
+  if (scope === 'full') return 'full';
+  if (legacyVerify && legacyVerify !== 'verified') return 'public';
+  return 'full';
 }
 
 type StatsSubView = 'quadball' | 'beaters' | 'seekers';
@@ -6270,7 +6242,7 @@ export default function App() {
       if (statsSelectedYears.length > 0) params.set('years', statsSelectedYears.join(','));
       if (statsTournamentIds.length > 0) params.set('events', statsTournamentIds.join(','));
       if (statsTeamIds.length > 0) params.set('teams', statsTeamIds.join(','));
-      if (statsFilter !== 'public') params.set('scope', statsFilter);
+      if (statsFilter !== 'full') params.set('scope', statsFilter);
       if (statsPositionFilter !== 'all') params.set('pos', statsPositionFilter);
       if (bludgerControlMode !== 'all') params.set('bc', bludgerControlMode);
       if (statsFlagFilter !== 'all') params.set('flag', statsFlagFilter);
@@ -6358,20 +6330,11 @@ export default function App() {
     localStorage.setItem('qr_stats_filters_expanded', String(next));
   };
 
-  // Leaders Only trims the public leaderboards to the top of each column (see
-  // src/lib/leadersOnly.ts). Moderators are exempt — they need the whole field to
-  // check tracking — and `?leaders=on` overrides that exemption, so a moderator can
-  // still check the public view. (An admin can also just use "View As: User", which
-  // downgrades effectiveRole and so drops the exemption the same way.)
-  const leadersOnly = LEADERS_ONLY_FORCED || (LEADERS_ONLY_ENABLED && !canModerate);
-  // The Info page is long, so jump to the Leaders Only section rather than the top
-  // of it. The timeout lets the view finish switching before we look for the anchor.
-  const showLeadersOnlyInfo = () => {
-    setView('info');
-    setTimeout(() => {
-      document.getElementById('leaders-only')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 50);
-  };
+  // The public (signed-out) Stats view hides the negative player columns and the
+  // Advanced tab; everything else works as normal (see src/lib/leadersOnly.ts).
+  // Signing in shows it all. An admin can check the public view with "View As: User",
+  // and anyone with `?leaders=on`.
+  const leadersOnly = LEADERS_ONLY_FORCED || effectiveRole === 'user';
 
   // Same idea for the floating header above the Watch tab's event feed: density toggle,
   // suggestion queue, and per-team completion controls all live under it, and a plain viewer
@@ -6487,6 +6450,23 @@ export default function App() {
   const currentUserTeamId = useMemo(() => (isSignedIn ? teams.find(t => t.memberUids?.includes(user!.uid))?.id : undefined), [teams, user, isSignedIn]);
   const currentSeasonId = ''; // All stats public
 
+  /** A season's year: its `year` field, else the first 4-digit number in its name. */
+  const seasonYearOf = (seasonId?: string | null): string | null => {
+    const s = seasonId ? statsSeasons.find(x => x.id === seasonId) : undefined;
+    if (!s) return null;
+    return s.year || (s.name && s.name.match(/\d{4}/)?.[0]) || null;
+  };
+  /** A tournament's year for filtering: its season's year when it has one, else its own. */
+  const tournamentYearOf = (t: Tournament): string | null => seasonYearOf(t.seasonId) || t.year || null;
+
+  // The Stats filters' tournament list, with each tournament's year set to its season's year so
+  // the Year chips and the Tournament list agree.
+  const statsFilterTournaments = useMemo(
+    () => tournaments.map(t => ({ ...t, year: tournamentYearOf(t) || undefined })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tournaments, statsSeasons],
+  );
+
   const statsYears = useMemo(() => {
     const ySet = new Set<string>();
     statsSeasons.forEach(s => {
@@ -6544,14 +6524,22 @@ export default function App() {
       });
     }
 
-    // Year filtering (multi-select)
+    // Year filtering (multi-select). A year means a *season* year, never the calendar date a
+    // game was played: USQ's 2025 season runs fall 2025 into spring 2026, so picking 2025 keeps
+    // those spring 2026 games and drops spring 2025 ones (the 2024 season). A game with no
+    // season goes by its tournament's year, and only with neither by its date.
     if (statsSelectedYears.length > 0) {
       const yearSet = new Set(statsSelectedYears);
-      const validSeasonIds = new Set(statsSeasons.filter(s => {
-         const y = s.year || (s.name && s.name.match(/\d{4}/)?.[0]);
-         return y ? yearSet.has(y) : false;
-      }).map(s => s.id));
-      filtered = filtered.filter(g => validSeasonIds.has(g.seasonId) || (g.date && statsSelectedYears.some(y => g.date?.startsWith(y))));
+      filtered = filtered.filter(g => {
+        if (g.seasonId && statsSeasons.some(s => s.id === g.seasonId)) {
+          const y = seasonYearOf(g.seasonId);
+          return !!y && yearSet.has(y);
+        }
+        const t = g.tournamentId ? tournaments.find(x => x.id === g.tournamentId) : undefined;
+        const ty = t ? tournamentYearOf(t) : null;
+        if (ty) return yearSet.has(ty);
+        return !!g.date && statsSelectedYears.some(y => g.date!.startsWith(y));
+      });
     }
 
     // Tournament filtering (multi-select)
@@ -6561,7 +6549,7 @@ export default function App() {
     }
 
     return filtered;
-  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons]);
+  }, [statsGames, statsEvents, statsFilter, currentSeasonId, user, currentUserTeamId, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsSeasons, tournaments]);
 
   // True if the user can see at least SOME current-season data (hides the warning banner)
   const hasPrivilegedStatsAccess = useMemo(() => {
@@ -6878,6 +6866,22 @@ export default function App() {
   });
 
   const isWatchUngroupedAll = groupedWatchTabs.length === 0;
+
+  // Which games show the away team on the left. View-only and per browser: it never touches the
+  // game's stored home/away, just flips the scoreboard, Record and Players panels to match the
+  // footage (or a game set up with the teams the wrong way round).
+  const [swappedSideGameIds, setSwappedSideGameIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('qr_swapped_sides') || '[]'); } catch { return []; }
+  });
+  const sidesSwapped = !!currentGame && swappedSideGameIds.includes(currentGame.id);
+  const toggleSidesSwapped = () => {
+    if (!currentGame) return;
+    setSwappedSideGameIds(prev => {
+      const next = prev.includes(currentGame.id) ? prev.filter(id => id !== currentGame.id) : [...prev, currentGame.id];
+      try { localStorage.setItem('qr_swapped_sides', JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  };
   const toggleUngroupAllWatchTabs = () => setOutWatchPanels(
     isWatchUngroupedAll ? [] : watchTabDefs.map(t => t.key as WatchPanelKey)
   );
@@ -7150,7 +7154,7 @@ export default function App() {
     relatedEventId?: string | null,
     position?: PositionType | null,
     timeOverride?: number,
-    tagPending?: boolean // A new Shot: no Shot / Drive / KO tag picked yet (optional)
+    tagPending?: boolean // A new Shot: no Shot / Drive tag picked yet (optional)
   ) => {
     if (!currentVideo || !user) return;
     const vTime = timeOverride !== undefined ? timeOverride : (player ? (function(){ try { return player.getCurrentTime(); } catch(e){ return 0; }})() : 0);
@@ -7169,8 +7173,8 @@ export default function App() {
     }
 
     // Every draft starts with a team picked: the queue's team toggle has no "none" state. The
-    // neutral events (clock, quadball start, flag released) are the exception and stay team-less.
-    if (!inferredTeamId && currentGame && type && !['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(type)) {
+    // neutral events (clock, flag released) are the exception and stay team-less.
+    if (!inferredTeamId && currentGame && type && !['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(type)) {
       inferredTeamId = currentGame.homeTeamId;
     }
 
@@ -7542,6 +7546,12 @@ export default function App() {
   const handleSaveDraftEvent = (draft: DraftEvent, chainNext: boolean = false) => {
     if (!draft.type) {
       toast.error("Please select an event type");
+      return;
+    }
+    // A blank draft (clicked into the empty queue) starts with no team; every type but the
+    // neutral ones needs one before it saves.
+    if (!draft.teamId && !['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(draft.type)) {
+      toast.error("Please pick a team");
       return;
     }
     if (draft.editingEventId) {
@@ -9116,22 +9126,47 @@ export default function App() {
 
                         return (
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
-                            {/* Back to the video list: the scoreboard has the room, so it lives here
-                                rather than on a line of its own. */}
+                            {/* Toolbar: every scoreboard button sits on the left, in this order. */}
                             {!compact && <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
                               <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
                                 <ChevronLeft className="w-5 h-5" />
                               </button>
+                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
+                                {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+                              </button>
+                              <button onClick={() => handleGameProfileClick(currentGame.id)} className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View Box Score">
+                                <Activity className="w-5 h-5" />
+                              </button>
+                              {user && (
+                                <button onClick={trackerTutorial.start} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors" title="Replay the tutorial">
+                                  <HelpCircle className="w-5 h-5" />
+                                </button>
+                              )}
+                              <button
+                                onClick={toggleSidesSwapped}
+                                className={cn("p-1.5 rounded transition-colors", sidesSwapped ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-gray-900")}
+                                title={sidesSwapped ? "Sides swapped: away team on the left. Click to put home back on the left" : "Swap which team shows on the left and right (view only)"}
+                                aria-pressed={sidesSwapped}
+                              >
+                                <ArrowRightLeft className="w-5 h-5" />
+                              </button>
                             </div>}
 
-                            {/* Left: Home */}
-                            <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
-                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: homeColor }}>{homeName}</p>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <p className="text-xl font-mono font-bold" style={{ color: homeColor }}>{liveScores.home}</p>
-                                {currentDodgeballTeamId === currentGame.homeTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
-                              </div>
-                            </div>
+                            {/* Left team (home unless sides are swapped) */}
+                            {(() => {
+                              const side = sidesSwapped
+                                ? { id: currentGame.awayTeamId, name: awayName, color: awayColor, score: liveScores.away }
+                                : { id: currentGame.homeTeamId, name: homeName, color: homeColor, score: liveScores.home };
+                              return (
+                                <div className="flex items-center justify-end flex-1 w-0 gap-1.5 sm:gap-2">
+                                  <p className="text-[11px] md:text-xs uppercase font-bold truncate text-right w-full" style={{ color: side.color }}>{side.name}</p>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <p className="text-xl font-mono font-bold" style={{ color: side.color }}>{side.score}</p>
+                                    {currentDodgeballTeamId === side.id && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
+                                  </div>
+                                </div>
+                              );
+                            })()}
 
                             {/* Center: Clock & Win Cond */}
                             <div className="flex flex-col items-center justify-center shrink-0 border-x border-gray-100 px-1.5 sm:px-2.5 min-w-[72px] sm:min-w-[84px]">
@@ -9147,28 +9182,21 @@ export default function App() {
                               ) : null}
                             </div>
 
-                            {/* Right: Away */}
-                            <div className="flex items-center justify-start flex-1 w-0 gap-1.5 sm:gap-2">
-                              <div className="flex items-center gap-1 shrink-0">
-                                {currentDodgeballTeamId === currentGame.awayTeamId && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
-                                <p className="text-xl font-mono font-bold" style={{ color: awayColor }}>{liveScores.away}</p>
-                              </div>
-                              <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: awayColor }}>{awayName}</p>
-                            </div>
-
-                            {!compact && <div className="pl-1 sm:pl-2 sm:ml-1 border-l border-gray-200 flex items-center justify-center shrink-0">
-                              <button data-tour="cinema-toggle" onClick={toggleUngroupAllWatchTabs} className={cn("hidden lg:block p-1.5 rounded transition-colors", isWatchUngroupedAll ? "text-red-600 bg-red-50 hover:bg-red-100" : "text-gray-400 hover:text-red-600")} title={isWatchUngroupedAll ? "Regroup every panel back into one tabbed view" : "Give every panel its own view"}>
-                                {isWatchUngroupedAll ? <Layers className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-                              </button>
-                              <button onClick={() => handleGameProfileClick(currentGame.id)} className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors" title="View Box Score">
-                                <Activity className="w-5 h-5" />
-                              </button>
-                              {user && (
-                                <button onClick={trackerTutorial.start} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors" title="Replay the tutorial">
-                                  <HelpCircle className="w-5 h-5" />
-                                </button>
-                              )}
-                            </div>}
+                            {/* Right team (away unless sides are swapped) */}
+                            {(() => {
+                              const side = sidesSwapped
+                                ? { id: currentGame.homeTeamId, name: homeName, color: homeColor, score: liveScores.home }
+                                : { id: currentGame.awayTeamId, name: awayName, color: awayColor, score: liveScores.away };
+                              return (
+                                <div className="flex items-center justify-start flex-1 w-0 gap-1.5 sm:gap-2">
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {currentDodgeballTeamId === side.id && <div title="Dodgeball Control" className="w-1.5 h-1.5 bg-black rounded-sm shadow-sm" />}
+                                    <p className="text-xl font-mono font-bold" style={{ color: side.color }}>{side.score}</p>
+                                  </div>
+                                  <p className="text-[11px] md:text-xs uppercase font-bold truncate text-left w-full" style={{ color: side.color }}>{side.name}</p>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })();
@@ -9728,13 +9756,38 @@ export default function App() {
     if (pick) setSelectedPlayerId(null);
   };
 
+  /**
+   * A queue player picker's options: the roster players `keep` lets through, on-pitch players
+   * first (C C C K B B S, otherwise in roster order) and the bench after them by last name (the
+   * picker draws a line between the two).
+   */
+  const pickerGroups = (
+    pool: (RosterPlayer & { player: Player })[],
+    keep: (rp: RosterPlayer & { player: Player }) => boolean,
+    showPos: boolean,
+  ): PlayerPickerOption[][] => {
+    const list = pool.filter(keep).sort((a, b) =>
+      (a.player?.lastName || '').localeCompare(b.player?.lastName || '') || (a.player?.firstName || '').localeCompare(b.player?.firstName || ''));
+    const toOption = (rp: RosterPlayer & { player: Player }): PlayerPickerOption => {
+      const position = activePlayerPositions.get(rp.playerId) || null;
+      return { id: rp.playerId, number: rp.number, name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
+    };
+    const posOrder: Record<string, number> = { chaser: 1, keeper: 2, beater: 3, seeker: 4 };
+    const onPitch = pool.filter(rp => keep(rp) && activePlayerPositions.has(rp.playerId))
+      .sort((a, b) => (posOrder[activePlayerPositions.get(a.playerId) || 'chaser'] || 9) - (posOrder[activePlayerPositions.get(b.playerId) || 'chaser'] || 9));
+    return [
+      onPitch.map(toOption),
+      list.filter(rp => !activePlayerPositions.has(rp.playerId)).map(toOption),
+    ];
+  };
+
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
 
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
                       {(() => {
-                        // Shot's Shot / Drive / KO tag is picked on the draft.
+                        // Shot's Shot / Drive tag is picked on the draft.
                         const chaserTypes = ['goal', 'shot', 'turnover'];
                         const clockTypes = ['gameStart', 'gamePause', 'gameEnd'];
 
@@ -9784,10 +9837,10 @@ export default function App() {
                       {/* Control Change UI */}
                       <div data-tour="record-control" className="flex flex-col gap-1.5 mt-1">
                         <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest pl-1">Control Change</span>
-                        <div className="flex rounded-lg overflow-hidden border border-emerald-200 shadow-sm">
+                        <div className={cn("flex rounded-lg overflow-hidden border border-emerald-200 shadow-sm divide-x divide-emerald-100", sidesSwapped && "flex-row-reverse divide-x-reverse")}>
                           <button
                             onClick={() => handleCreateDraftEvent('control_change', currentGame?.homeTeamId || null, null, null, null)}
-                            className="flex-1 flex flex-col items-center justify-center py-1.5 px-1 bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-all border-r border-emerald-100 group"
+                            className="flex-1 flex flex-col items-center justify-center py-1.5 px-1 bg-white hover:bg-emerald-50 active:bg-emerald-100 transition-all group"
                           >
                             <span className="text-[10px] uppercase font-bold tracking-tight text-emerald-700 leading-tight group-hover:text-emerald-800">Home Control</span>
                           </button>
@@ -9837,7 +9890,7 @@ export default function App() {
                       {/* Sub UI */}
                       <div data-tour="record-subs" className="flex flex-col gap-1.5 mt-1 border border-gray-200 bg-gray-50 p-2 rounded-lg">
                         <span className="text-[10px] uppercase font-bold text-gray-400 tracking-widest">Substitutions</span>
-                        <div className="flex gap-4">
+                        <div className={cn("flex gap-4", sidesSwapped && "flex-row-reverse")}>
                           <div className="flex-1 flex flex-col gap-1">
                             <span className="text-[9px] text-gray-500 font-bold uppercase truncate">{getScoreboardName(teams.find(t => t.id === currentGame?.homeTeamId))}</span>
                             <div className="flex gap-1">
@@ -9861,9 +9914,17 @@ export default function App() {
                     <div data-tour="draft-queue" className="flex flex-col gap-4">
                       {draftEvents.length > 0 ? (
                         <div className="flex flex-col gap-3">
-                          <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600 border-b border-emerald-100 pb-2">Pending Events Queue ({draftEvents.length})</h4>
+                          <div className="flex items-center justify-between border-b border-emerald-100 pb-2">
+                            <h4 className="text-xs font-bold uppercase tracking-widest text-emerald-600">Pending Events Queue ({draftEvents.length})</h4>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateDraftEvent(null)}
+                              title="Add a blank event at the current time"
+                              className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-700 hover:text-emerald-900 px-1.5 py-0.5 rounded hover:bg-emerald-50"
+                            ><Plus className="w-3.5 h-3.5" /> Blank</button>
+                          </div>
                           {draftEvents.map(draft => (
-                            <div key={draft.id} className="p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
+                            <div key={draft.id} className="relative has-[[aria-expanded=true]]:z-40 p-3 bg-emerald-50/20 border border-emerald-200 rounded-lg shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-2">
                               {/* Header */}
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1.5">
@@ -9898,21 +9959,22 @@ export default function App() {
                                     setDraftEvents(prev => prev.map(d => {
                                       if (d.id !== draft.id) return d;
                                       const keepTag = !!d.specificEventType && tagsFor(newType).includes(d.specificEventType);
-                                      const neutral = ['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(newType);
+                                      const neutral = ['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(newType);
                                       return {
                                         ...d,
                                         type: newType,
                                         // Moving off a team-less type lands on the home team, so a team is always picked.
-                                        teamId: d.teamId || (neutral ? null : currentGame?.homeTeamId || null),
+                                        // A blank draft (no type yet) leaves the team for the user to pick.
+                                        teamId: neutral ? null : d.teamId || (d.type ? currentGame?.homeTeamId || null : null),
                                         position: newType === 'sub_in' ? d.position : null,
                                         specificEventType: keepTag ? d.specificEventType : null,
                                         tagPending: newType === 'shot' && !keepTag,
                                       };
                                     }));
                                   }}
-                                  className="ml-auto w-32 text-sm font-bold text-gray-700 border border-gray-300 rounded px-1.5 py-1 bg-white shadow-sm outline-none shrink-0"
+                                  className={cn("ml-auto w-32 text-sm font-bold border rounded px-1.5 py-1 bg-white shadow-sm outline-none shrink-0", draft.type ? 'text-gray-700 border-gray-300' : 'text-amber-700 border-amber-400 ring-2 ring-amber-200')}
                                 >
-                                  {!draft.type && <option value="">Type</option>}
+                                  {!draft.type && <option value="">Event…</option>}
                                   {/* 'attempt' and 'miss_ko' are legacy; they are recorded as a tagged Shot. */}
                                   {Object.entries(EVENT_CONFIG).filter(([typeKey]) => typeKey !== 'attempt' && typeKey !== 'miss_ko').map(([typeKey, config]) => (
                                     <option key={typeKey} value={typeKey}>{config.label}</option>
@@ -9923,10 +9985,10 @@ export default function App() {
 
                               {/* Form Array */}
                               <div className="flex flex-col gap-2">
-                                {/* Team & player. Clock events have neither, and the two neutral phase events
-                                    have no team, so those show a label instead. Everything else always has a
+                                {/* Team & player. Clock events and Flag Released have neither, so those show a
+                                    label instead (Quadball Start does take a team: who won the ball). Everything else always has a
                                     team picked (the draft starts on one) and a plain "No player" default. */}
-                                {['gameStart', 'gamePause', 'gameEnd', 'quadball_start', 'flag_released'].includes(draft.type || '') ? (
+                                {['gameStart', 'gamePause', 'gameEnd', 'flag_released'].includes(draft.type || '') ? (
                                   <div className="w-full text-center text-xs border border-gray-200 rounded p-2 bg-gray-50 text-gray-600 font-bold flex items-center justify-center gap-1.5 uppercase tracking-tight shadow-sm">
                                     {EVENT_CONFIG[draft.type as EventType] ? React.cloneElement(EVENT_CONFIG[draft.type as EventType].icon as React.ReactElement<any>, { className: 'w-3 h-3' }) : null}
                                     {EVENT_CONFIG[draft.type as EventType]?.label || 'Event'}
@@ -9963,17 +10025,28 @@ export default function App() {
                                     <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Team</span>
                                       <div className="flex flex-1 min-w-0 rounded border border-gray-300 overflow-hidden shadow-sm divide-x divide-gray-300">
-                                        {teamButton('home')}
-                                        {teamButton('away')}
+                                        {teamButton(sidesSwapped ? 'away' : 'home')}
+                                        {teamButton(sidesSwapped ? 'home' : 'away')}
                                       </div>
                                     </div>
-                                    <label className="flex items-center gap-2">
+                                    {/* A blank draft shows only the team until its type is picked. */}
+                                    {draft.type && <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Player</span>
-                                      <select
+                                      <PlayerPicker
                                         data-side="player"
-                                        value={draft.playerId || ''}
-                                        onChange={(e) => {
-                                          const newPlr = e.target.value || null;
+                                        className="flex-1 min-w-0"
+                                        value={draft.playerId}
+                                        emptyLabel="No player"
+                                        disabled={!draft.teamId}
+                                        groups={pickerGroups(pool, rp => {
+                                          // The draft's own pick stays listed: an edit plays through the
+                                          // event, so who is on pitch changes under it.
+                                          if (rp.playerId === draft.playerId) return true;
+                                          if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
+                                          if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
+                                          return true;
+                                        }, draft.type !== 'sub_in')}
+                                        onChange={(newPlr) => {
                                           setDraftEvents(prev => prev.map(d => {
                                             if (d.id !== draft.id) return d;
                                             const updatedDraft = { ...d, playerId: newPlr };
@@ -9984,41 +10057,8 @@ export default function App() {
                                             return updatedDraft;
                                           }));
                                         }}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.playerId ? 'text-gray-900' : 'text-gray-400')}
-                                      >
-                                        <option value="" className="text-gray-500">No player</option>
-                                        {pool
-                                          .filter(rp => {
-                                            // The draft's own pick stays listed: an edit plays through the
-                                            // event, so who is on pitch changes under it.
-                                            if (rp.playerId === draft.playerId) return true;
-                                            if (draft.type === 'sub_in') return !activePlayerPositions.has(rp.playerId);
-                                            if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
-                                            return true;
-                                          })
-                                          .sort((a, b) => {
-                                            if (draft.type === 'sub_in') {
-                                              return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                            }
-                                            const aActive = activePlayerPositions.has(a.playerId);
-                                            const bActive = activePlayerPositions.has(b.playerId);
-                                            if (aActive !== bActive) return aActive ? -1 : 1;
-                                            if (aActive) {
-                                              const posA = activePlayerPositions.get(a.playerId) || 'chaser';
-                                              const posB = activePlayerPositions.get(b.playerId) || 'chaser';
-                                              const order = { chaser: 1, keeper: 2, beater: 3, seeker: 4 } as Record<string, number>;
-                                              return order[posA] - order[posB];
-                                            }
-                                            return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                          })
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {draft.type !== 'sub_in' ? `[${(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] ` : ''}
-                                              {rosterLabel(rp, pool)}
-                                            </option>
-                                          ))}
-                                      </select>
-                                    </label>
+                                      />
+                                    </div>}
                                     </div>
                                   );
                                 })()}
@@ -10040,25 +10080,17 @@ export default function App() {
                                     )}
 
                                     {draft.type === 'sub_out' && (
-                                      <label className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">In</span>
-                                      <select
-                                        value={draft.subPlayerId || ''}
-                                        onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.subPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                      <PlayerPicker
+                                        className="flex-1 min-w-0"
+                                        value={draft.subPlayerId}
+                                        emptyLabel="Nobody"
                                         disabled={!draft.teamId}
-                                      >
-                                        <option value="" className="text-gray-500">Nobody</option>
-                                        {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                          .filter(rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)))
-                                          .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
-                                            </option>
-                                          ))}
-                                      </select>
-                                      </label>
+                                        groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)), false) : []}
+                                        onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id || '' } : d))}
+                                      />
+                                      </div>
                                     )}
 
                                     {draft.type === 'card' && (
@@ -10085,24 +10117,16 @@ export default function App() {
                                         </div>
 
                                         {draft.playerId && activePlayerPositions.get(draft.playerId) === 'keeper' && (
-                                          <label className="flex items-center gap-2" title="Keeper swap: the on-pitch teammate who takes over at keeper">
+                                          <div className="flex items-center gap-2" title="Keeper swap: the on-pitch teammate who takes over at keeper">
                                             <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Keeper</span>
-                                            <select
-                                              value={draft.swapPlayerId || ''}
-                                              onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: e.target.value || null } : d))}
-                                              className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.swapPlayerId ? 'text-gray-900' : 'text-gray-400')}
-                                            >
-                                              <option value="" className="text-gray-500">No keeper swap</option>
-                                              {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                                .filter(rp => rp.playerId !== draft.playerId && activePlayerPositions.has(rp.playerId))
-                                                .sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''))
-                                                .map(rp => (
-                                                  <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                                    [{(activePlayerPositions.get(rp.playerId) || 'chaser').substring(0, 1).toUpperCase()}] {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
-                                                  </option>
-                                                ))}
-                                            </select>
-                                          </label>
+                                            <PlayerPicker
+                                              className="flex-1 min-w-0"
+                                              value={draft.swapPlayerId}
+                                              emptyLabel="No keeper swap"
+                                              groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && activePlayerPositions.has(rp.playerId), true) : []}
+                                              onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, swapPlayerId: id } : d))}
+                                            />
+                                          </div>
                                         )}
                                       </div>
                                     )}
@@ -10110,7 +10134,7 @@ export default function App() {
                                     {isTaggedType(draft.type) && (() => {
                                       // Tags as pills: unselected ones are outlined, click to add. One tag at a time
                                       // for now, so adding one drops the other; click a selected one to remove it.
-                                      // Optional on both: a Miss (Shot / Drive / KO) and a goal (Shot / Dunk) save fine untagged.
+                                      // Optional on both: a Miss (Shot / Drive) and a goal (Shot / Dunk) save fine untagged.
                                       const isShot = draft.type === 'shot';
                                       const tags: EventTag[] = isShot ? SHOT_TAGS : GOAL_TAGS;
                                       const current = draft.tagPending ? null : (draft.specificEventType || null);
@@ -10134,36 +10158,17 @@ export default function App() {
                                     })()}
 
                                     {draft.type === 'goal' && (
-                                      <label className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2">
                                       <span className="w-14 shrink-0 text-[11px] uppercase font-bold tracking-wider text-gray-400">Assist</span>
-                                      <select
-                                        value={draft.assistedByPlayerId || ''}
-                                        onChange={(e) => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: e.target.value } : d))}
-                                        className={cn('flex-1 w-0 text-sm border border-gray-300 rounded px-1.5 py-2 shadow-sm bg-white', draft.assistedByPlayerId ? 'text-gray-900' : 'text-gray-400')}
+                                      <PlayerPicker
+                                        className="flex-1 min-w-0"
+                                        value={draft.assistedByPlayerId}
+                                        emptyLabel="No assist"
                                         disabled={!draft.teamId}
-                                      >
-                                        <option value="" className="text-gray-500">No assist</option>
-                                        {draft.teamId && (draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)
-                                          .filter(rp => rp.playerId !== draft.playerId)
-                                          .sort((a, b) => {
-                                            const aActive = activePlayerPositions.has(a.playerId);
-                                            const bActive = activePlayerPositions.has(b.playerId);
-                                            if (aActive !== bActive) return aActive ? -1 : 1;
-                                            if (aActive) {
-                                              const posA = activePlayerPositions.get(a.playerId) || 'chaser';
-                                              const posB = activePlayerPositions.get(b.playerId) || 'chaser';
-                                              const order = { chaser: 1, keeper: 2, beater: 3, seeker: 4 } as Record<string, number>;
-                                              return order[posA] - order[posB];
-                                            }
-                                            return (a.player?.lastName || '').localeCompare(b.player?.lastName || '');
-                                          })
-                                          .map(rp => (
-                                            <option key={rp.playerId} value={rp.playerId} className="text-gray-900">
-                                              [{(activePlayerPositions.get(rp.playerId) || 'off').substring(0, 1).toUpperCase()}] {rosterLabel(rp, draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
-                                            </option>
-                                          ))}
-                                      </select>
-                                      </label>
+                                        groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId, true) : []}
+                                        onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d))}
+                                      />
+                                      </div>
                                     )}
 
                               </div>
@@ -10203,11 +10208,18 @@ export default function App() {
                           ))}
                         </div>
                       ) : (
-                        <div className="flex flex-col items-center justify-center text-center py-6 px-4 bg-gray-100 rounded-xl border border-dashed border-gray-300">
-                          <History className="w-8 h-8 text-gray-300 mb-2" />
-                          <p className="text-[11px] font-bold text-gray-400">No pending events.</p>
-                          <p className="text-[10px] text-gray-400 mt-0.5">Select an action above to draft an event at the current video timestamp.</p>
-                        </div>
+                        // Clicking the empty queue drops a blank draft at the current time: no team, no
+                        // type. Fill it in once the play is over.
+                        <button
+                          type="button"
+                          data-tour="blank-event"
+                          onClick={() => handleCreateDraftEvent(null)}
+                          className="group flex flex-col items-center justify-center text-center py-8 px-4 bg-gray-100 hover:bg-emerald-50 rounded-xl border border-dashed border-gray-300 hover:border-emerald-400 transition-colors active:scale-[0.99]"
+                        >
+                          <Plus className="w-8 h-8 text-gray-300 group-hover:text-emerald-500 mb-2" />
+                          <p className="text-sm font-bold text-gray-500 group-hover:text-emerald-700">Click to mark an event</p>
+                          <p className="text-[11px] text-gray-400 mt-0.5">Adds a blank event at the current time. Pick what it was after, or use an action above.</p>
+                        </button>
                       )}
                     </div>
 
@@ -10222,6 +10234,8 @@ export default function App() {
                       const showHome = sides.includes('home');
                       const showAway = sides.includes('away');
                       const twoCol = showHome && showAway;
+                      // Swapped sides put the away column first: reverse the grid's column order only.
+                      const swapCols = sidesSwapped && twoCol ? '[direction:rtl] [&>*]:[direction:ltr]' : '';
                       const sideTeamLabel = (side: 'home' | 'away') => {
                         const t = teams.find(tm => tm.id === (side === 'home' ? currentGame?.homeTeamId : currentGame?.awayTeamId));
                         return t?.nickname || t?.name || (side === 'home' ? 'Home' : 'Away');
@@ -10369,7 +10383,7 @@ export default function App() {
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
                       return (
                         <div className="flex flex-col gap-4 w-full max-w-full">
-                          <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                          <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                             {showHome && (
                               <h4 className="text-[10px] font-bold uppercase tracking-widest text-[#FF4B4B] text-center truncate px-1" title={teams.find(t => t.id === currentGame?.homeTeamId)?.name}>
                                 {teams.find(t => t.id === currentGame?.homeTeamId)?.name || 'Home'}
@@ -10459,6 +10473,7 @@ export default function App() {
                                           <div className="overflow-hidden">
                                             <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                               {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                              {rp.number?.trim() && <span className={cn("ml-1 font-semibold", selectedPlayerId === rp.playerId ? "text-slate-500" : "text-gray-400")}>{rp.number.trim()}</span>}
                                             </span>
                                           </div>
                                           <div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-mono justify-between overflow-hidden", selectedPlayerId === rp.playerId ? "text-slate-400" : "text-gray-500")}>
@@ -10518,7 +10533,7 @@ export default function App() {
                                     };
 
                                     return (
-                                      <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                                      <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                                         {showHome && renderPlayer(hp)}
                                         {showAway && renderPlayer(ap)}
                                       </div>
@@ -10552,6 +10567,7 @@ export default function App() {
                                   >
                                     <span className="text-[10px] font-bold truncate text-gray-500" title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                       {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                      {rp.number?.trim() && <span className="ml-1 font-semibold text-gray-400">{rp.number.trim()}</span>}
                                     </span>
                                     <div className="flex items-center gap-1.5 mt-0.5 text-[8px] font-mono text-gray-400 justify-between">
                                       <div className="flex items-center gap-1.5">
@@ -10585,7 +10601,7 @@ export default function App() {
                                     Bench — drag here to sub out
                                   </div>
                                   {Array.from({ length: maxBenchRows }).map((_, i) => (
-                                    <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1")}>
+                                    <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                                       {showHome && renderBenchPlayer(homeBench[i])}
                                       {showAway && renderBenchPlayer(awayBench[i])}
                                     </div>
@@ -11039,22 +11055,9 @@ export default function App() {
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become an Author</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>Just... sign in. That's it. Any event you author counts immediately — nothing waits on approval. If an event is wrong, votes and suggested edits are how it gets corrected, not hidden.</p>
-                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial</strong> tab even if nobody has covered the other side yet. Games with both teams finished also appear under <strong>Complete</strong>. The <strong>All</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
+                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial Games</strong> tab even if nobody has covered the other side yet. Games with both teams finished appear under <strong>Complete Games</strong>, which is what the Stats page shows by default. The <strong>All Stats</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
               </div>
             </div>
-
-            {LEADERS_ONLY_ENABLED && (
-            <div className="mb-12" id="leaders-only">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Leaders Only</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Quadball is a casual sport. A leaderboard that ranks everybody also ranks somebody last, and being the worst name on a public table isn't why anyone shows up to play. So the Stats tables run in <strong>Leaders Only</strong>: they publish the top {Math.round(LEADERS_TOP_FRACTION * 100)}% of the field for whichever column you're sorting by, and never fewer than {LEADERS_MIN_ROWS} rows — ten percent of a small pool is a podium, not a leaderboard.</p>
-                <p>Sorting only runs one way: <strong>best first</strong>. Every column knows which direction is the good one — most goals, but <em>fewest</em> turnovers — so clicking a header always puts the strongest performances on top. There's no way to flip a table over and read off the worst. A handful of columns have no good direction at all (average time to catch, for instance, where a seeker with no catches sits at zero); those still sort both ways, but they're still cut to the same top slice.</p>
-                <p>Everyone below the cut sits behind the frosted panel at the bottom of each table. It's there so you can tell a table is trimmed rather than complete — the bars behind the frost are placeholders, not blurred-out stat lines.</p>
-                <p>What this <em>doesn't</em> touch: your own <strong>player profile</strong>, a <strong>game's box score</strong>, and the <strong>team</strong> tables. Profiles and box scores are the full record of what happened, all stats good and bad, and teams are a public field of a dozen or so rather than individuals. Search on the Stats page only searches the players who made the cut, so a name that isn't showing up may simply be outside the top {Math.round(LEADERS_TOP_FRACTION * 100)}% for that column — try a different column, or open their profile directly.</p>
-                <p>Moderators always see the full tables, since they need the whole field to check that games are tracked properly.</p>
-              </div>
-            </div>
-            )}
 
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become a Moderator</h2>
@@ -11147,8 +11150,8 @@ export default function App() {
                     <li><strong className="text-gray-900 w-16 inline-block">NET</strong> Net Rating. ORTG minus DRTG. Positive values indicate outscoring opponents.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">RAPM</strong> Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact by controlling for teammates and opponents on the field simultaneously.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">CVA</strong> Chaser Value Added. Overall estimated goals added/saved per 20 minutes vs. league average chaser.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">EPR</strong> Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot, attempt, or KO taken during that possession.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">fEPR</strong> Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot, attempt, or KO.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">EPR</strong> Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot or drive taken during that possession.</li>
+                    <li><strong className="text-gray-900 w-16 inline-block">fEPR</strong> Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot or drive.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">USG%</strong> Usage Rate. Estimates the percentage of team possessions a player is directly involved in (Goals + Assists + Shots + Turnovers ÷ Team Possessions while on field).</li>
                     <li><strong className="text-gray-900 w-16 inline-block">GmSc</strong> Game Score. A composite single-number rating of overall productivity based on counting stats.</li>
                   </ul>
@@ -11161,7 +11164,6 @@ export default function App() {
                     <li><strong className="text-gray-900 w-16 inline-block">A</strong> Total Assists recorded by the team.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Ms</strong> Misses, Shot. Thrown shots that did not score.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">Md</strong> Misses, Drive. Drives that did not score.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">Mko</strong> Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Every missed chance, tagged or not.</li>
                     <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers.</li>
                   </ul>
@@ -11323,37 +11325,26 @@ export default function App() {
                 <StatsTabButton active={statsSubView === 'beaters'} onClick={() => setStatsSubView('beaters')} label="Dodgeball" activeClass="bg-neutral-900 text-white" />
                 <StatsTabButton active={statsSubView === 'seekers'} onClick={() => setStatsSubView('seekers')} label="Flag" activeClass="bg-yellow-400 text-black" />
               </StatsTabSelector>
-              {leadersOnly && (
-                <button
-                  onClick={showLeadersOnlyInfo}
-                  title={`These tables publish the top ${Math.round(LEADERS_TOP_FRACTION * 100)}% of each column. Read more on the Info page.`}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors"
-                >
-                  <Trophy className="w-3.5 h-3.5" />
-                  Leaders Only
-                </button>
-              )}
-              {/* All = every game with any events, nothing gated on completion. With Partial =
-                  every game with at least one side complete, counting only the complete side.
-                  Complete = both sides done. */}
+              {/* Complete Games (the default) = both sides done. With Partial Games = every game
+                  with at least one side complete, counting only the complete side. All Stats =
+                  every game with any events, nothing gated on completion. */}
               <div className="flex border rounded-lg bg-gray-50 overflow-hidden text-xs font-bold shadow-sm">
                 {([
-                  { value: 'all' as const, label: 'All', title: 'Every game with any recorded stats, finished or not. Both teams are counted as tracked so far.' },
-                  { value: 'public' as const, label: 'With Partial', title: 'Every game with at least one team complete. Only the complete team\u2019s stats are counted.' },
-                  { value: 'full' as const, label: 'Complete', title: 'Only games where both teams are marked complete.' },
+                  { value: 'full' as const, label: 'Complete Games', title: 'Only games where both teams are marked complete.' },
+                  { value: 'public' as const, label: 'With Partial Games', title: 'Every game with at least one team complete. Only the complete team\u2019s stats are counted.' },
+                  { value: 'all' as const, label: 'All Stats', title: 'Every game with any recorded stats, finished or not. Both teams are counted as tracked so far.' },
                 ]).map(option => (
                   <button
                     key={option.value}
                     onClick={() => setStatsFilter(option.value)}
                     title={option.title}
                     className={cn(
-                      'flex items-center gap-1.5 px-3 py-1.5 transition-all outline-none',
+                      'px-3 py-1.5 transition-all outline-none',
                       statsFilter === option.value
                         ? (option.value === 'full' ? 'bg-amber-500/10 text-amber-600 shadow-sm border border-amber-500/30' : 'bg-white shadow-sm border border-gray-200 text-gray-800')
                         : 'text-gray-400 hover:text-gray-600 border border-transparent hover:bg-white/50'
                     )}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
                     {option.label}
                   </button>
                 ))}
@@ -11393,7 +11384,7 @@ export default function App() {
                 years={statsSelectedYears} onYearChange={setStatsSelectedYears}
                 availableYears={statsYears}
                 tournamentIds={statsTournamentIds} onTournamentChange={setStatsTournamentIds}
-                tournaments={tournaments}
+                tournaments={statsFilterTournaments}
                 teamIds={statsTeamIds} onTeamChange={setStatsTeamIds}
                 teams={filteredDropdownTeams}
                 search={statsSearch} onSearchChange={setStatsSearch}
@@ -11430,7 +11421,6 @@ export default function App() {
                 onPlayerSelect={handlePlayerProfileClick}
                 onTeamSelect={handleTeamProfileClick}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : statsSubView === 'beaters' ? (
               <BeaterStatsView
@@ -11451,7 +11441,6 @@ export default function App() {
                 tab={beaterStatsTab}
                 onTabChange={setBeaterStatsTab}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : statsSubView === 'seekers' ? (
               <SeekerStatsView
@@ -11469,7 +11458,6 @@ export default function App() {
                 flagFilter={statsFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
                 leadersOnly={leadersOnly}
-                onShowInfo={showLeadersOnlyInfo}
               />
             ) : null}
           </div>

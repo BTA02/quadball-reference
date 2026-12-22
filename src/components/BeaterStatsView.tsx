@@ -26,7 +26,7 @@ import {
   StatsTabSelector, StatsTabButton, StatsPaginationFooter 
 } from './ui/StatsTable';
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
-import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM } from '../lib/leadersOnly';
 
 // Stable identity so the memos below don't re-run on every render when the prop is defaulted.
 const EMPTY_HIDDEN: Set<string> = new Set();
@@ -74,21 +74,23 @@ export default function BeaterStatsView({
   };
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('plusMinus');
-  const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('plusMinus') : 'desc');
+  const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('plusMinus', leadersOnly));
   const perPage = 25;
 
   useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
+    const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
+    if (!dir) return; // Locked sort: this column has no best-first direction.
     setSortKey(key);
-    setSortDir(resolveSortDir(key, sortKey, sortDir, leadersOnly));
+    setSortDir(dir);
   };
 
   // Switching tabs re-seeds the sort; in Leaders Only the seed has to be the
   // column's good direction, not a blanket descending.
   const resetSortTo = (key: string) => {
     setSortKey(key);
-    setSortDir(leadersOnly ? bestFirstDir(key) : 'desc');
+    setSortDir(seedSortDir(key, leadersOnly));
   };
   
   const filteredSeasons = useMemo(() => {
@@ -242,8 +244,11 @@ export default function BeaterStatsView({
                   <SortHeader label="TOT" sortKey="totalMinutes" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Total Minutes" />
                   <SortHeader label="CTRL%" sortKey="controlPct" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Control % (Percentage of possession time team has active Dodgeball Control)" />
                   <SortHeader label="+:−" sortKey="plusMinusRatio" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Ratio of Plus to Minus" />
-                  <SortHeader label="Off+:−" sortKey="offPlusMinusRatio" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Ratio of Plus to Minus while off the field" />
-                  <SortHeader label="REL +:−" sortKey="relPlusMinusRatio" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Relative Value (Your +:− Ratio vs. your team's when you are off)" />
+                  {/* Leaders Only hides the off-pitch and relative ratios. */}
+                  {!leadersOnly && (<>
+                    <SortHeader label="Off+:−" sortKey="offPlusMinusRatio" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Ratio of Plus to Minus while off the field" />
+                    <SortHeader label="REL +:−" sortKey="relPlusMinusRatio" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Relative Value (Your +:− Ratio vs. your team's when you are off)" />
+                  </>)}
                   <SortHeader label="RAPM" sortKey="rapm" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Regularized Adjusted Plus-Minus" />
                   <SortHeader label="EPR" sortKey="epr" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Empty Possession Rate (while on field)" />
                   <SortHeader label="fEPR" sortKey="fEpr" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Forced Empty Possession Rate (while on field)" />
@@ -254,7 +259,7 @@ export default function BeaterStatsView({
             <tbody>
               {paged.length === 0 ? (
                 <tr><td colSpan={16} className="py-8 text-center text-gray-400 text-xs">
-                  {leadersOnly && search ? 'Nothing among the leaders matches that search' : 'No beater stats found'}
+                  {leadersOnly && LEADERS_TRIM && search ? 'Nothing among the leaders matches that search' : 'No beater stats found'}
                 </td></tr>
               ) : paged.map((row: any) => {
                 const rank = rankMap.get(tab === 'team' ? row.teamId : tab === 'pairs' ? row.pairKey : row.playerId) ?? '-';
@@ -291,8 +296,10 @@ export default function BeaterStatsView({
                       <Cell value={row.totalMinutes} />
                       <Cell value={`${row.controlPct}%`} highlight={row.controlPct >= 55 ? 'pos' : row.controlPct <= 45 ? 'neg' : undefined} bold />
                       <Cell value={row.plusMinusRatio === Infinity ? '∞' : row.plusMinusRatio} />
-                      <Cell value={row.offPlusMinusRatio === Infinity ? '∞' : row.offPlusMinusRatio} />
-                      <Cell value={row.relPlusMinusRatio > 0 ? `+${row.relPlusMinusRatio}` : row.relPlusMinusRatio || 'E'} highlight={row.relPlusMinusRatio > 0 ? 'pos' : row.relPlusMinusRatio < 0 ? 'neg' : undefined} />
+                      {!leadersOnly && (<>
+                        <Cell value={row.offPlusMinusRatio === Infinity ? '∞' : row.offPlusMinusRatio} />
+                        <Cell value={row.relPlusMinusRatio > 0 ? `+${row.relPlusMinusRatio}` : row.relPlusMinusRatio || 'E'} highlight={row.relPlusMinusRatio > 0 ? 'pos' : row.relPlusMinusRatio < 0 ? 'neg' : undefined} />
+                      </>)}
                       <Cell value={row.rapm} bold highlight={row.rapm > 0 ? 'pos' : row.rapm < 0 ? 'neg' : undefined} />
                       <Cell value={`${row.epr}%`} highlight={row.epr < 40 ? 'pos' : row.epr > 55 ? 'neg' : undefined} />
                       <Cell value={`${row.fEpr}%`} highlight={row.fEpr > 55 ? 'pos' : undefined} />

@@ -2,25 +2,26 @@
 //
 // Recorded today:
 //   goal  + optional tag 'shot' | 'dunk'           (untagged = unknown; never guessed)
-//   shot  + tag 'shot' | 'drive' | 'ko'            (a missed chance, shown as "Miss")
+//   shot  + tag 'shot' | 'drive'                   (a missed chance, shown as "Miss")
 // Goal Dunk and Miss Drive are deliberately different: a dunk (back cut, good placement)
 // needn't come from a drive. Goals tagged 'drive' (recorded briefly before this) read as 'dunk'.
 //
 // Older data used separate event types for misses. They are never rewritten in the database;
 // `toTagged` converts them when they are read:
 //   attempt          -> shot + 'drive'
-//   miss_ko          -> shot + 'ko'
+//   miss_ko          -> shot + 'drive'   (no KO tag any more, Andrew 2026-12-18: a KO miss is a missed drive)
+//   shot + 'ko'      -> shot + 'drive'   (same; stored KO tags are converted here, not in the DB)
 //   shot (no tag)    -> shot, untagged (null): shown with no pill, counted only in the M total
 // Read events through these helpers rather than looking at `type` / `specificEventType` raw.
 
 export type GoalTag = 'shot' | 'dunk';
-export type ShotTag = 'shot' | 'drive' | 'ko';
+export type ShotTag = 'shot' | 'drive';
 export type EventTag = GoalTag | ShotTag;
 
 export const GOAL_TAGS: GoalTag[] = ['shot', 'dunk'];
-export const SHOT_TAGS: ShotTag[] = ['shot', 'drive', 'ko'];
+export const SHOT_TAGS: ShotTag[] = ['shot', 'drive'];
 
-export const TAG_LABELS: Record<EventTag, string> = { shot: 'Shot', dunk: 'Dunk', drive: 'Drive', ko: 'KO' };
+export const TAG_LABELS: Record<EventTag, string> = { shot: 'Shot', dunk: 'Dunk', drive: 'Drive' };
 
 /** The tags an event type takes ([] for one that takes none). */
 export function tagsFor(type: string | null | undefined): EventTag[] {
@@ -43,7 +44,8 @@ function asGoalTag(v: unknown): GoalTag | null {
 }
 
 function asShotTag(v: unknown): ShotTag | null {
-  return v === 'shot' || v === 'drive' || v === 'ko' ? v : null;
+  if (v === 'ko') return 'drive'; // KO tags are no longer used: a miss by KO is a missed drive
+  return v === 'shot' || v === 'drive' ? v : null;
 }
 
 /** The converter: an event's type and tag in today's model. */
@@ -51,7 +53,7 @@ export function toTagged(e: TaggableLike): { type: string; specificEventType: Ev
   const t = (e.type || '').toLowerCase();
   const raw = e.specificEventType;
   if (t === 'attempt') return { type: 'shot', specificEventType: 'drive' };
-  if (t === 'miss_ko') return { type: 'shot', specificEventType: 'ko' };
+  if (t === 'miss_ko') return { type: 'shot', specificEventType: 'drive' };
   // An untagged miss stays untagged (never guess); it used to read as 'shot', which showed a
   // Shot pill in the game UI while the stats counted it as untagged.
   if (t === 'shot') return { type: 'shot', specificEventType: asShotTag(raw) };
@@ -80,7 +82,8 @@ export function isShotEvent(e: TaggableLike): boolean {
 export function missBucket(e: TaggableLike): 'shot' | 'attempt' | 'miss_ko' | null {
   const { type, specificEventType } = toTagged(e);
   if (type !== 'shot') return null;
-  return specificEventType === 'drive' ? 'attempt' : specificEventType === 'ko' ? 'miss_ko' : 'shot';
+  // Never 'miss_ko' any more (KO reads as Drive), so the stats' missKo counters stay at 0.
+  return specificEventType === 'drive' ? 'attempt' : 'shot';
 }
 
 /**
@@ -105,21 +108,19 @@ export const TAG_COLORS: Record<EventTag, string> = {
   shot: 'bg-orange-500',
   dunk: 'bg-sky-600',
   drive: 'bg-violet-500',
-  ko: 'bg-fuchsia-600',
 };
 
 export interface ShotTypeSplit {
   shotGoals: number;    // goals tagged Shot
   shotMisses: number;   // misses tagged Shot
   dunkGoals: number;    // goals tagged Dunk
-  driveMisses: number;  // misses tagged Drive
-  koMisses: number;     // misses tagged KO
+  driveMisses: number;  // misses tagged Drive (stored KO tags and legacy miss_ko included)
   untaggedGoals: number;
   untaggedMisses: number;
 }
 
 export function emptySplit(): ShotTypeSplit {
-  return { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, koMisses: 0, untaggedGoals: 0, untaggedMisses: 0 };
+  return { shotGoals: 0, shotMisses: 0, dunkGoals: 0, driveMisses: 0, untaggedGoals: 0, untaggedMisses: 0 };
 }
 
 /** Adds one event to a split. Events other than goals and misses are ignored. */
@@ -131,7 +132,6 @@ export function addToSplit(split: ShotTypeSplit, e: TaggableLike): void {
     else split.untaggedGoals++;
   } else if (type === 'shot') {
     if (tag === 'drive') split.driveMisses++;
-    else if (tag === 'ko') split.koMisses++;
     else if (tag === 'shot') split.shotMisses++;
     else split.untaggedMisses++;
   }

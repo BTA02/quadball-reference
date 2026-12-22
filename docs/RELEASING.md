@@ -67,23 +67,12 @@ confirmed from the shipped bundle rather than taken on trust.
 
 ## Release-time settings
 
-Two things are decided at deploy time rather than in code:
-
-- **`LEADERS_ONLY`** (repository variable, Settings → Secrets and variables →
-  Actions → Variables). Set to `true` to ship the [Leaders Only](../src/lib/leadersOnly.ts)
-  stats mode, anything else (or unset) to ship the full leaderboards. Deploy has a
-  one-off `leaders_only` input for trying it on a single deploy without changing
-  the variable; leave it blank and the variable wins.
 - **`FIREBASE_SERVICE_ACCOUNT`** (repository secret). The Firebase Hosting deploy
   credentials. Deploy is the only workflow that reads it.
 
-Changing the variable does not change what is live — a variable only takes effect
-on the next build, so redeploy the current tag (Actions → Deploy, `ref` =
-`deployed-production` or the live version tag) to apply it.
-
-To see the Leaders Only view on a build that shipped without it — or as a
-moderator, who is otherwise exempt — append `?leaders=on` to any page. The
-parameter only turns the mode on, never off.
+[Leaders Only](../src/lib/leadersOnly.ts) is no longer a deploy-time setting: it's
+always on for signed-out visitors. The old `LEADERS_ONLY` repository variable is
+unused and can be deleted.
 
 ## The `production` environment
 

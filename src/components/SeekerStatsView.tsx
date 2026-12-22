@@ -19,7 +19,7 @@ import {
   StatsPaginationFooter 
 } from './ui/StatsTable';
 import LeadersOnlyVeil from './ui/LeadersOnlyVeil';
-import { leadersSlice, resolveSortDir, bestFirstDir } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM } from '../lib/leadersOnly';
 
 function formatMinutes(min: number): string {
   if (min <= 0) return '—';
@@ -68,14 +68,16 @@ export default function SeekerStatsView({
 }: SeekerStatsViewProps) {
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('catches');
-  const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('catches') : 'desc');
+  const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('catches', leadersOnly));
   const perPage = 25;
 
   useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
+    const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
+    if (!dir) return; // Locked sort: this column has no best-first direction.
     setSortKey(key);
-    setSortDir(resolveSortDir(key, sortKey, sortDir, leadersOnly));
+    setSortDir(dir);
   };
 
   const filteredSeasons = useMemo(() => {
@@ -178,7 +180,7 @@ export default function SeekerStatsView({
             <tbody>
               {paged.length === 0 ? (
                 <tr><td colSpan={11} className="py-8 text-center text-gray-400 text-xs">
-                  {leadersOnly && search ? 'No seekers among the leaders match that search' : 'No seeker stats found'}
+                  {leadersOnly && LEADERS_TRIM && search ? 'No seekers among the leaders match that search' : 'No seeker stats found'}
                 </td></tr>
               ) : paged.map((row) => {
                 const rank = rankMap.get(row.playerId) ?? '-';

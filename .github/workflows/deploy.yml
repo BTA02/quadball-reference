@@ -11,23 +11,12 @@ on:
         description: Tag, branch or SHA to build and deploy.
         required: true
         type: string
-      leaders_only:
-        description: Override the LEADERS_ONLY repository variable for this deploy ('true'/'false', blank to use the variable).
-        required: false
-        type: string
-        default: ''
   workflow_dispatch:
     inputs:
       ref:
         description: 'Tag, branch or SHA to deploy. Use an earlier vX.Y.Z to roll back.'
         required: true
         type: string
-      leaders_only:
-        description: Leaders Only stats mode for this deploy.
-        required: false
-        type: choice
-        default: ''
-        options: ['', 'true', 'false']
 
 # Production deploys queue rather than cancel — an interrupted deploy would leave
 # it ambiguous which build is actually live.
@@ -67,7 +56,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -78,9 +67,6 @@ jobs:
 
       - name: Build
         env:
-          # Blank input falls through to the repository variable, so a routine
-          # release or rollback never silently flips the mode.
-          VITE_LEADERS_ONLY: ${{ inputs.leaders_only != '' && inputs.leaders_only || vars.LEADERS_ONLY }}
           VITE_APP_VERSION: ${{ inputs.ref }}
           VITE_APP_COMMIT: ${{ steps.build_info.outputs.short_sha }}
         run: npm run build
