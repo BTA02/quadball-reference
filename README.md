@@ -52,7 +52,7 @@ Hosting; rollbacks redeploy an earlier tag through the same path. See
 ## Leaders Only
 
 The public Stats view for anyone who isn't signed in. Player tables leave out the
-negative columns (misses, turnovers, off-pitch and relative +/-) and the Quadball
+negative columns (misses, turnovers, shooting %, off-pitch and relative +/-) and the Quadball
 Advanced tab is hidden; sorting, filters and search work as normal. Signing in (any
 Google account) shows everything. The page shows no sign of the mode. Implementation
 and rationale live in [`src/lib/leadersOnly.ts`](src/lib/leadersOnly.ts).

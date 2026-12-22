@@ -559,7 +559,7 @@ export default function QuadballStatsView({
         itemCount={data.length}
         itemName={tab === 'team' ? 'teams' : 'players'}
         legend={leadersOnly
-          ? 'G = goals • A = assists • S% = scoring %'
+          ? 'G = goals • A = assists'
           : 'Ms = misses tagged Shot • Md = misses tagged Drive • Mko = misses tagged KO • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %'}
         page={page}
         totalPages={totalPages}

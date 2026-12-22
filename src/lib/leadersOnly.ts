@@ -35,13 +35,14 @@ export const LEADERS_TRIM = false;
 export const LEADERS_LOCK_SORT = false;
 
 /**
- * Player columns a signed-out visitor never sees: misses, turnovers, and the
+ * Player columns a signed-out visitor never sees: misses, turnovers, shooting %, and the
  * off-pitch / relative plus-minus ratios. Team tables keep every column. The
  * Quadball Advanced tab is hidden outright in the views.
  */
 export const LEADERS_HIDDEN_COLUMNS: ReadonlySet<string> = new Set([
   // Box Score
   'missTotal', 'shotMisses', 'attempts', 'missKo', 'turnovers',
+  'shotPct', 'shotPctShot', 'shotPctDunk', // S%, Ss%, Sd%
   // Rate Score
   'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer25Possessions',
   // Plus/Minus (Quadball) and Pairs/Solo (Dodgeball)
