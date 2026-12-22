@@ -1,15 +1,13 @@
 /**
- * Leaders Only — the stripped-down stats view for anyone who isn't signed in.
+ * Leaders Only — the public (signed-out) Stats view.
  *
- * Quadball is a casual sport, and a public leaderboard shouldn't double as a list
- * of everyone's bad numbers. A signed-out visitor gets player tables without the
- * negative columns (misses, turnovers, off-pitch and relative +/-), no Quadball
- * Advanced tab, every sortable column locked to its "best first" direction, and no
- * filters. Trimming to the top slice of the field is built but parked
- * (LEADERS_TRIM). Seeing everything takes a Google sign-in.
- *
- * For now (2026-12) the page carries no sign of the mode: no badge, no Info page
- * section, no "sign in for filters" prompt. It's simply the public view.
+ * Quadball is a casual sport, and a public stats page shouldn't double as a list
+ * of everyone's bad numbers. For now (2026-12) a signed-out visitor gets the normal
+ * Stats page (sorting both ways, filters, search) with the negative player columns
+ * left out (LEADERS_HIDDEN_COLUMNS) and no Quadball Advanced tab. The page carries
+ * no sign of the mode. Two stricter pieces are built but parked: trimming to the
+ * top slice of the field (LEADERS_TRIM) and locking sorts to best-first
+ * (LEADERS_LOCK_SORT). Seeing everything takes a Google sign-in.
  *
  * Whether it's on is decided in App.tsx from the viewer's role: on for a signed-out
  * visitor (effectiveRole 'user'), off for anyone signed in. An admin can check the
@@ -28,6 +26,13 @@ type SortDir = 'asc' | 'desc';
  * frosted veil back; nothing else needs to change.
  */
 export const LEADERS_TRIM = false;
+
+/**
+ * Whether Leaders Only pins every sortable column to its best-first direction.
+ * Parked for now (2026-12): with the negative columns hidden, sorting works both
+ * ways as usual. Flip this to bring the lock back.
+ */
+export const LEADERS_LOCK_SORT = false;
 
 /**
  * Player columns a signed-out visitor never sees: misses, turnovers, and the
@@ -145,9 +150,14 @@ export function resolveSortDir(
   currentDir: SortDir,
   leadersOnly: boolean
 ): SortDir | null {
-  if (leadersOnly) return lockedSortDir(nextKey);
+  if (leadersOnly && LEADERS_LOCK_SORT) return lockedSortDir(nextKey);
   if (nextKey === currentKey) return currentDir === 'asc' ? 'desc' : 'asc';
   return 'desc';
+}
+
+/** The direction a fresh sort on `sortKey` starts in. */
+export function seedSortDir(sortKey: string, leadersOnly: boolean): SortDir {
+  return leadersOnly && LEADERS_LOCK_SORT ? bestFirstDir(sortKey) : 'desc';
 }
 
 /** How many rows of a ranked field of `total` stay visible. */

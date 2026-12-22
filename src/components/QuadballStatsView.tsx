@@ -28,7 +28,7 @@ import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
   collapsedSortKey, BoxScoreExpandButton,
 } from './ui/BoxScore';
-import { leadersSlice, resolveSortDir, bestFirstDir, leadersHidesColumn } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM, leadersHidesColumn } from '../lib/leadersOnly';
 
 // Tighter, grouped spacing for the Ms / Md / Mko trio on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
 const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
@@ -78,7 +78,7 @@ export default function QuadballStatsView({
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('points');
-  const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('points') : 'desc');
+  const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('points', leadersOnly));
   const [showHelp, setShowHelp] = useState(false);
   const perPage = 25;
 
@@ -98,7 +98,7 @@ export default function QuadballStatsView({
 
   const handleSort = (key: string) => {
     const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
-    if (!dir) return; // Leaders Only: this column has no best-first direction.
+    if (!dir) return; // Locked sort: this column has no best-first direction.
     setSortKey(key);
     setSortDir(dir);
   };
@@ -107,7 +107,7 @@ export default function QuadballStatsView({
   // column's good direction, not a blanket descending.
   const resetSortTo = (key: string) => {
     setSortKey(key);
-    setSortDir(leadersOnly ? bestFirstDir(key) : 'desc');
+    setSortDir(seedSortDir(key, leadersOnly));
   };
 
   const filteredSeasons = useMemo(() => {
@@ -449,7 +449,7 @@ export default function QuadballStatsView({
             <tbody>
               {paged.length === 0 ? (
                 <tr><td colSpan={24} className="py-8 text-center text-slate-500 text-xs">
-                  {leadersOnly && search ? 'No players among the leaders match that search' : 'No stats found'}
+                  {leadersOnly && LEADERS_TRIM && search ? 'No players among the leaders match that search' : 'No stats found'}
                 </td></tr>
               ) : paged.map((row: any) => {
                 const rank = rankMap.get(tab === 'team' ? row.teamId : row.playerId) ?? '-';
