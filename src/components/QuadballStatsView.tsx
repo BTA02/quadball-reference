@@ -28,7 +28,7 @@ import {
   BoxScoreHeader, BoxScoreHelpList, visibleBoxScoreColumns, groupClass, boxScoreValue,
   collapsedSortKey, BoxScoreExpandButton,
 } from './ui/BoxScore';
-import { leadersSlice, resolveSortDir, bestFirstDir, leadersHidesColumn } from '../lib/leadersOnly';
+import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM, leadersHidesColumn } from '../lib/leadersOnly';
 
 // Tighter, grouped spacing for the Ms / Md / Mko trio on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
 const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
@@ -78,7 +78,7 @@ export default function QuadballStatsView({
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState('points');
-  const [sortDir, setSortDir] = useState<SortDir>(() => leadersOnly ? bestFirstDir('points') : 'desc');
+  const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('points', leadersOnly));
   const [showHelp, setShowHelp] = useState(false);
   const perPage = 25;
 
@@ -98,7 +98,7 @@ export default function QuadballStatsView({
 
   const handleSort = (key: string) => {
     const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
-    if (!dir) return; // Leaders Only: this column has no best-first direction.
+    if (!dir) return; // Locked sort: this column has no best-first direction.
     setSortKey(key);
     setSortDir(dir);
   };
@@ -107,7 +107,7 @@ export default function QuadballStatsView({
   // column's good direction, not a blanket descending.
   const resetSortTo = (key: string) => {
     setSortKey(key);
-    setSortDir(leadersOnly ? bestFirstDir(key) : 'desc');
+    setSortDir(seedSortDir(key, leadersOnly));
   };
 
   const filteredSeasons = useMemo(() => {
@@ -357,7 +357,6 @@ export default function QuadballStatsView({
               <li><strong>A</strong> — Total Assists recorded by the team.</li>
               <li><strong>Ms</strong> — Misses, Shot. Thrown shots that did not score.</li>
               <li><strong>Md</strong> — Misses, Drive. Drives that did not score.</li>
-              <li><strong>Mko</strong> — Misses, KO. Knocked out before releasing the quadball on a shot or drive.</li>
               <li><strong>M</strong> — Misses. Every missed chance, tagged or not.</li>
               <li><strong>TO</strong> — Turnovers.</li>
               <li><strong>G/G</strong> — Goals per Game.</li>
@@ -432,8 +431,7 @@ export default function QuadballStatsView({
                   <HeaderCell label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals" />
                   <HeaderCell label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Assists" />
                   <HeaderCell label="Ms" sortKey="shotMisses" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Shot" className={MISS_GROUP_START} />
-                  <HeaderCell label="Md" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Drive" className={MISS_GROUP_MID} />
-                  <HeaderCell label="Mko" sortKey="missKo" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged KO" className={MISS_GROUP_END} />
+                  <HeaderCell label="Md" sortKey="attempts" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses tagged Drive" className={MISS_GROUP_END} />
                   <HeaderCell label="M" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Misses" />
                   <HeaderCell label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Turnovers" />
                   <HeaderCell label="G/G" sortKey="goalsPerGame" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Goals per Game" />
@@ -449,7 +447,7 @@ export default function QuadballStatsView({
             <tbody>
               {paged.length === 0 ? (
                 <tr><td colSpan={24} className="py-8 text-center text-slate-500 text-xs">
-                  {leadersOnly && search ? 'No players among the leaders match that search' : 'No stats found'}
+                  {leadersOnly && LEADERS_TRIM && search ? 'No players among the leaders match that search' : 'No stats found'}
                 </td></tr>
               ) : paged.map((row: any) => {
                 const rank = rankMap.get(tab === 'team' ? row.teamId : row.playerId) ?? '-';
@@ -534,8 +532,7 @@ export default function QuadballStatsView({
                       <DataCell prop="goals" bold />
                       <DataCell prop="assists" bold />
                       <DataCell prop="shotMisses" group="start" />
-                      <DataCell prop="attempts" group="mid" />
-                      <DataCell prop="missKo" group="end" />
+                      <DataCell prop="attempts" group="end" />
                       <DataCell prop="missTotal" />
                       <DataCell prop="turnovers" />
                       <DataCell prop="goalsPerGame" />
@@ -562,7 +559,7 @@ export default function QuadballStatsView({
         itemCount={data.length}
         itemName={tab === 'team' ? 'teams' : 'players'}
         legend={leadersOnly
-          ? 'G = goals • A = assists • S% = scoring %'
+          ? 'G = goals • A = assists'
           : 'Ms = misses tagged Shot • Md = misses tagged Drive • Mko = misses tagged KO • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %'}
         page={page}
         totalPages={totalPages}
