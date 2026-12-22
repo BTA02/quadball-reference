@@ -263,10 +263,12 @@ async function draftGoal(page) {
   await page.evaluate(() => [...document.querySelectorAll('[data-tour="record-actions"] button')]
     .find(b => b.textContent.trim().toLowerCase() === 'goal').click());
   await wait(800);
-  const select = '[data-tour="draft-queue"] select[data-side="player"]';
-  const scorer = await page.$eval(select, el => [...el.options].find(o => /^\[C\]/.test(o.textContent.trim()))?.value);
-  if (!scorer) throw new Error('No on-pitch player to credit the goal to. Are the rosters loaded?');
-  await page.select(select, scorer);
+  // The queue's player picker is a custom list: open it, then pick the first on-pitch chaser.
+  await page.click('[data-tour="draft-queue"] [data-side="player"] button');
+  await wait(300);
+  const chaser = await page.$('[data-tour="draft-queue"] [data-side="player"] [data-position="chaser"]');
+  if (!chaser) throw new Error('No on-pitch player to credit the goal to. Are the rosters loaded?');
+  await chaser.click();
   await wait(600);
 }
 

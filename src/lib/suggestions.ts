@@ -110,7 +110,7 @@ export function applyPatch(event: GameEvent, patch: SuggestablePatch): GameEvent
 }
 
 export const TYPE_LABELS: Partial<Record<EventType, string>> = {
-  goal: 'Goal', assist: 'Assist', shot: 'Miss', attempt: 'Miss · Drive (old)', miss_ko: 'Miss · KO (old)',
+  goal: 'Goal', assist: 'Assist', shot: 'Miss', attempt: 'Miss · Drive (old)', miss_ko: 'Miss · Drive (old KO)',
   foul: 'Foul', card: 'Card', sub_in: 'Sub In', sub_out: 'Sub Out',
   control_change: 'Control Change', turnover: 'Turnover', flag_released: 'Flag Released',
   flag_catch: 'Flag Catch', control_start: 'Control Start', quadball_start: 'Quadball Start',

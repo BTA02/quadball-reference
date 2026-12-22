@@ -30,7 +30,7 @@ import {
 } from './ui/BoxScore';
 import { leadersSlice, resolveSortDir, seedSortDir, LEADERS_TRIM, leadersHidesColumn } from '../lib/leadersOnly';
 
-// Tighter, grouped spacing for the Ms / Md / Mko trio on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
+// Tighter, grouped spacing for the Ms / Md pair on the Team tab (the Box Score tabs get theirs from ui/BoxScore)
 const MISS_GROUP_START = 'pl-2 pr-1 border-l border-gray-200';
 const MISS_GROUP_MID = 'px-1';
 const MISS_GROUP_END = 'pr-2 pl-1 border-r border-gray-200';
@@ -344,8 +344,8 @@ export default function QuadballStatsView({
               <li><strong>DRTG</strong> — Defensive Rating. Points conceded per 25 defensive possessions while on the field.</li>
               <li><strong>NET</strong> — Net Rating. ORTG minus DRTG. Positive values indicate outscoring opponents.</li>
               <li><strong>RAPM</strong> — Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact by controlling for teammates and opponents on the field simultaneously.</li>
-              <li><strong>EPR</strong> — Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot, attempt, or KO taken during that possession.</li>
-              <li><strong>fEPR</strong> — Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot, attempt, or KO.</li>
+              <li><strong>EPR</strong> — Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot or drive taken during that possession.</li>
+              <li><strong>fEPR</strong> — Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot or drive.</li>
               <li><strong>USG%</strong> — Usage Rate. Estimates the percentage of team possessions a player is directly involved in (Goals + Assists + Shots + Turnovers ÷ Team Possessions while on field).</li>
               <li><strong>GmSc</strong> — Game Score. A composite single-number rating of overall productivity based on counting stats.</li>
             </ul>
@@ -560,7 +560,7 @@ export default function QuadballStatsView({
         itemName={tab === 'team' ? 'teams' : 'players'}
         legend={leadersOnly
           ? 'G = goals • A = assists'
-          : 'Ms = misses tagged Shot • Md = misses tagged Drive • Mko = misses tagged KO • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %'}
+          : 'Ms = misses tagged Shot • Md = misses tagged Drive • M = all misses, tagged or not • G = goals • A = assists • TO = turnovers • S% = scoring %'}
         page={page}
         totalPages={totalPages}
         setPage={setPage}

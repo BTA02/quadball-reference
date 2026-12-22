@@ -61,7 +61,7 @@ export default function GameBoxScoreView({
 
     // Tag split per player, straight from this game's events (legacy attempts read as missed
     // drives), see lib/eventTags.ts. Dunk goals and missed drives are kept apart. Untagged goals,
-    // untagged misses and KO shots count in neither column.
+    // and untagged misses count in neither column; old KO misses read as missed drives.
     const splits = new Map<string, ShotTypeSplit>();
     for (const e of gEvents) {
       if (!e.playerId) continue;

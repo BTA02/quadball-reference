@@ -90,7 +90,7 @@ export type StatPolarity = 'higher' | 'lower' | 'neutral';
  */
 const LOWER_IS_BETTER = new Set([
   'minus', 'offMinus',
-  'turnovers', 'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer20', 'turnoversPer25Possessions',
+  'turnovers', 'turnoverValue', 'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer20', 'turnoversPer25Possessions',
   'missKo', 'missTotal', 'missesPerTwenty',
   'fouls', 'foulsPer20',
   'dRtg', 'iDRTG',
