@@ -9,6 +9,8 @@ import Papa from 'papaparse';
 import {
   Play,
   Pause,
+  ClipboardPen,
+  Clapperboard,
   Plus,
   Trophy,
   User,
@@ -88,6 +90,7 @@ import {
   runTransaction
 } from 'firebase/firestore';
 import { auth, db, signIn, logOut, ensureAnonymousSession, handleFirestoreError, OperationType } from './lib/firebase';
+import FilmReviewView, { type FilmVideoOption } from './components/film/FilmReviewView';
 import { userLabel } from './lib/userLabel';
 import { cn } from './lib/utils';
 import { SectionCard, AddPanel, RowShell, Field, fieldClass, EmptyRow } from './components/manage/ManageKit';
@@ -5563,9 +5566,9 @@ const WATCH_PANEL_WIDTH: Record<WatchPanelKey, number> = {
   momentum: 340,
 };
 
-type RouteView = 'tracker' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
+type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
 
-const SIMPLE_ROUTES = ['tracker', 'video', 'manage', 'review', 'info', 'lists'];
+const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'review', 'info', 'lists'];
 
 // Parses a location hash into the routing/filter state it represents.
 //
@@ -8625,9 +8628,10 @@ export default function App() {
     hasAutoSeekedRef.current = false;
   }, [currentVideo?.id]);
 
-  // Auto-seek to first event or pending seek time
+  // Auto-seek to first event or pending seek time. Not for the Watch page's local file: it opens
+  // where the coach left it, and its clip already starts at the game.
   useEffect(() => {
-    if (!player) return;
+    if (!player || player.__film) return;
     if (pendingSeekTimeRef.current !== null) {
       try {
         player.seekTo(pendingSeekTimeRef.current, true);
@@ -8693,7 +8697,8 @@ export default function App() {
     </div>
   );
 
-  const renderWatchScoreboard = () =>
+  // compact: the Watch page's version, just the heart of it (teams, score, clock, target).
+  const renderWatchScoreboard = (compact = false) =>
                       (() => {
                         if (!currentGame) return null;
                         const pastEvents = activeTrackingEvents.filter(e => e.videoTime <= currentTime);
@@ -8710,7 +8715,7 @@ export default function App() {
                         return (
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
                             {/* Toolbar: every scoreboard button sits on the left, in this order. */}
-                            <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
+                            {!compact && <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
                               <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
                                 <ChevronLeft className="w-5 h-5" />
                               </button>
@@ -8733,7 +8738,7 @@ export default function App() {
                               >
                                 <ArrowRightLeft className="w-5 h-5" />
                               </button>
-                            </div>
+                            </div>}
 
                             {/* Left team (home unless sides are swapped) */}
                             {(() => {
@@ -10224,6 +10229,46 @@ export default function App() {
     </div>
   );
 
+  // --- Watch (film review) page ----------------------------------------------------
+  // A downloaded file names its game, so the Watch page hands App a player adapter over the local
+  // video. With it, currentVideo/player drive the Events panel and scoreboard exactly as on Track.
+  const handleFilmPlayerLink = useCallback((link: { videoDocId: string; player: any } | null) => {
+    if (!link) {
+      setPlayer((prev: any) => (prev?.__film ? null : prev));
+      return;
+    }
+    const vid = statsVideos.find(v => v.id === link.videoDocId);
+    if (vid) setCurrentVideo(prev => (prev?.id === vid.id ? prev : vid));
+    setPlayer(link.player);
+  }, [statsVideos]);
+
+  // Every game with a video, newest first.
+  const filmVideos: FilmVideoOption[] = useMemo(() => {
+    const gameById = new Map(statsGames.map(g => [g.id, g]));
+    const teamName = (id: string) => {
+      const t = statsTeams.find(tm => tm.id === id);
+      return t?.nickname || t?.name || id;
+    };
+    return statsVideos
+      .map(v => {
+        const g = gameById.get(v.gameId);
+        const s = g ? statsSeasons.find(sea => sea.id === g.seasonId) : undefined;
+        const tournament = g ? tournaments.find(t => t.id === (g.tournamentId || s?.tournamentId)) : undefined;
+        const sub = [tournament?.name, g?.tag, g?.date ? new Date(g.date + 'T12:00:00').toLocaleDateString() : null]
+          .filter(Boolean).join(' · ');
+        return {
+          id: v.id,
+          youtubeId: v.youtubeId,
+          gameId: v.gameId,
+          label: g ? `${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}` : (v.title || 'Untitled video'),
+          sub: sub || v.title,
+          date: g?.date || '',
+        };
+      })
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+      .map(({ date, ...rest }) => rest);
+  }, [statsVideos, statsGames, statsTeams, statsSeasons, tournaments]);
+
   const renderWatchPanelBody = (k: WatchPanelKey) => {
     if (k === 'live_events') return renderEventsBody();
     if (k === 'record') return renderRecordBody();
@@ -10253,7 +10298,7 @@ export default function App() {
   if (!isAuthReady) return <div className="min-h-screen bg-white flex items-center justify-center text-gray-900">Loading...</div>;
 
   return (
-    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", (view === 'tracker' && currentVideo) ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
+    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
       <Toaster position="top-right" richColors />
       {suggestFormState && (
         <SuggestEditForm
@@ -10280,7 +10325,7 @@ export default function App() {
         />
       )}
       {/* Header */}
-      <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", (view === 'tracker' && currentVideo) ? "shrink-0" : "sticky top-0")}>
+      <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "shrink-0" : "sticky top-0")}>
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
           <a href="#/home" className="flex items-center gap-3 min-w-0 rounded-lg">
             <img src="/quadball-logo.svg" alt="" className="w-10 h-10 object-contain drop-shadow-sm" />
@@ -10306,7 +10351,17 @@ export default function App() {
                 view === 'tracker' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
               )}
             >
-              <Play className="w-4 h-4" />
+              <ClipboardPen className="w-4 h-4" />
+              Track
+            </button>
+            <button
+              onClick={() => setView('watch')}
+              className={cn(
+                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
+                view === 'watch' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
+              )}
+            >
+              <Clapperboard className="w-4 h-4" />
               Watch
             </button>
             <button
@@ -10399,7 +10454,17 @@ export default function App() {
                     view === 'tracker' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
                   )}
                 >
-                  <Play className="w-4 h-4" />
+                  <ClipboardPen className="w-4 h-4" />
+                  Track
+                </button>
+                <button
+                  onClick={() => setView('watch')}
+                  className={cn(
+                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
+                    view === 'watch' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
+                  )}
+                >
+                  <Clapperboard className="w-4 h-4" />
                   Watch
                 </button>
                 <button
@@ -10470,8 +10535,17 @@ export default function App() {
         </div>
       </header>
 
-      <main className={cn("mx-auto w-full", (view === 'tracker' && currentVideo) ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
-        {view === 'info' ? (
+      <main className={cn("mx-auto w-full", ((view === 'tracker' && currentVideo) || view === 'watch') ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
+        {view === 'watch' ? (
+          <FilmReviewView
+            videos={filmVideos}
+            initialVideoId={currentVideo?.id}
+            uid={user && !user.isAnonymous ? user.uid : null}
+            onPlayerLink={handleFilmPlayerLink}
+            renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : null)}
+            renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
+          />
+        ) : view === 'info' ? (
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
             {user && (
@@ -10512,12 +10586,21 @@ export default function App() {
               </div>
             )}
             <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">How to Watch a Game</h2>
+              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">How to Track a Game</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>While watching a video, <strong>Events</strong> show the events that happen during the game. For spectators, that's where they can upvote and downvote events. For signed-in users, they will have a <strong>Record</strong> tab where they can (optionally) record the various game events that happen. Adding events to the proper timestamp of the video will ensure stats are calculated accurately.</p>
                 <p>Anyone can add any amount of events, and they will be accessible globally. It isn't important to get everything done, just that any event added is accurate.</p>
                 <p>The <strong>GameCast</strong> tab shows the various events in a more condensed format. The <strong>Players</strong> tab shows the players on each team. Each player's basic performance is shown under their name.</p>
                 <p>For authors, the Players tab also allows for a different way to add stats. Clicking on a name pops up a quick access to recording an event. Dragging and dropping allows for substitutions as well.</p>
+              </div>
+            </div>
+
+            <div className="mb-12">
+              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Reviewing Film</h2>
+              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
+                <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. The video plays from a file on your own computer, so rewinding, frame stepping and seeking are instant. Nothing is uploaded.</p>
+                <p>To get a game's video, pick it in the <strong>Film</strong> panel. It fills in the clip times from the game's recorded clock events and gives you a yt-dlp command to paste into a terminal. Then open the downloaded file.</p>
+                <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle and arrow tools for drawing on the picture. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
               </div>
             </div>
 
@@ -10558,7 +10641,7 @@ export default function App() {
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Add A Game</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>After signing in, authors can add videos from the Watch tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
+                <p>After signing in, authors can add videos from the Track tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
               </div>
             </div>
 
@@ -11062,7 +11145,7 @@ export default function App() {
 
               {/* Unified Video List */}
               <div className="xl:flex-1 w-full bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden p-6 flex flex-col">
-                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-3"><Play className="w-5 h-5 text-gray-400" /> Watch and Contribute</h3>
+                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-3"><ClipboardPen className="w-5 h-5 text-gray-400" /> Track and Contribute</h3>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 shrink-0 bg-gray-50/50 p-4 rounded-xl border border-gray-100">
                   <div>
