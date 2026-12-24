@@ -2,25 +2,26 @@ import type { TutorialStep } from './types';
 
 /**
  * ============================================================================
- *  THE CREATE (MODERATOR) TUTORIAL SCRIPT
+ *  THE MANAGE (MODERATOR) TUTORIAL SCRIPT
  * ============================================================================
  *
- * Runs the first time a moderator opens the Create tab. Same rules as the game
+ * Runs the first time a moderator opens the Manage tab. Same rules as the game
  * tracker script in `trackerSteps.tsx` — see `types.ts` for the full step
  * contract.
  *
  * ----------------------------------------------------------------------------
  *  AVAILABLE TARGETS
  * ----------------------------------------------------------------------------
- *   [data-tour="create-tabs"]          the rosters/teams/players/games/activity tab bar
- *   [data-tour="create-roster-select"] Select / Create Roster panel
- *   [data-tour="create-roster-list"]   Existing Rosters list + search
- *   [data-tour="create-quick-add"]     Quick Add Player box (needs a roster picked)
- *   [data-tour="create-team-list"]     Existing Teams list + search
- *   [data-tour="create-team-form"]     Create New Team form
- *   [data-tour="create-player-list"]   Existing Players list + search
- *   [data-tour="create-player-form"]   Add New Player form
- *   [data-tour="create-game-form"]     Add New Game form
+ *   [data-tour="create-tabs"]          the Manage section bar
+ *   [data-tour="create-roster-select"] Rosters' "Add roster" button
+ *   [data-tour="create-roster-list"]   Rosters list + search
+ *   [data-tour="create-quick-add"]     Add player to roster box (needs a roster picked)
+ *   [data-tour="create-team-list"]     Teams list + search
+ *   [data-tour="create-team-form"]     Teams' "Add team" button
+ *   [data-tour="create-player-list"]   Players list + search
+ *   [data-tour="create-player-form"]   Players' "Add player" button
+ *   [data-tour="create-game-list"]     Games list + search
+ *   [data-tour="create-game-form"]     Games' "Add game" button
  *
  * Use `target: 'body'` with `placement: 'center'` for a card with no anchor.
  *
@@ -39,8 +40,8 @@ export const CREATE_STEPS: TutorialStep[] = [
     body: (
       <>
         <p>
-          The Create tab is where the things everyone else picks from get made — teams, players,
-          rosters and games. Authors can only choose from what exists here.
+          The Manage tab is where the things everyone else picks from get made: games, teams,
+          rosters, tournaments and players. Authors can only choose from what exists here.
         </p>
         <p className="text-gray-500">
           Because this is shared scaffolding, a mistake here shows up in every game that uses it.
@@ -53,23 +54,20 @@ export const CREATE_STEPS: TutorialStep[] = [
     id: 'create-tabs',
     target: '[data-tour="create-tabs"]',
     placement: 'bottom',
-    title: 'Four things you can make',
+    title: 'Five sections, one way of working',
     body: (
       <>
         <p>
-          The first four are listed in the order you'll usually need them: a{' '}
-          <strong>team</strong> exists first, <strong>players</strong> exist independently of any
-          team, a <strong>roster</strong> ties players to a team for one season, and a{' '}
-          <strong>game</strong> attaches a video to two teams.
+          A <strong>game</strong> attaches a video to two <strong>teams</strong>; a{' '}
+          <strong>roster</strong> ties <strong>players</strong> to a team for one season; a{' '}
+          <strong>tournament</strong> groups games.
         </p>
         <p>
-          <strong>Leaderboard</strong> makes nothing — it just ranks who has contributed the most
-          stats, and how much of their work has held up to verification.
+          Every section works the same: search the list, <strong>+ Add</strong> at the top right,
+          and <strong>Edit</strong> on any row to change it.
         </p>
         <p className="text-gray-500">
-          Rosters is the tab you'll live in — the other three are mostly one-offs. To see which
-          games have picked up new stats lately, check <strong>Recent Events</strong> on the Info
-          tab.
+          Rosters is the section you'll live in; the others are mostly one-offs.
         </p>
       </>
     ),
@@ -77,7 +75,7 @@ export const CREATE_STEPS: TutorialStep[] = [
   {
     id: 'create-team-list',
     target: '[data-tour="create-team-list"]',
-    placement: 'right',
+    placement: 'auto',
     before: ctx => ctx.setCreateTab('teams'),
     title: 'Check whether the team already exists',
     body: (
@@ -91,20 +89,20 @@ export const CREATE_STEPS: TutorialStep[] = [
   {
     id: 'create-team-form',
     target: '[data-tour="create-team-form"]',
-    placement: 'left',
+    placement: 'bottom',
     before: ctx => ctx.setCreateTab('teams'),
     title: 'Adding one that is genuinely new',
     body: (
       <p>
-        Name, league and division. What you type here is what every author picks from forever
-        after, so spell it the way the league does.
+        <strong>Add team</strong> asks for a name, league and division. What you type is what every
+        author picks from forever after, so spell it the way the league does.
       </p>
     ),
   },
   {
     id: 'create-player-list',
     target: '[data-tour="create-player-list"]',
-    placement: 'right',
+    placement: 'auto',
     before: ctx => ctx.setCreateTab('players'),
     title: 'Search before you create',
     body: (
@@ -118,12 +116,12 @@ export const CREATE_STEPS: TutorialStep[] = [
   {
     id: 'create-player-form',
     target: '[data-tour="create-player-form"]',
-    placement: 'left',
+    placement: 'bottom',
     before: ctx => ctx.setCreateTab('players'),
     title: 'Adding someone new',
     body: (
       <p>
-        Legal or roster name in the first two fields — that's what official rosters will match
+        <strong>Add player</strong> takes the legal or roster name first; that's what official rosters will match
         against. <strong>Preferred first name</strong> and <strong>nickname</strong> are optional
         and are what actually gets shown around the site, so put the name people know them by
         there rather than bending the legal name.
@@ -133,14 +131,14 @@ export const CREATE_STEPS: TutorialStep[] = [
   {
     id: 'create-roster-select',
     target: '[data-tour="create-roster-select"]',
-    placement: 'right',
+    placement: 'bottom',
     before: ctx => ctx.setCreateTab('rosters'),
     title: 'A roster is a team plus a season',
     body: (
       <p>
-        Pick the team and the season and you're either opening the existing roster or starting a
-        new one. Keeping them per-season is what lets someone's history follow them as they move
-        between teams.
+        <strong>Add roster</strong> asks for the team and the season. If that roster already exists,
+        it opens instead. Keeping them per-season is what lets someone's history follow them as
+        they move between teams.
       </p>
     ),
   },
@@ -152,9 +150,8 @@ export const CREATE_STEPS: TutorialStep[] = [
     title: 'Or jump to one that exists',
     body: (
       <p>
-        Every roster already built, searchable by team or season — so "outlaws", "college" and
-        "2026" all narrow the list. Click one to open it for editing instead of rebuilding it from
-        the pickers above.
+        Every roster already built, searchable by team or season, so "outlaws", "college" and
+        "2026" all narrow the list. Click one to open it.
       </p>
     ),
   },
@@ -180,13 +177,14 @@ export const CREATE_STEPS: TutorialStep[] = [
   {
     id: 'create-game-form',
     target: '[data-tour="create-game-form"]',
-    placement: 'right',
+    placement: 'bottom',
     before: ctx => ctx.setCreateTab('games'),
     title: 'Adding a game',
     body: (
       <p>
-        Paste a YouTube URL and set the metadata. Once a game exists, any author can open it and
-        start recording events — this is the step that unblocks everyone else.
+        <strong>Add game</strong> takes a YouTube link and the two teams. Once a game exists, any
+        author can open it and start recording events; this is the step that unblocks everyone
+        else.
       </p>
     ),
   },
@@ -198,7 +196,7 @@ export const CREATE_STEPS: TutorialStep[] = [
     body: (
       <>
         <p>
-          Rough order for a new event: create any missing teams, build each roster for the season,
+          Rough order for a new event: add any missing teams, build each roster for the season,
           then add the games. After that it's authors' work.
         </p>
         <p className="text-gray-500">

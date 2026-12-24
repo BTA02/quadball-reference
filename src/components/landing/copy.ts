@@ -94,3 +94,31 @@ export const CLOSING = {
   body: 'Sign in with Google to start tagging. Reading the stats never needs an account.',
   button: 'Sign in with Google',
 };
+
+/**
+ * Real moments from one USQ game, played from YouTube itself (an embed, never a copy of the
+ * footage). Heat vs Boom Train, Space City Game 1: the same small-tournament USQ game the
+ * Watch previews use. Times are the events' video times in that game's stats; each clip starts
+ * a little before the event and stops just after. No player names: the stats are the point.
+ */
+export interface Clip {
+  youtubeId: string;
+  /** The event's video time, in seconds. */
+  at: number;
+  /** Seconds of lead-in before the event, and run-out after it. */
+  before: number;
+  after: number;
+  title: string;
+  body: string;
+}
+
+export const CLIPS = {
+  title: 'Every stat has a moment on the tape',
+  body: 'These are three of the events behind the numbers, played straight from the game video. Pick one and it starts a few seconds before the play.',
+  game: 'Texas Hill Country Heat vs Boom Train · Space City, Game 1 · USQ',
+  clips: [
+    { youtubeId: '3yNE_TuWfwI', at: 295, before: 12, after: 6, title: 'Goal', body: 'Heat’s first goal of the game, tagged to the second it went through the hoop.' },
+    { youtubeId: '3yNE_TuWfwI', at: 817, before: 10, after: 28, title: 'Two goals in 23 seconds', body: 'A Heat run. Both goals count in the scorers’ lines and the momentum chart.' },
+    { youtubeId: '3yNE_TuWfwI', at: 2227, before: 15, after: 8, title: 'Flag catch', body: 'Boom Train’s seeker ends the flag runner’s day. 35 points, and the catch time on the Flag table.' },
+  ] as Clip[],
+};
