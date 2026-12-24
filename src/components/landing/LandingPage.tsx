@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { setSignedInHint } from '../../lib/landingRoute';
 import PreviewDeck, { ShotImage } from './PreviewDeck';
-import { CLOSING, HERO, RECORD, STATS, WATCH } from './copy';
+import ClipStrip from './ClipStrip';
+import { CLIPS, CLOSING, HERO, RECORD, STATS, WATCH } from './copy';
 import facts from './facts.json';
 
 function SectionHeading({ title, body }: { title: string; body: string }) {
@@ -80,6 +81,11 @@ export default function LandingPage() {
         <section className="mx-auto max-w-6xl px-5 pt-10 pb-14 sm:px-8 md:pb-20">
           <h2 className="sr-only">{WATCH.title}</h2>
           <PreviewDeck label="Track page layouts" shots={WATCH.shots} layout="below" />
+        </section>
+
+        <section className="mx-auto max-w-6xl px-5 pb-14 sm:px-8 md:pb-20">
+          <SectionHeading title={CLIPS.title} body={CLIPS.body} />
+          <ClipStrip clips={CLIPS.clips} game={CLIPS.game} />
         </section>
 
         <section className="border-y border-gray-200 bg-gray-50">

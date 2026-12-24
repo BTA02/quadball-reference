@@ -1,3 +1,4 @@
+import type { ManageSection } from '../permissions';
 import type { ReactNode } from 'react';
 
 /**
@@ -32,9 +33,9 @@ export interface TutorialContext {
   canRecord: boolean;
 
   // --- Create (moderator tools) ---
-  /** Switch the Create screen's sub-tab before a step is shown. */
-  setCreateTab: (tab: 'rosters' | 'teams' | 'players' | 'games' | 'activity') => void;
-  /** True when the user can reach the Create tab (moderator or trusted). */
+  /** Switch the Manage screen's section before a step is shown. */
+  setCreateTab: (tab: ManageSection) => void;
+  /** True when the user can reach the Manage tab (moderator or trusted). */
   canCreate: boolean;
 
   // --- Everywhere ---

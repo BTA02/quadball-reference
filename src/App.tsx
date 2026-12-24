@@ -61,6 +61,7 @@ import {
   Merge,
   Layers,
   PanelRightOpen,
+  Settings,
   ArrowRightLeft
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
@@ -92,6 +93,8 @@ import { auth, db, signIn, logOut, ensureAnonymousSession, handleFirestoreError,
 import FilmReviewView, { type FilmVideoOption } from './components/film/FilmReviewView';
 import { userLabel } from './lib/userLabel';
 import { cn } from './lib/utils';
+import { SectionCard, AddPanel, RowShell, Field, fieldClass, EmptyRow } from './components/manage/ManageKit';
+import { type UserRole, type ManageSection, type ManageAction, MANAGE_SECTIONS, DEFAULT_MANAGE_SECTION, visibleSections, canOpenSection, can, requiredRole } from './lib/permissions';
 import { findPreviousRoster } from './lib/rosterCopy';
 import {
   TEAM_COMPLETION_LABELS,
@@ -267,7 +270,6 @@ interface RosterPlayer {
 
 // Four tiers, in ascending order of power. Only 'moderator' needs a stored list — the rest
 // fall out of the auth state. See docs/suggested-edits-design.md §5.
-type UserRole = 'user' | 'author' | 'moderator' | 'admin';
 
 export interface GameEvent {
   id: string;
@@ -935,8 +937,8 @@ interface ManagementViewProps {
   onAddLeague: (name: string, divisions?: string[]) => Promise<string | void | null>;
   onEditLeague: (id: string, newName: string, newDivisions?: string[]) => Promise<void>;
   onDeleteLeague: (id: string) => void;
-  onAddTournament: (name: string, leagueId?: string, division?: string, year?: string, startDate?: string, endDate?: string, location?: string) => Promise<string | void | null>;
-  onEditTournament: (id: string, name: string, leagueId?: string, division?: string, year?: string, startDate?: string, endDate?: string, location?: string) => Promise<void>;
+  onAddTournament: (name: string, seasonId: string, startDate?: string, endDate?: string, location?: string) => Promise<string | void | null>;
+  onEditTournament: (id: string, name: string, seasonId: string, startDate?: string, endDate?: string, location?: string) => Promise<void>;
   onDeleteTournament: (id: string) => void;
   onAddTeam: (name: string, leagueId?: string, division?: string) => Promise<string | void | null>;
   onAddSeason: (name: string, leagueId: string, division: string | undefined, year: string, description: string) => Promise<string | void | null>;
@@ -966,18 +968,37 @@ interface ManagementViewProps {
   onRemoveRole?: (uid: string) => Promise<void>;
   onRefreshData?: () => void;
   moderatorUids?: string[];
-  activeTab?: 'leagues' | 'tournaments' | 'search' | 'teams' | 'seasons' | 'players' | 'rosters' | 'games' | 'videos' | 'roles' | 'events' | 'import' | 'merge';
-  setActiveTab?: (tab: 'leagues' | 'tournaments' | 'search' | 'teams' | 'seasons' | 'players' | 'rosters' | 'games' | 'videos' | 'roles' | 'events' | 'import' | 'merge') => void;
+  /** The viewer's role. Decides which sections and controls render (see lib/permissions). */
+  role: UserRole;
+  /** The handlers re-check the role themselves; this is only for the inline-row writes. */
+  guard: (action: ManageAction) => boolean;
+  activeTab: ManageSection;
+  setActiveTab: (tab: ManageSection) => void;
+  // Games: the add form (a YouTube link plus metadata) lives in App's state.
+  searchQuery: string;
+  setSearchQuery: (q: string) => void;
+  newVideoData: any;
+  setNewVideoData: (d: any) => void;
+  onAddGame: (e: React.FormEvent) => void;
+  isAddingGame: boolean;
+  // Activity: recent games and the contributor leaderboard.
+  events: any[];
+  onOpenGame: (gameId: string) => void;
 }
 
-function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, onDeleteGame, onRefreshData, isAdmin }: {
+function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, onDeleteGame, onRefreshData, isAdmin, canEdit = true, canDelete = false, onBeforeWrite }: {
   game: any; seasons: any[]; teams: any[]; videos: any[]; leagues?: any[]; tournaments?: any[];
   onDeleteGame: (id: string, tag?: string | null) => void;
   onRefreshData?: () => void;
   isAdmin?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  /** Permission check, run again at save time (see lib/permissions). */
+  onBeforeWrite?: () => boolean;
 }) {
   const matchedVideo = videos.find((v: any) => v.gameId === g.id);
-  const [seasonId, setSeasonId] = useState(g.seasonId);
+  const [editing, setEditing] = useState(false);
+  const [seasonId, setSeasonId] = useState(g.seasonId || '');
   const [homeTeamId, setHomeTeamId] = useState(g.homeTeamId);
   const [awayTeamId, setAwayTeamId] = useState(g.awayTeamId);
   const [leagueId, setLeagueId] = useState(g.leagueId || '');
@@ -986,6 +1007,12 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
   const [tag, setTag] = useState(g.tag || '');
   const [date, setDate] = useState(g.date || '');
   const [saving, setSaving] = useState(false);
+
+  const reset = () => {
+    setSeasonId(g.seasonId || ''); setHomeTeamId(g.homeTeamId); setAwayTeamId(g.awayTeamId);
+    setLeagueId(g.leagueId || ''); setDivision(g.division || ''); setTournamentId(g.tournamentId || '');
+    setTag(g.tag || ''); setDate(g.date || '');
+  };
 
   const handleTournamentChange = (tId: string) => {
     setTournamentId(tId);
@@ -999,16 +1026,17 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
     }
   };
 
-  const hasChanges = seasonId !== g.seasonId || leagueId !== (g.leagueId || '') || division !== (g.division || '') || tournamentId !== (g.tournamentId || '') || homeTeamId !== g.homeTeamId || awayTeamId !== g.awayTeamId || tag !== (g.tag || '') || date !== (g.date || '');
+  const hasChanges = seasonId !== (g.seasonId || '') || leagueId !== (g.leagueId || '') || division !== (g.division || '') || tournamentId !== (g.tournamentId || '') || homeTeamId !== g.homeTeamId || awayTeamId !== g.awayTeamId || tag !== (g.tag || '') || date !== (g.date || '');
 
   const handleSave = async () => {
+    if (onBeforeWrite && !onBeforeWrite()) return;
     setSaving(true);
     try {
       // 1. Update the individual game document
       const updatePayload: any = {
         homeTeamId, awayTeamId, tag: tag || null, date: date || null, tournamentId: tournamentId || null
       };
-      
+
       if (tournamentId) {
          updatePayload.seasonId = deleteField();
          updatePayload.leagueId = deleteField();
@@ -1052,6 +1080,7 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
       }
 
       toast.success('Game updated');
+      setEditing(false);
       onRefreshData?.();
     } catch (err) {
       toast.error('Failed to save game changes');
@@ -1061,161 +1090,117 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
     }
   };
 
+  const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || id || '?';
+  const tournament = tournaments?.find((t: any) => t.id === g.tournamentId);
+  const season = seasons.find((s: any) => s.id === g.seasonId);
+  const where = tournament ? tournament.name : season ? getSeasonDisplayName(season, leagues) : 'No season or tournament';
+
   return (
-    <div className="p-4 flex flex-col gap-3 hover:bg-gray-200/50 transition-colors group border-b border-gray-100 last:border-0">
-      <div className="flex items-center justify-between border-b border-gray-200/50 pb-2">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs bg-gray-100 px-2 py-1 rounded border border-gray-200 text-gray-600">
-            {g.id}
-          </span>
-          <span className="text-[10px] text-gray-400 bg-gray-50 px-2 py-1 rounded border border-gray-200 hidden md:block">YT: {matchedVideo?.youtubeId || 'No URL attached'}</span>
-          {isAdmin && matchedVideo && (
-            <span className="text-[10px] text-amber-500 bg-amber-50 px-2 py-1 rounded border border-amber-200 hidden md:block font-mono">VID: {matchedVideo.id}</span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {hasChanges && (
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md transition-all shadow-sm flex items-center gap-1.5 text-[10px] uppercase font-bold disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
-            </button>
-          )}
-          <button
-            onClick={() => onDeleteGame(g.id, g.tag)}
-            className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold"
-          >
-            <Trash2 className="w-3 h-3" /> Delete
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-8 gap-3">
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Tournament</label>
-          <select
-            value={tournamentId}
-            onChange={(e) => handleTournamentChange(e.target.value)}
-            className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", tournamentId !== (g.tournamentId || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-          >
-            <option value="">None</option>
-            {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
-          </select>
-        </div>
-        {!tournamentId && (
-          <>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase font-bold text-gray-400">Season</label>
-              <select
-                value={seasonId}
-                onChange={(e) => setSeasonId(e.target.value)}
-                className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", seasonId !== g.seasonId ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-              >
-                {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">League</label>
-              <select
-                value={leagueId}
-                onChange={(e) => {
-                  setLeagueId(e.target.value);
-                  setDivision('');
-                }}
-                className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", leagueId !== (g.leagueId || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-              >
-                <option value="">None</option>
-                {leagues?.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Div</label>
-              <select
-                value={division}
-                onChange={(e) => setDivision(e.target.value)}
-                className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", division !== (g.division || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-              >
-                <option value="">None</option>
-                {leagues?.find(l => l.id === leagueId)?.divisions?.map((d: string) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-          </>
-        )}
-
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Home Team</label>
-          <select
-            value={homeTeamId}
-            onChange={(e) => setHomeTeamId(e.target.value)}
-            className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", homeTeamId !== g.homeTeamId ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-          >
-            {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name || t.id}{t.division ? ` (${t.division})` : ''}</option>)}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Away Team</label>
-          <select
-            value={awayTeamId}
-            onChange={(e) => setAwayTeamId(e.target.value)}
-            className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", awayTeamId !== g.awayTeamId ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-          >
-            {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name || t.id}{t.division ? ` (${t.division})` : ''}</option>)}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Description Tag</label>
-          <input
-            type="text"
-            placeholder="e.g. Finals Match 1"
-            value={tag}
-            onChange={(e) => setTag(e.target.value)}
-            className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium w-full", tag !== (g.tag || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400 pl-1">Date</label>
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium w-full", date !== (g.date || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}
-          />
-        </div>
-      </div>
-    </div>
+    <RowShell
+      title={`${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}`}
+      subtitle={[g.date, where, g.tag].filter(Boolean).join(' · ')}
+      id={g.id}
+      badges={
+        <>
+          {!matchedVideo && <span className="text-[10px] font-bold uppercase text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">No video</span>}
+          {isAdmin && matchedVideo && <span className="text-[10px] font-mono text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 hidden md:inline">YT {matchedVideo.youtubeId}</span>}
+        </>
+      }
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { reset(); setEditing(false); }}
+      onSave={handleSave}
+      canSave={hasChanges}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => onDeleteGame(g.id, g.tag)}
+    >
+      <Field label="Home team">
+        <select value={homeTeamId} onChange={e => setHomeTeamId(e.target.value)} className={fieldClass(homeTeamId !== g.homeTeamId)}>
+          {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name || t.id}{t.division ? ` (${t.division})` : ''}</option>)}
+        </select>
+      </Field>
+      <Field label="Away team">
+        <select value={awayTeamId} onChange={e => setAwayTeamId(e.target.value)} className={fieldClass(awayTeamId !== g.awayTeamId)}>
+          {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name || t.id}{t.division ? ` (${t.division})` : ''}</option>)}
+        </select>
+      </Field>
+      <Field label="Date">
+        <input type="date" value={date} onChange={e => setDate(e.target.value)} className={fieldClass(date !== (g.date || ''))} />
+      </Field>
+      <Field label="Tournament">
+        <select value={tournamentId} onChange={e => handleTournamentChange(e.target.value)} className={fieldClass(tournamentId !== (g.tournamentId || ''))}>
+          <option value="">None</option>
+          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+        </select>
+      </Field>
+      {!tournamentId && (
+        <>
+          <Field label="Season">
+            <select value={seasonId} onChange={e => setSeasonId(e.target.value)} className={fieldClass(seasonId !== (g.seasonId || ''))}>
+              <option value="">None</option>
+              {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+            </select>
+          </Field>
+          <Field label="League">
+            <select value={leagueId} onChange={e => { setLeagueId(e.target.value); setDivision(''); }} className={fieldClass(leagueId !== (g.leagueId || ''))}>
+              <option value="">None</option>
+              {leagues?.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Division">
+            <select value={division} onChange={e => setDivision(e.target.value)} className={fieldClass(division !== (g.division || ''))}>
+              <option value="">None</option>
+              {leagues?.find(l => l.id === leagueId)?.divisions?.map((d: string) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </Field>
+        </>
+      )}
+      <Field label="Tag">
+        <input type="text" placeholder="e.g. Finals Match 1" value={tag} onChange={e => setTag(e.target.value)} className={fieldClass(tag !== (g.tag || ''))} />
+      </Field>
+    </RowShell>
   );
 }
 
-function TeamEditRow({ team: t, onDeleteTeam, onRefreshData }: {
+function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, canDelete = false, canEditManagers = false, onBeforeWrite }: {
   team: Team;
   onDeleteTeam: (id: string) => void;
   onRefreshData?: () => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  canEditManagers?: boolean;
+  onBeforeWrite?: (managersChanged: boolean) => boolean;
 }) {
-  const [name, setName] = useState(t.name || '');
-  const [nickname, setNickname] = useState(t.nickname || '');
-  const [colorPrimaryDark, setColorPrimaryDark] = useState(t.colorPrimaryDark || t.colorPrimary || '#dc2626');
-  const [colorAccent, setColorAccent] = useState(t.colorAccent || t.colorDark || '#000000');
-  const [colorPrimaryLight, setColorPrimaryLight] = useState(t.colorPrimaryLight || t.colorLight || '#ffffff');
-  const [memberUids, setMemberUids] = useState((t.memberUids || []).join(', '));
+  const initial = () => ({
+    name: t.name || '',
+    nickname: t.nickname || '',
+    colorPrimaryDark: t.colorPrimaryDark || t.colorPrimary || '#dc2626',
+    colorAccent: t.colorAccent || t.colorDark || '#000000',
+    colorPrimaryLight: t.colorPrimaryLight || t.colorLight || '#ffffff',
+    memberUids: (t.memberUids || []).join(', '),
+  });
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
-
-  const hasChanges =
-    name !== (t.name || '') ||
-    nickname !== (t.nickname || '') ||
-    colorPrimaryDark !== (t.colorPrimaryDark || t.colorPrimary || '#dc2626') ||
-    colorAccent !== (t.colorAccent || t.colorDark || '#000000') ||
-    colorPrimaryLight !== (t.colorPrimaryLight || t.colorLight || '#ffffff') ||
-    memberUids !== (t.memberUids || []).join(', ');
+  const base = initial();
+  const set = (k: keyof ReturnType<typeof initial>) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
+  const changed = (k: keyof ReturnType<typeof initial>) => form[k] !== base[k];
+  const hasChanges = (Object.keys(base) as (keyof typeof base)[]).some(changed);
 
   const handleSave = async () => {
+    const managersChanged = changed('memberUids');
+    if (onBeforeWrite && !onBeforeWrite(managersChanged)) return;
     setSaving(true);
     try {
-      const memberList = memberUids.split(',').map(u => u.trim()).filter(u => u);
-      const updates: any = { name, nickname: nickname || null, colorPrimaryDark, colorAccent, colorPrimaryLight, memberUids: memberList };
+      const updates: any = {
+        name: form.name, nickname: form.nickname || null,
+        colorPrimaryDark: form.colorPrimaryDark, colorAccent: form.colorAccent, colorPrimaryLight: form.colorPrimaryLight,
+      };
+      // Only send the managers list when it changed: the rules refuse any change to it from
+      // anyone but the admin.
+      if (managersChanged) updates.memberUids = form.memberUids.split(',').map(u => u.trim()).filter(u => u);
 
       await updateDoc(doc(db, 'teams', t.id), updates);
 
@@ -1228,6 +1213,7 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData }: {
       }
 
       toast.success('Team updated');
+      setEditing(false);
       onRefreshData?.();
     } catch (err) {
       toast.error('Failed to save team changes');
@@ -1237,78 +1223,65 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData }: {
     }
   };
 
+  const swatch = (c: string, title: string) => <span className="w-3 h-3 rounded-sm border border-gray-300 inline-block" style={{ backgroundColor: c }} title={title} />;
+
   return (
-    <div className="p-4 flex flex-col gap-3 hover:bg-gray-50/50 transition-colors group border-b border-gray-100 last:border-0">
-      <div className="flex items-center justify-between border-b border-gray-200/50 pb-2">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs bg-gray-100 px-2 py-1 rounded border border-gray-200 text-gray-600">{t.id}</span>
-          <span className="font-bold text-sm text-gray-900">{t.name}</span>
-          {t.nickname && <span className="text-[10px] text-gray-400 bg-gray-50 px-2 py-0.5 rounded border border-gray-200">"{t.nickname}"</span>}
-          <div className="flex items-center gap-0.5 ml-1">
-            <div className="w-3.5 h-3.5 rounded-sm border border-gray-300 shadow-inner" style={{ backgroundColor: t.colorPrimaryDark || t.colorPrimary || '#dc2626' }} title="Primary Dark" />
-            <div className="w-3.5 h-3.5 rounded-sm border border-gray-300 shadow-inner" style={{ backgroundColor: t.colorAccent || t.colorDark || '#000000' }} title="Accent" />
-            <div className="w-3.5 h-3.5 rounded-sm border border-gray-300 shadow-inner" style={{ backgroundColor: t.colorPrimaryLight || t.colorLight || '#ffffff' }} title="Primary Light" />
-          </div>
+    <RowShell
+      title={t.name}
+      subtitle={[t.nickname && `"${t.nickname}"`, (t as any).league, t.division].filter(Boolean).join(' · ') || 'No league or division set'}
+      id={t.id}
+      badges={<span className="flex items-center gap-0.5">{swatch(base.colorPrimaryDark, 'Primary dark')}{swatch(base.colorAccent, 'Accent')}{swatch(base.colorPrimaryLight, 'Primary light')}</span>}
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { setForm(initial()); setEditing(false); }}
+      onSave={handleSave}
+      canSave={hasChanges && !!form.name.trim()}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => { if (confirm(`Delete team ${t.name}?`)) onDeleteTeam(t.id); }}
+    >
+      <Field label="Full name">
+        <input type="text" value={form.name} onChange={set('name')} className={fieldClass(changed('name'))} />
+      </Field>
+      <Field label="Nickname" hint="(short name)">
+        <input type="text" placeholder="e.g. Outlaws" value={form.nickname} onChange={set('nickname')} className={fieldClass(changed('nickname'))} />
+      </Field>
+      <Field label="Colors">
+        <div className="flex items-center gap-3 py-0.5">
+          {([['colorPrimaryDark', 'Primary dark'], ['colorAccent', 'Accent'], ['colorPrimaryLight', 'Primary light']] as const).map(([k, label]) => (
+            <span key={k} className="flex items-center gap-1.5">
+              <input type="color" value={form[k]} onChange={set(k)} className={cn('w-8 h-8 rounded cursor-pointer border p-0.5', changed(k) ? 'border-amber-400' : 'border-gray-200')} title={label} />
+              <span className="text-[10px] text-gray-400">{label}</span>
+            </span>
+          ))}
         </div>
-        <div className="flex items-center gap-2">
-          {hasChanges && (
-            <button onClick={handleSave} disabled={saving} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md transition-all shadow-sm flex items-center gap-1.5 text-[10px] uppercase font-bold disabled:opacity-50">
-              <CheckCircle2 className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
-            </button>
+      </Field>
+      {canEditManagers && (
+        <Field label="Team managers" hint="(user IDs, comma-separated)" className="md:col-span-2 lg:col-span-3">
+          {/* User IDs rather than emails: this doc is world-readable, so addresses here would be
+              public. A user copies their own ID from the chip in the site header. */}
+          <input type="text" placeholder="Paste user IDs" value={form.memberUids} onChange={set('memberUids')} className={fieldClass(changed('memberUids'), 'font-mono')} />
+          {(t.memberUids || []).length > 0 && (
+            <span className="text-[10px] text-gray-400">{(t.memberUids || []).map((u: string) => userLabel(u)).join(', ')}</span>
           )}
-          <button onClick={() => { if (confirm(`Delete team ${t.name}?`)) onDeleteTeam(t.id); }} className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold">
-            <Trash2 className="w-3 h-3" /> Delete
-          </button>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Full Name</label>
-          <input type="text" value={name} onChange={(e) => setName(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", name !== (t.name || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Nickname <span className="text-gray-300 normal-case font-normal">(short name)</span></label>
-          <input type="text" placeholder="e.g. Outlaws" value={nickname} onChange={(e) => setNickname(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", nickname !== (t.nickname || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Colors</label>
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <input type="color" value={colorPrimaryDark} onChange={(e) => setColorPrimaryDark(e.target.value)} className="w-8 h-8 rounded cursor-pointer border border-gray-200 p-0.5" title="Primary Dark Color" />
-              <span className="text-[10px] text-gray-400 font-medium">Primary Dark</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input type="color" value={colorAccent} onChange={(e) => setColorAccent(e.target.value)} className="w-8 h-8 rounded cursor-pointer border border-gray-200 p-0.5" title="Accent Color" />
-              <span className="text-[10px] text-gray-400 font-medium">Accent</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input type="color" value={colorPrimaryLight} onChange={(e) => setColorPrimaryLight(e.target.value)} className="w-8 h-8 rounded cursor-pointer border border-gray-200 p-0.5" title="Primary Light Color" />
-              <span className="text-[10px] text-gray-400 font-medium">Primary Light</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-[10px] uppercase font-bold text-gray-400">Team Managers <span className="text-gray-300 normal-case font-normal">(user IDs, comma-separated)</span></label>
-        {/* User IDs rather than emails: this doc is world-readable, so addresses here would be
-            public. A user copies their own ID from the chip in the site header. */}
-        <input type="text" placeholder="Paste user IDs" value={memberUids} onChange={(e) => setMemberUids(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-mono w-full", memberUids !== (t.memberUids || []).join(', ') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        {(t.memberUids || []).length > 0 && (
-          <p className="text-[10px] text-gray-400">{(t.memberUids || []).map((u: string) => userLabel(u)).join(', ')}</p>
-        )}
-      </div>
-    </div>
+        </Field>
+      )}
+    </RowShell>
   );
 }
 
-function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDeleteSeason }: any) {
+function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDeleteSeason, canEdit = true, canDelete = false }: any) {
+  const [editing, setEditing] = useState(false);
   const [tournamentId, setTournamentId] = useState(s.tournamentId || '');
   const [year, setYear] = useState(s.year || '');
   const [leagueId, setLeagueId] = useState(s.leagueId || '');
   const [division, setDivision] = useState(s.division || '');
   const [saving, setSaving] = useState(false);
 
-  const hasChanges = 
+  const reset = () => { setTournamentId(s.tournamentId || ''); setYear(s.year || ''); setLeagueId(s.leagueId || ''); setDivision(s.division || ''); };
+
+  const hasChanges =
     tournamentId !== (s.tournamentId || '') ||
     year !== (s.year || '') ||
     leagueId !== (s.leagueId || '') ||
@@ -1321,60 +1294,172 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
       const divStr = division.trim() ? ` (${division.trim()})` : '';
       const newName = `${selectedLeagueName}${divStr} ${year}`;
       await onEditSeason(s.id, newName, leagueId, division.trim() || undefined, year, tournamentId);
+      setEditing(false);
     } finally {
       setSaving(false);
     }
   };
 
-  const leagueName = leagues.find((l: any) => l.id === s.leagueId)?.name || 'Unknown';
+  const leagueName = leagues.find((l: any) => l.id === s.leagueId)?.name;
+  const champ = tournaments?.find((t: any) => t.id === s.tournamentId);
 
   return (
-    <div className="p-4 flex flex-col gap-3 hover:bg-gray-50/50 transition-colors group border-b border-gray-100 last:border-0">
-      <div className="flex items-center justify-between border-b border-gray-200/50 pb-2">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs bg-gray-100 px-2 py-1 rounded border border-gray-200 text-gray-600">{s.id}</span>
-          <span className="font-bold text-sm text-gray-900">{getSeasonDisplayName(s, leagues)}</span>
-          <span className="text-[10px] text-gray-400 uppercase">League: {leagueName} | Div: {s.division || 'None'} | Year: {s.year || 'Unknown'}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {hasChanges && (
-            <button onClick={handleSave} disabled={saving} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md transition-all shadow-sm flex items-center gap-1.5 text-[10px] uppercase font-bold disabled:opacity-50">
-              <CheckCircle2 className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
-            </button>
-          )}
-          <button onClick={() => onDeleteSeason(s.id)} className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold">
-            <Trash2 className="w-3 h-3" /> Delete
-          </button>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Championship Tournament</label>
-          <select value={tournamentId} onChange={(e) => setTournamentId(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", tournamentId !== (s.tournamentId || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}>
-            <option value="">None</option>
-            {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Year</label>
-          <input type="text" placeholder="e.g. 2024" value={year} onChange={(e) => setYear(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", year !== (s.year || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">League</label>
-          <select value={leagueId} onChange={(e) => { setLeagueId(e.target.value); setDivision(''); }} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", leagueId !== (s.leagueId || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}>
-            <option value="">None</option>
-            {leagues.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Division</label>
-          <select value={division} onChange={(e) => setDivision(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500", division !== (s.division || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}>
-            <option value="">None</option>
-            {leagues.find((l: any) => l.id === leagueId)?.divisions?.map((d: string) => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </div>
-      </div>
-    </div>
+    <RowShell
+      title={getSeasonDisplayName(s, leagues)}
+      subtitle={[leagueName, s.division, s.year, champ && `Championship: ${champ.name}`].filter(Boolean).join(' · ')}
+      id={s.id}
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { reset(); setEditing(false); }}
+      onSave={handleSave}
+      canSave={hasChanges}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => onDeleteSeason(s.id)}
+    >
+      <Field label="League">
+        <select value={leagueId} onChange={e => { setLeagueId(e.target.value); setDivision(''); }} className={fieldClass(leagueId !== (s.leagueId || ''))}>
+          <option value="">None</option>
+          {leagues.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Division">
+        <select value={division} onChange={e => setDivision(e.target.value)} className={fieldClass(division !== (s.division || ''))}>
+          <option value="">None</option>
+          {leagues.find((l: any) => l.id === leagueId)?.divisions?.map((d: string) => <option key={d} value={d}>{d}</option>)}
+        </select>
+      </Field>
+      <Field label="Year">
+        <input type="text" placeholder="e.g. 2024" value={year} onChange={e => setYear(e.target.value)} className={fieldClass(year !== (s.year || ''))} />
+      </Field>
+      <Field label="Championship tournament">
+        <select value={tournamentId} onChange={e => setTournamentId(e.target.value)} className={fieldClass(tournamentId !== (s.tournamentId || ''))}>
+          <option value="">None</option>
+          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+        </select>
+      </Field>
+    </RowShell>
+  );
+}
+
+function TournamentEditRow({ tournament: t, seasons, leagues, onEditTournament, onDeleteTournament, canEdit = true, canDelete = false }: {
+  tournament: any; seasons: any[]; leagues: any[];
+  onEditTournament: (id: string, name: string, seasonId: string, startDate?: string, endDate?: string, location?: string) => Promise<void> | void;
+  onDeleteTournament: (id: string) => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}) {
+  const initial = () => ({ name: t.name || '', seasonId: t.seasonId || '', startDate: t.startDate || '', endDate: t.endDate || '', location: t.location || '' });
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const base = initial();
+  const set = (k: keyof typeof base) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
+  const changed = (k: keyof typeof base) => form[k] !== base[k];
+  const hasChanges = (Object.keys(base) as (keyof typeof base)[]).some(changed);
+  const season = seasons.find(s => s.id === t.seasonId);
+
+  return (
+    <RowShell
+      title={t.name}
+      subtitle={[season ? getSeasonDisplayName(season, leagues) : 'No season', t.startDate && (t.endDate && t.endDate !== t.startDate ? `${t.startDate} to ${t.endDate}` : t.startDate), t.location].filter(Boolean).join(' · ')}
+      id={t.id}
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { setForm(initial()); setEditing(false); }}
+      onSave={async () => {
+        setSaving(true);
+        try {
+          await onEditTournament(t.id, form.name.trim(), form.seasonId, form.startDate || undefined, form.endDate || undefined, form.location.trim() || undefined);
+          setEditing(false);
+        } finally { setSaving(false); }
+      }}
+      canSave={hasChanges && !!form.name.trim() && !!form.seasonId}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => { if (confirm(`Delete tournament ${t.name}?`)) onDeleteTournament(t.id); }}
+    >
+      <TournamentFields form={form} set={set} changed={changed} seasons={seasons} leagues={leagues} />
+    </RowShell>
+  );
+}
+
+const EMPTY_TOURNAMENT = { name: '', seasonId: '', startDate: '', endDate: '', location: '' };
+
+function TournamentFields({ form, set, changed = () => false, seasons, leagues }: {
+  form: { name: string; seasonId: string; startDate: string; endDate: string; location: string };
+  set: (k: 'name' | 'seasonId' | 'startDate' | 'endDate' | 'location') => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void;
+  changed?: (k: 'name' | 'seasonId' | 'startDate' | 'endDate' | 'location') => boolean;
+  seasons: any[]; leagues: any[];
+}) {
+  return (
+    <>
+      <Field label="Name *">
+        <input type="text" required placeholder="e.g. US Quadball Cup" value={form.name} onChange={set('name')} className={fieldClass(changed('name'))} />
+      </Field>
+      <Field label="Season *">
+        <select required value={form.seasonId} onChange={set('seasonId')} className={fieldClass(changed('seasonId'))}>
+          <option value="">Select a season...</option>
+          {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+        </select>
+      </Field>
+      <Field label="Location">
+        <input type="text" placeholder="City, State" value={form.location} onChange={set('location')} className={fieldClass(changed('location'))} />
+      </Field>
+      <Field label="Start date">
+        <input type="date" value={form.startDate} onChange={set('startDate')} className={fieldClass(changed('startDate'))} />
+      </Field>
+      <Field label="End date">
+        <input type="date" value={form.endDate} onChange={set('endDate')} className={fieldClass(changed('endDate'))} />
+      </Field>
+    </>
+  );
+}
+
+function LeagueEditRow({ league: l, onEditLeague, onDeleteLeague, canEdit = true, canDelete = false }: {
+  league: any;
+  onEditLeague: (id: string, name: string, divisions?: string[]) => Promise<void> | void;
+  onDeleteLeague: (id: string) => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}) {
+  const initial = () => ({ name: l.name || '', divisions: (l.divisions || []).join(', ') });
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const base = initial();
+  const hasChanges = form.name !== base.name || form.divisions !== base.divisions;
+  return (
+    <RowShell
+      title={l.name}
+      subtitle={`Divisions: ${l.divisions?.join(', ') || 'none'}`}
+      id={l.id}
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { setForm(initial()); setEditing(false); }}
+      onSave={async () => {
+        setSaving(true);
+        try {
+          const divs = form.divisions.split(',').map(d => d.trim()).filter(Boolean);
+          await onEditLeague(l.id, form.name.trim(), divs.length ? divs : undefined);
+          setEditing(false);
+        } finally { setSaving(false); }
+      }}
+      canSave={hasChanges && !!form.name.trim()}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => { if (confirm(`Delete league ${l.name}?`)) onDeleteLeague(l.id); }}
+    >
+      <Field label="Name *">
+        <input type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} className={fieldClass(form.name !== base.name)} />
+      </Field>
+      <Field label="Divisions" hint="(comma-separated)" className="md:col-span-2">
+        <input type="text" value={form.divisions} onChange={e => setForm(f => ({ ...f, divisions: e.target.value }))} className={fieldClass(form.divisions !== base.divisions)} />
+      </Field>
+    </RowShell>
   );
 }
 
@@ -1387,10 +1472,10 @@ function PlayerEditRow({
   leagues: leaguesProp = [],
   onEditPlayer,
   onDeletePlayer,
-  initialGender,
-  showGenderField = false,
   hiddenFromStats = false,
-  onToggleHiddenFromStats
+  onToggleHiddenFromStats,
+  canEdit = true,
+  canDelete = false,
 }: {
   player: any;
   allRosterPlayers: any[];
@@ -1400,125 +1485,95 @@ function PlayerEditRow({
   leagues?: any[];
   onEditPlayer: (id: string, f: string, l: string, gender?: PlayerGender) => void;
   onDeletePlayer: (id: string) => void;
-  // Roster-eligibility gender. Only ever passed in (and only ever editable) from the
-  // admin-only Manage Players panel — never wired up in the public/contributor-facing
-  // create flow, and never rendered as read-only text anywhere in this component.
-  initialGender?: PlayerGender;
-  showGenderField?: boolean;
-  // Opt-out state, and the admin-only toggle for it. Like the gender field above, both are
-  // only ever passed in from the Manage Players panel.
+  // Opt-out state, and the admin-only toggle for it. Only ever passed in for the admin.
   hiddenFromStats?: boolean;
   onToggleHiddenFromStats?: (id: string, hidden: boolean) => Promise<void> | void;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }) {
+  const [editing, setEditing] = useState(false);
   const [firstName, setFirstName] = useState(p.firstName || '');
   const [lastName, setLastName] = useState(p.lastName || '');
-  const [gender, setGender] = useState<PlayerGender | ''>(initialGender || '');
   const [saving, setSaving] = useState(false);
 
-  // initialGender arrives asynchronously (fetched separately from the players list itself,
-  // after this row has already mounted with initialGender=undefined), so the useState
-  // initializer above only catches it if the fetch happens to beat the render. Re-sync
-  // whenever the real value shows up, unless the user already has an unsaved edit pending.
-  useEffect(() => {
-    if (gender === (initialGender || '')) return;
-    if (saving) return;
-    setGender(initialGender || '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialGender]);
 
-  const hasChanges = firstName !== (p.firstName || '') || lastName !== (p.lastName || '') || (showGenderField && gender !== (initialGender || ''));
+  const reset = () => { setFirstName(p.firstName || ''); setLastName(p.lastName || ''); };
+  const hasChanges = firstName !== (p.firstName || '') || lastName !== (p.lastName || '');
 
   const pRosters = allRosterPlayers.filter((rp: any) => rp.playerId === p.id);
+  const rosterLabels = pRosters.map((rp: any) => {
+    const r = rosters.find((ro: any) => ro.id === rp.rosterId);
+    const t = teams.find((tm: any) => tm.id === r?.teamId);
+    const s = seasons.find((se: any) => se.id === r?.seasonId);
+    return t && s ? `${t.name} (${getSeasonDisplayName(s, leaguesProp)})` : null;
+  }).filter(Boolean) as string[];
+  const shownName = [p.preferredName || p.firstName, p.lastName].filter(Boolean).join(' ');
+  const aka = [p.preferredName && p.preferredName !== p.firstName && `legal first name ${p.firstName}`, p.nickname && `"${p.nickname}"`].filter(Boolean).join(', ');
 
   return (
-    <div className="p-4 flex flex-col gap-3 hover:bg-gray-50/50 transition-colors group border-b border-gray-100 last:border-0">
-      <div className="flex items-center justify-between border-b border-gray-200/50 pb-2">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] bg-gray-100 px-2 py-1 rounded border border-gray-200 text-gray-600">ID: {p.id}</span>
-          <span className="font-bold text-sm text-gray-900">{p.firstName} {p.lastName}</span>
-          {onToggleHiddenFromStats && hiddenFromStats && (
-            <span className="flex items-center gap-1 text-[10px] uppercase font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded">
-              <EyeOff className="w-3 h-3" /> Hidden from stats
-            </span>
+    <RowShell
+      title={shownName || 'Unnamed player'}
+      subtitle={[aka, rosterLabels.length ? rosterLabels.join(', ') : 'Not on any roster'].filter(Boolean).join(' · ')}
+      id={p.id}
+      badges={onToggleHiddenFromStats && hiddenFromStats ? (
+        <span className="flex items-center gap-1 text-[10px] uppercase font-bold bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded">
+          <EyeOff className="w-3 h-3" /> Hidden from stats
+        </span>
+      ) : undefined}
+      extraActions={onToggleHiddenFromStats && (
+        <button
+          onClick={() => onToggleHiddenFromStats(p.id, !hiddenFromStats)}
+          title={hiddenFromStats
+            ? 'Show this player on the public stat pages again.'
+            : 'Hide this player from the public stat pages. Their stats stay calculated — only the rows, profile and search results are hidden, and admins still see everything.'}
+          className={cn(
+            'flex items-center gap-1 px-2 py-1 text-[11px] font-bold uppercase rounded-md border transition-colors',
+            hiddenFromStats
+              ? 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
+              : 'bg-white border-gray-200 text-gray-400 hover:text-amber-600 hover:border-amber-400'
           )}
-        </div>
-        <div className="flex items-center gap-2">
-          {onToggleHiddenFromStats && (
-            <button
-              onClick={() => onToggleHiddenFromStats(p.id, !hiddenFromStats)}
-              title={hiddenFromStats
-                ? 'Show this player on the public stat pages again.'
-                : 'Hide this player from the public stat pages. Their stats stay calculated — only the rows, profile and search results are hidden, and admins still see everything.'}
-              className={cn(
-                'px-2 py-1 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold border',
-                hiddenFromStats
-                  ? 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
-                  : 'bg-white border-gray-200 text-gray-400 hover:text-amber-600 hover:border-amber-400 hover:bg-amber-50'
-              )}
-            >
-              {hiddenFromStats ? <><Eye className="w-3 h-3" /> Unhide</> : <><EyeOff className="w-3 h-3" /> Hide</>}
-            </button>
-          )}
-          {hasChanges && (
-            <button
-              onClick={async () => {
-                setSaving(true);
-                await onEditPlayer(p.id, firstName, lastName, showGenderField ? (gender || undefined) : undefined);
-                setSaving(false);
-              }}
-              disabled={saving}
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md transition-all shadow-sm flex items-center gap-1.5 text-[10px] uppercase font-bold disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
-            </button>
-          )}
-          <button
-            onClick={() => { if (confirm(`Delete player ${p.firstName} ${p.lastName}?`)) onDeletePlayer(p.id); }}
-            className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold"
-          >
-            <Trash2 className="w-3 h-3" /> Delete
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">First Name</label>
-          <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", firstName !== (p.firstName || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-[10px] uppercase font-bold text-gray-400">Last Name</label>
-          <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", lastName !== (p.lastName || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')} />
-        </div>
-        {showGenderField && (
-          <div className="flex flex-col gap-1 md:col-span-2">
-            <label className="text-[10px] uppercase font-bold text-gray-400">Gender (Internal — Never Displayed)</label>
-            <select value={gender} onChange={(e) => setGender(e.target.value as PlayerGender | '')} className={cn("bg-white border rounded p-1.5 text-xs outline-none focus:border-red-500 font-medium", gender !== (initialGender || '') ? 'border-amber-400 bg-amber-50/30' : 'border-gray-200')}>
-              <option value="">Unset</option>
-              <option value="M">Man (M)</option>
-              <option value="W">Woman (W)</option>
-              <option value="NB">Non-binary (NB)</option>
-            </select>
-          </div>
-        )}
-      </div>
-
-      {pRosters.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {pRosters.map((rp: any) => {
-            const r = rosters.find((ro: any) => ro.id === rp.rosterId);
-            const t = teams.find((tm: any) => tm.id === r?.teamId);
-            const s = seasons.find((se: any) => se.id === r?.seasonId);
-            if (!t || !s) return null;
-            return (
-              <span key={rp.rosterId} className="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded border border-amber-200 font-medium">
-                {t.name} ({getSeasonDisplayName(s, leaguesProp)})
-              </span>
-            );
-          })}
-        </div>
+        >
+          {hiddenFromStats ? <><Eye className="w-3.5 h-3.5" /> Unhide</> : <><EyeOff className="w-3.5 h-3.5" /> Hide</>}
+        </button>
       )}
-    </div>
+      editing={editing}
+      onEdit={() => setEditing(true)}
+      onCancel={() => { reset(); setEditing(false); }}
+      onSave={async () => {
+        setSaving(true);
+        try {
+          await onEditPlayer(p.id, firstName.trim(), lastName.trim());
+          setEditing(false);
+        } finally { setSaving(false); }
+      }}
+      canSave={hasChanges && !!firstName.trim() && !!lastName.trim()}
+      saving={saving}
+      canEdit={canEdit}
+      canDelete={canDelete}
+      onDelete={() => { if (confirm(`Delete player ${p.firstName} ${p.lastName}?`)) onDeletePlayer(p.id); }}
+    >
+      <Field label="First name">
+        <input type="text" value={firstName} onChange={e => setFirstName(e.target.value)} className={fieldClass(firstName !== (p.firstName || ''))} />
+      </Field>
+      <Field label="Last name">
+        <input type="text" value={lastName} onChange={e => setLastName(e.target.value)} className={fieldClass(lastName !== (p.lastName || ''))} />
+      </Field>
+    </RowShell>
+  );
+}
+
+function VideoRow({ video: v, games, teams, canDelete, onDeleteVideo }: { video: any; games: any[]; teams: any[]; canDelete: boolean; onDeleteVideo: (id: string) => void }) {
+  const g = games.find((x: any) => x.id === v.gameId);
+  const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || '?';
+  return (
+    <RowShell
+      title={v.title || v.youtubeId || v.id}
+      subtitle={[g ? `${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}` : `Game ${v.gameId || 'none'}`, v.youtubeId && `YouTube ${v.youtubeId}`].filter(Boolean).join(' · ')}
+      id={v.id}
+      canEdit={false}
+      canDelete={canDelete}
+      onDelete={() => onDeleteVideo(v.id)}
+    />
   );
 }
 
@@ -1587,6 +1642,7 @@ function UnifiedRosterEditor({
   const [teamSelection, setTeamSelection] = useState('');
   const [seasonSelection, setSeasonSelection] = useState('');
   const [rosterSearch, setRosterSearch] = useState('');
+  const [addingRoster, setAddingRoster] = useState(false);
 
   // Free-text filter over the existing rosters list: team name, division,
   // league or season all match, so "outlaws", "college" and "2026" all work.
@@ -1764,85 +1820,61 @@ function UnifiedRosterEditor({
 
   return (
     <div className="lg:col-span-3 grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
-      {/* Left Column: Selector & List */}
-      <div className="lg:col-span-1 flex flex-col gap-6 max-h-[calc(100vh-200px)]">
-        
-        {/* Selector */}
-        <div data-tour="create-roster-select" className="bg-gray-50 border border-gray-200 rounded-2xl p-5 shrink-0">
-          <h3 className="text-base font-bold mb-3">Select / Create Roster</h3>
-          <div className="space-y-3">
-            <select className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-red-500" value={teamSelection} onChange={e => setTeamSelection(e.target.value)}>
-              <option value="">-- Select Team --</option>
-              {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}{t.division ? ` (${t.division})` : ''}</option>)}
-            </select>
-            <select className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-red-500" value={seasonSelection} onChange={e => setSeasonSelection(e.target.value)}>
-              <option value="">-- Select Season --</option>
-              {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leaguesProp)}</option>)}
-            </select>
-            <button
-              className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded-lg text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!teamSelection || !seasonSelection}
-              onClick={async () => {
-                if (teamSelection && seasonSelection) {
-                  const id = await onCreateRoster(teamSelection, seasonSelection);
-                  if (id) setSelectedRosterId(id);
-                }
+      {/* Left Column: the roster list, in the standard section layout */}
+      <div className="lg:col-span-1 flex flex-col max-h-[calc(100vh-200px)]">
+        <SectionCard
+          title="Rosters" count={rosters.length} shown={filteredRosters.length}
+          search={rosterSearch} onSearch={setRosterSearch} searchPlaceholder="Search team or season..."
+          addLabel="Add roster" onAdd={() => setAddingRoster(true)} adding={addingRoster}
+          dataTour="create-roster-list" addTour="create-roster-select"
+        >
+          {addingRoster && (
+            <AddPanel
+              title="Add a roster"
+              submitLabel="Add roster"
+              note="A roster is one team in one season. If it already exists, it opens."
+              canSubmit={!!teamSelection && !!seasonSelection}
+              onSubmit={async () => {
+                const id = await onCreateRoster(teamSelection, seasonSelection);
+                if (!id) return;
+                setSelectedRosterId(id);
+                setTeamSelection(''); setSeasonSelection(''); setAddingRoster(false);
               }}
+              onCancel={() => setAddingRoster(false)}
             >
-              Select Roster
-            </button>
-          </div>
-        </div>
-
-        {/* Existing Rosters List */}
-        <div data-tour="create-roster-list" className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col flex-1 min-h-[300px]">
-          <div className="p-3 bg-gray-100 border-b border-gray-200 shrink-0 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-bold">Existing Rosters</span>
-              <span className="text-xs text-gray-400 font-medium">
-                {rosterSearch.trim() ? `${filteredRosters.length} of ${rosters.length}` : `${rosters.length} items`}
-              </span>
-            </div>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
-              <input
-                type="text"
-                value={rosterSearch}
-                onChange={e => setRosterSearch(e.target.value)}
-                placeholder="Search team or season..."
-                className="w-full bg-white border border-gray-200 rounded-lg pl-8 pr-8 py-1.5 text-sm outline-none focus:border-red-500"
+              <Field label="Team *" className="md:col-span-2 lg:col-span-3">
+                <select required className={fieldClass()} value={teamSelection} onChange={e => setTeamSelection(e.target.value)}>
+                  <option value="">Select...</option>
+                  {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}{t.division ? ` (${t.division})` : ''}</option>)}
+                </select>
+              </Field>
+              <Field label="Season *" className="md:col-span-2 lg:col-span-3">
+                <select required className={fieldClass()} value={seasonSelection} onChange={e => setSeasonSelection(e.target.value)}>
+                  <option value="">Select...</option>
+                  {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leaguesProp)}</option>)}
+                </select>
+              </Field>
+            </AddPanel>
+          )}
+          {filteredRosters.map((r: any) => {
+            const team = teams.find((t: any) => t.id === r.teamId);
+            const season = seasons.find((s: any) => s.id === r.seasonId);
+            return (
+              <RowShell
+                key={r.id}
+                title={team?.name || 'Unknown team'}
+                subtitle={season ? getSeasonDisplayName(season, leaguesProp) : 'Unknown season'}
+                onClick={() => setSelectedRosterId(r.id)}
+                selected={selectedRosterId === r.id}
+                canEdit={false}
+                canDelete={!!onDeleteRoster}
+                onDelete={() => { if (confirm(`Delete the ${team?.name || ''} ${season ? getSeasonDisplayName(season, leaguesProp) : ''} roster?`)) onDeleteRoster(r.id); }}
               />
-              {rosterSearch && (
-                <button
-                  onClick={() => setRosterSearch('')}
-                  title="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-600 transition-colors"
-                >
-                  <XCircle className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="overflow-y-auto custom-scrollbar flex-1 divide-y divide-gray-200">
-            {filteredRosters.map((r: any) => {
-              const team = teams.find((t: any) => t.id === r.teamId);
-              const season = seasons.find((s: any) => s.id === r.seasonId);
-              return (
-                <div key={r.id} className={cn("p-3 flex justify-between items-center cursor-pointer transition-colors group text-sm", selectedRosterId === r.id ? "bg-white border-l-4 border-red-500 shadow-sm" : "hover:bg-white")} onClick={() => setSelectedRosterId(r.id)}>
-                  <div className={selectedRosterId === r.id ? "-ml-1" : ""}>
-                    <p className="font-bold text-gray-900">{team?.name || 'Unknown Team'}</p>
-                    <p className="text-xs text-gray-500">{season ? getSeasonDisplayName(season, leaguesProp) : 'Unknown Season'}</p>
-                  </div>
-                  <button onClick={(e) => { e.stopPropagation(); if (confirm('Delete roster?')) onDeleteRoster(r.id); }} className="p-1.5 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all rounded hover:bg-red-50"><XCircle className="w-4 h-4" /></button>
-                </div>
-              )
-            })}
-            {rosters.length === 0 && <div className="p-6 text-center text-sm text-gray-400">No rosters found.</div>}
-            {rosters.length > 0 && filteredRosters.length === 0 && (
-              <div className="p-6 text-center text-sm text-gray-400">No rosters match "{rosterSearch}".</div>
-            )}
-          </div>
-        </div>
+            );
+          })}
+          {rosters.length === 0 && <EmptyRow>No rosters yet.</EmptyRow>}
+          {rosters.length > 0 && filteredRosters.length === 0 && <EmptyRow>No rosters match "{rosterSearch}".</EmptyRow>}
+        </SectionCard>
       </div>
 
       {/* Right Column: Editor & Players */}
@@ -1852,7 +1884,7 @@ function UnifiedRosterEditor({
             {/* Keyboard Upsert Flow */}
             <div data-tour="create-quick-add" className="bg-white border-2 border-red-100 rounded-2xl p-5 shadow-sm shrink-0">
               <h3 className="text-sm font-bold text-red-900 mb-3 flex items-center gap-2 uppercase tracking-wider">
-                <Zap className="w-4 h-4" /> Quick Add Player
+                <Zap className="w-4 h-4" /> Add player to roster
               </h3>
               
               <form onSubmit={handleUpsertSubmit} className="flex gap-3 relative">
@@ -1972,12 +2004,13 @@ function UnifiedRosterEditor({
                       />
                       <span className="font-bold text-sm text-gray-900">{rp.player?.firstName} {rp.player?.lastName}</span>
                     </div>
-                    <button
-                      onClick={() => { if (confirm('Remove player from roster?')) onRemovePlayerFromRoster(selectedRosterId, rp.id); }}
-                      className="p-1.5 text-gray-300 hover:bg-red-50 hover:text-red-500 rounded-lg opacity-0 group-hover:opacity-100 transition-all"
+                    {onRemovePlayerFromRoster && <button
+                      onClick={() => { if (confirm(`Take ${rp.player?.firstName || 'this player'} ${rp.player?.lastName || ''} off this roster?`)) onRemovePlayerFromRoster(selectedRosterId, rp.id); }}
+                      title="Remove from roster"
+                      className="flex items-center gap-1 px-2 py-1 text-[11px] font-bold uppercase text-gray-400 border border-gray-200 bg-white rounded-md hover:text-red-600 hover:border-red-400 hover:bg-red-50 transition-colors"
                     >
-                      <XCircle className="w-4 h-4" />
-                    </button>
+                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                    </button>}
                   </div>
                 ))}
                 {rosterPlayers.length === 0 && (
@@ -2674,7 +2707,6 @@ function ManagementView({
   onUpdateRosterPlayerNumber,
   onCreateRoster,
   onCopyRoster,
-  onEditTeamEmails,
   onDeleteTeam,
   onDeleteGame,
   onDeleteVideo,
@@ -2693,40 +2725,49 @@ function ManagementView({
   moderatorUids,
   onAddRole,
   onRemoveRole,
-  activeTab: activeTabProp,
-  setActiveTab: setActiveTabProp
+  role,
+  guard,
+  activeTab,
+  setActiveTab,
+  searchQuery,
+  setSearchQuery,
+  newVideoData,
+  setNewVideoData,
+  onAddGame,
+  isAddingGame,
+  events,
+  onOpenGame,
 }: ManagementViewProps) {
-  const [localActiveTab, setLocalActiveTab] = useState<'leagues' | 'tournaments' | 'search' | 'teams' | 'seasons' | 'players' | 'rosters' | 'games' | 'videos' | 'roles' | 'events' | 'import' | 'merge'>('teams');
-  const activeTab = activeTabProp || localActiveTab;
-  const setActiveTab = setActiveTabProp || setLocalActiveTab;
+  const sections = visibleSections(role);
+  const allowed = (action: ManageAction) => can(role, action);
+  // A moderator who lands on an admin section (an old link, or the admin dropping to "View As:
+  // Moderator") goes to the first section they can use instead.
+  useEffect(() => {
+    if (!canOpenSection(role, activeTab)) setActiveTab(DEFAULT_MANAGE_SECTION);
+  }, [role, activeTab, setActiveTab]);
+  // Which section has its add form open, and the search text per section.
+  const [addingIn, setAddingIn] = useState<ManageSection | null>(null);
+  const [sectionSearch, setSectionSearch] = useState<Partial<Record<ManageSection, string>>>({});
+  const searchFor = (k: ManageSection) => sectionSearch[k] || '';
+  const setSearchFor = (k: ManageSection) => (q: string) => setSectionSearch(prev => ({ ...prev, [k]: q }));
+  const matches = (k: ManageSection, ...fields: unknown[]) => {
+    const q = searchFor(k).trim().toLowerCase();
+    return !q || fields.filter(Boolean).join(' ').toLowerCase().includes(q);
+  };
+  useEffect(() => { setAddingIn(null); }, [activeTab]);
   const [newItemFirstName, setNewItemFirstName] = useState('');
   const [newItemLastName, setNewItemLastName] = useState('');
   const [newPlayerPreferredName, setNewPlayerPreferredName] = useState('');
   const [newPlayerNickname, setNewPlayerNickname] = useState('');
-  const [newPlayerGender, setNewPlayerGender] = useState<PlayerGender | ''>('');
-  // Admin-only lookup of current gender per player id. Fetched directly from the players
-  // collection (never from the aggregated/players blob) so this never reaches public views.
-  const [playerGenderMap, setPlayerGenderMap] = useState<Record<string, PlayerGender | undefined>>({});
-  const hiddenPlayerIdSet = useMemo(() => new Set(hiddenPlayerIds), [hiddenPlayerIds]);
-  useEffect(() => {
-    if (activeTab !== 'players') return;
-    let cancelled = false;
-    getDocs(collection(db, 'players')).then(snap => {
-      if (cancelled) return;
-      const map: Record<string, PlayerGender | undefined> = {};
-      snap.docs.forEach(d => { const g = d.data().gender; if (g) map[d.id] = g; });
-      setPlayerGenderMap(map);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [activeTab]);
 
   // League Creation State
   const [newLeagueName, setNewLeagueName] = useState('');
   const [newLeagueDivisionsStr, setNewLeagueDivisionsStr] = useState('');
   
+  const hiddenPlayerIdSet = useMemo(() => new Set(hiddenPlayerIds), [hiddenPlayerIds]);
+
   // Tournament Creation State
-  const [newTournamentName, setNewTournamentName] = useState('');
-  const [newTournamentSeasonId, setNewTournamentSeasonId] = useState('');
+  const [newTournament, setNewTournament] = useState(EMPTY_TOURNAMENT);
   
   // Team Creation State
   const [newTeamLeagueId, setNewTeamLeagueId] = useState('');
@@ -2813,71 +2854,40 @@ function ManagementView({
     return `${p.firstName} ${p.lastName}`;
   };
 
+  if (!canOpenSection(role, activeTab)) return null;
+
+  const modCount = sections.filter(sec => sec.minRole === 'moderator').length;
+
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <h2 className="text-3xl font-bold">Database Management</h2>
-          <button
-            onClick={async () => {
-              if (!confirm('WARNING: This will completely rebuild all database caches directly from raw documents, forcefully wiping any phantom duplicates or corrupted list data. Proceed?')) return;
-              try {
-                toast.info('Rebuilding caches... Please wait...', { duration: 5000 });
-
-                const vSnap = await getDocs(collection(db, 'videos'));
-                const gSnap = await getDocs(collection(db, 'games'));
-                const pSnap = await getDocs(collection(db, 'players'));
-                const tSnap = await getDocs(collection(db, 'teams'));
-                const sSnap = await getDocs(collection(db, 'seasons'));
-                const rSnap = await getDocs(collection(db, 'rosters'));
-
-                const serialize = (d: any) => d?.createdAt ? serializeTimestamp(d.createdAt) : undefined;
-
-                const safeVData = vSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-                const safeGData = gSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-                const safePData = pSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-                const safeTData = tSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-                const safeSData = sSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-                const safeRData = rSnap.docs.map(doc => ({ ...doc.data(), id: doc.id, createdAt: serialize(doc.data()) }));
-
-                const batch = writeBatch(db);
-                batch.set(doc(db, 'aggregated', 'videos'), { data: safeVData });
-                batch.set(doc(db, 'aggregated', 'games'), { data: safeGData });
-                batch.set(doc(db, 'aggregated', 'players'), { data: safePData });
-                batch.set(doc(db, 'aggregated', 'teams'), { data: safeTData });
-                batch.set(doc(db, 'aggregated', 'seasons'), { data: safeSData });
-                batch.set(doc(db, 'aggregated', 'rosters'), { data: safeRData });
-
-                await batch.commit();
-                toast.success('System Caches rebuilt successfully! Phantom duplicates destroyed.');
-                onRefreshData();
-              } catch (e: any) {
-                console.error('Cache rebuild failed:', e);
-                toast.error('Failed to repair caches: ' + e.message);
-              }
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-700 font-bold rounded-lg text-xs transition-colors"
-          >
-            <Database className="w-4 h-4" /> REPAIR CACHES
-          </button>
+    <div className="space-y-6 -mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div>
+          <h2 className="text-3xl font-bold">Manage</h2>
+          <p className="text-sm text-gray-500">
+            {isAdmin ? 'Moderator sections, then admin-only tools.' : 'Teams, players, rosters and games that every author picks from.'}
+          </p>
         </div>
-        <div className="flex bg-gray-50 p-1 rounded-xl border border-gray-200">
-          {(['leagues', 'tournaments', 'search', 'teams', 'seasons', 'players', 'rosters', 'games', 'videos', 'roles', 'events', 'import', 'merge'] as const).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                "px-4 py-2 rounded-lg text-sm font-bold capitalize transition-all",
-                activeTab === tab ? "bg-red-600 text-white shadow-lg" : "text-gray-500 hover:text-gray-900"
-              )}
-            >
-              {tab}
-            </button>
+        <div data-tour="create-tabs" className="flex flex-wrap items-center bg-gray-50 p-1 rounded-xl border border-gray-200">
+          {sections.map((sec, i) => (
+            <React.Fragment key={sec.key}>
+              {/* The admin sees where the moderator sections stop. */}
+              {i === modCount && <span className="w-px h-6 bg-gray-300 mx-1" title="Admin only from here" />}
+              <button
+                onClick={() => setActiveTab(sec.key)}
+                className={cn(
+                  "px-3 py-2 rounded-lg text-sm font-bold transition-all",
+                  activeTab === sec.key ? "bg-red-600 text-white shadow-lg" : sec.minRole === 'admin' ? "text-gray-400 hover:text-gray-900" : "text-gray-500 hover:text-gray-900"
+                )}
+              >
+                {sec.label}
+              </button>
+            </React.Fragment>
           ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      {/* Keyed by section so switching sections never carries rows or open editors across. */}
+      <div key={activeTab} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {activeTab === 'events' ? (
           <EventsManagementTab games={games} teams={teams} players={players} videos={videos} />
         ) : activeTab === 'import' ? (
@@ -4710,7 +4720,7 @@ function ManagementView({
             <div className="bg-gray-50 border border-gray-200 rounded-2xl p-8">
               <h3 className="text-xl font-bold mb-4">Moderators</h3>
               <p className="text-gray-500 mb-2">
-                Moderators get the Create tab and are the only people who can mark a team's
+                Moderators get the first five Manage sections (Games through Players) and are the only people who can mark a team's
                 tracking complete, or accept a suggested edit.
               </p>
               <p className="text-gray-500 mb-8">
@@ -4744,7 +4754,7 @@ function ManagementView({
                     you promote them straight from the leaderboard. */}
                 <p className="text-[11px] text-gray-400 mt-2">
                   A user can copy their own ID from the chip in the header. You can also promote
-                  someone directly from the leaderboard on the Create tab. Granting and revoking
+                  someone directly from the leaderboard in Manage &gt; Activity. Granting and revoking
                   moderator access is admin-only — moderators cannot promote each other.
                 </p>
                 <div className="flex-1 overflow-y-auto mt-4 divide-y divide-gray-100">
@@ -4767,44 +4777,270 @@ function ManagementView({
             </div>
           </div>
         ) : activeTab === 'rosters' ? (
-          <UnifiedRosterEditor
-            teams={teams}
-            seasons={seasons}
-            players={players}
-            rosters={rosters}
-            rosterPlayers={rosterPlayers}
-            leagues={leagues}
-            selectedRosterId={selectedRosterId}
-            setSelectedRosterId={setSelectedRosterId}
-            onAddTeam={onAddTeam}
-            onAddPlayer={onAddPlayer}
-            onAddPlayerToRoster={onAddPlayerToRoster}
-            onRemovePlayerFromRoster={onRemovePlayerFromRoster}
-            onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
-            onCreateRoster={onCreateRoster}
-            onCopyRoster={onCopyRoster}
-            onDeleteRoster={onDeleteRoster}
-          />
+          <div className="lg:col-span-3">
+            <UnifiedRosterEditor
+              teams={teams}
+              seasons={seasons}
+              players={players}
+              rosters={rosters}
+              rosterPlayers={rosterPlayers}
+              leagues={leagues}
+              selectedRosterId={selectedRosterId}
+              setSelectedRosterId={setSelectedRosterId}
+              onAddTeam={allowed('team.add') ? onAddTeam : undefined}
+              onAddPlayer={onAddPlayer}
+              onAddPlayerToRoster={onAddPlayerToRoster}
+              onRemovePlayerFromRoster={allowed('roster.removePlayer') ? onRemovePlayerFromRoster : undefined}
+              onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
+              onCreateRoster={onCreateRoster}
+              onCopyRoster={onCopyRoster}
+              onDeleteRoster={allowed('roster.delete') ? onDeleteRoster : undefined}
+            />
+          </div>
         ) : activeTab === 'merge' ? (
           <MergePlayersTab
             players={players}
             allRosterPlayers={allRosterPlayers}
             onRefreshData={onRefreshData}
           />
-        ) : activeTab === 'players' ? (
-          <>
-            <div className="lg:col-span-2 space-y-4">
-              <div className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col max-h-[800px]">
-                <div className="p-4 border-b border-gray-200 bg-gray-50/50 flex flex-col gap-3 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold capitalize">Existing Players</h3>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-gray-400 font-medium">{players.length} items</span>
-                      <label className="px-3 py-1.5 text-xs font-medium bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors cursor-pointer border border-gray-300">
+        ) : activeTab === 'activity' ? (
+          <div className="lg:col-span-3 space-y-8">
+            <RecentEventsView games={games} teams={teams} seasons={seasons} onOpenGame={onOpenGame} />
+            <LeaderboardView events={events} moderatorUids={moderatorUids} onMakeModerator={allowed('role.grant') ? onAddRole : undefined} />
+          </div>
+        ) : activeTab === 'games' ? (() => {
+          const teamName = (id: string) => teams.find(t => t.id === id)?.name || '';
+          const list = [...games]
+            .sort((a, b) => new Date(serializeTimestamp(b.createdAt)).getTime() - new Date(serializeTimestamp(a.createdAt)).getTime())
+            .filter(g => matches('games', g.id, teamName(g.homeTeamId), teamName(g.awayTeamId), (g as any).tag, (g as any).date,
+              tournaments.find(t => t.id === (g as any).tournamentId)?.name));
+          const divisions = leagues.find(l => l.id === newVideoData.leagueId)?.divisions;
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Games" count={games.length} shown={list.length}
+                search={searchFor('games')} onSearch={setSearchFor('games')} searchPlaceholder="Search by team, tournament, tag or date..."
+                addLabel={allowed('game.add') ? 'Add game' : undefined} onAdd={() => setAddingIn('games')} adding={addingIn === 'games'}
+                dataTour="create-game-list" addTour="create-game-form"
+              >
+                {addingIn === 'games' && (
+                  <AddPanel
+                    title="Add a game"
+                    submitLabel="Add game"
+                    note="Paste the YouTube link and pick both teams. Once it exists, any author can open it and start recording."
+                    saving={isAddingGame}
+                    canSubmit={!!searchQuery.trim() && !!newVideoData.homeTeamId && !!newVideoData.awayTeamId}
+                    onSubmit={() => onAddGame({ preventDefault() {} } as React.FormEvent)}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <Field label="YouTube link or video ID *" className="md:col-span-2 lg:col-span-3">
+                      <input type="text" required value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className={fieldClass()} />
+                    </Field>
+                    <Field label="Home team *">
+                      <select required value={newVideoData.homeTeamId} onChange={e => setNewVideoData({ ...newVideoData, homeTeamId: e.target.value })} className={fieldClass()}>
+                        <option value="">Select...</option>
+                        {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Away team *">
+                      <select required value={newVideoData.awayTeamId} onChange={e => setNewVideoData({ ...newVideoData, awayTeamId: e.target.value })} className={fieldClass()}>
+                        <option value="">Select...</option>
+                        {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Date">
+                      <input type="date" value={newVideoData.date || ''} onChange={e => setNewVideoData({ ...newVideoData, date: e.target.value })} className={fieldClass()} />
+                    </Field>
+                    <Field label="Tournament">
+                      <select value={newVideoData.tournamentId || ''} onChange={e => setNewVideoData({ ...newVideoData, tournamentId: e.target.value })} className={fieldClass()}>
+                        <option value="">None</option>
+                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.year ? `${t.year} ` : ''}{t.name}{t.division ? ` (${t.division})` : ''}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Season">
+                      <select value={newVideoData.seasonId || ''} onChange={e => setNewVideoData({ ...newVideoData, seasonId: e.target.value })} className={fieldClass()}>
+                        <option value="">None</option>
+                        {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="League">
+                      <select value={newVideoData.leagueId || ''} onChange={e => setNewVideoData({ ...newVideoData, leagueId: e.target.value, division: '' })} className={fieldClass()}>
+                        <option value="">None</option>
+                        {leagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Division">
+                      {divisions?.length ? (
+                        <select value={newVideoData.division || ''} onChange={e => setNewVideoData({ ...newVideoData, division: e.target.value })} className={fieldClass()}>
+                          <option value="">None</option>
+                          {divisions.map(d => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                      ) : (
+                        <input type="text" value={newVideoData.division || ''} onChange={e => setNewVideoData({ ...newVideoData, division: e.target.value })} className={fieldClass()} />
+                      )}
+                    </Field>
+                    <Field label="Tag">
+                      <input type="text" placeholder="e.g. Finals" value={newVideoData.tag || ''} onChange={e => setNewVideoData({ ...newVideoData, tag: e.target.value })} className={fieldClass()} />
+                    </Field>
+                    {isAdmin && (
+                      <Field label="Game ID override" hint="(advanced)">
+                        <input type="text" value={newVideoData.gameId || ''} onChange={e => setNewVideoData({ ...newVideoData, gameId: e.target.value })} className={fieldClass(false, 'font-mono text-xs')} />
+                      </Field>
+                    )}
+                  </AddPanel>
+                )}
+                {/* The aggregated games list can hold the same game twice (see handleDeleteGame's
+                    per-tag delete), so the index is part of the key. */}
+                {list.map((g, i) => (
+                  <GameEditRow
+                    key={`${g.id}:${i}`}
+                    game={g}
+                    seasons={seasons}
+                    teams={teams}
+                    videos={videos}
+                    leagues={leagues}
+                    tournaments={tournaments}
+                    onDeleteGame={onDeleteGame}
+                    onRefreshData={onRefreshData}
+                    isAdmin={isAdmin}
+                    canEdit={allowed('game.edit')}
+                    canDelete={allowed('game.delete')}
+                    onBeforeWrite={() => guard('game.edit')}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{games.length ? 'No games match.' : 'No games yet.'}</EmptyRow>}
+              </SectionCard>
+            </div>
+          );
+        })() : activeTab === 'teams' ? (() => {
+          const list = [...teams]
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+            .filter(t => matches('teams', t.name, t.nickname, (t as any).league, leagues.find(l => l.id === t.leagueId)?.name, t.division));
+          const divisions = leagues.find(l => l.id === newTeamLeagueId)?.divisions;
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Teams" count={teams.length} shown={list.length}
+                search={searchFor('teams')} onSearch={setSearchFor('teams')} searchPlaceholder="Search by name, league or division. Check here before adding a team."
+                addLabel={allowed('team.add') ? 'Add team' : undefined} onAdd={() => setAddingIn('teams')} adding={addingIn === 'teams'}
+                dataTour="create-team-list" addTour="create-team-form"
+              >
+                {addingIn === 'teams' && (
+                  <AddPanel
+                    title="Add a team"
+                    submitLabel="Add team"
+                    note="Spell it the way the league does. A duplicate splits one club's history across two records."
+                    canSubmit={!!newItemFirstName.trim()}
+                    onSubmit={async () => {
+                      const id = await onAddTeam(newItemFirstName.trim(), newTeamLeagueId || undefined, newTeamDivision || undefined);
+                      if (!id) return;
+                      toast.success(`Added ${newItemFirstName.trim()}`);
+                      setNewItemFirstName(''); setNewTeamLeagueId(''); setNewTeamDivision(''); setAddingIn(null);
+                    }}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <Field label="Name *">
+                      <input type="text" required placeholder="e.g. Austin Outlaws" value={newItemFirstName} onChange={e => setNewItemFirstName(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="League">
+                      <select value={newTeamLeagueId} onChange={e => { setNewTeamLeagueId(e.target.value); setNewTeamDivision(''); }} className={fieldClass()}>
+                        <option value="">None</option>
+                        {leagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Division">
+                      {divisions?.length ? (
+                        <select value={newTeamDivision} onChange={e => setNewTeamDivision(e.target.value)} className={fieldClass()}>
+                          <option value="">None</option>
+                          {divisions.map(d => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                      ) : (
+                        <input type="text" placeholder="e.g. College" value={newTeamDivision} onChange={e => setNewTeamDivision(e.target.value)} className={fieldClass()} />
+                      )}
+                    </Field>
+                  </AddPanel>
+                )}
+                {list.map(t => (
+                  <TeamEditRow
+                    key={t.id}
+                    team={t}
+                    onDeleteTeam={onDeleteTeam}
+                    onRefreshData={onRefreshData}
+                    canEdit={allowed('team.edit')}
+                    canDelete={allowed('team.delete')}
+                    canEditManagers={allowed('team.editManagers')}
+                    onBeforeWrite={managersChanged => guard('team.edit') && (!managersChanged || guard('team.editManagers'))}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{teams.length ? 'No teams match.' : 'No teams yet.'}</EmptyRow>}
+              </SectionCard>
+            </div>
+          );
+        })() : activeTab === 'tournaments' ? (() => {
+          const seasonName = (id?: string) => { const s = seasons.find(x => x.id === id); return s ? getSeasonDisplayName(s, leagues) : ''; };
+          const list = [...tournaments]
+            .sort((a: any, b: any) => (b.startDate || '').localeCompare(a.startDate || '') || (a.name || '').localeCompare(b.name || ''))
+            .filter((t: any) => matches('tournaments', t.name, t.location, seasonName(t.seasonId)));
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Tournaments" count={tournaments.length} shown={list.length}
+                search={searchFor('tournaments')} onSearch={setSearchFor('tournaments')} searchPlaceholder="Search by name, season or location..."
+                addLabel={allowed('tournament.add') ? 'Add tournament' : undefined} onAdd={() => setAddingIn('tournaments')} adding={addingIn === 'tournaments'}
+              >
+                {addingIn === 'tournaments' && (
+                  <AddPanel
+                    title="Add a tournament"
+                    submitLabel="Add tournament"
+                    canSubmit={!!newTournament.name.trim() && !!newTournament.seasonId}
+                    onSubmit={async () => {
+                      const t = newTournament;
+                      const id = await onAddTournament(t.name.trim(), t.seasonId, t.startDate || undefined, t.endDate || undefined, t.location.trim() || undefined);
+                      if (!id) return;
+                      setNewTournament(EMPTY_TOURNAMENT); setAddingIn(null);
+                    }}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <TournamentFields
+                      form={newTournament}
+                      set={k => e => setNewTournament(prev => ({ ...prev, [k]: e.target.value }))}
+                      seasons={seasons}
+                      leagues={leagues}
+                    />
+                  </AddPanel>
+                )}
+                {list.map((t: any) => (
+                  <TournamentEditRow
+                    key={t.id}
+                    tournament={t}
+                    seasons={seasons}
+                    leagues={leagues}
+                    onEditTournament={onEditTournament}
+                    onDeleteTournament={onDeleteTournament}
+                    canEdit={allowed('tournament.edit')}
+                    canDelete={allowed('tournament.delete')}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{tournaments.length ? 'No tournaments match.' : 'No tournaments yet.'}</EmptyRow>}
+              </SectionCard>
+            </div>
+          );
+        })() : activeTab === 'players' ? (() => {
+          const list = players.filter(p => matches('players', p.firstName, p.lastName, p.preferredName, p.nickname, p.id));
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Players" count={players.length} shown={list.length}
+                search={searchFor('players')} onSearch={setSearchFor('players')} searchPlaceholder="Search by name or nickname. Check here before adding a player."
+                addLabel={allowed('player.add') ? 'Add player' : undefined} onAdd={() => setAddingIn('players')} adding={addingIn === 'players'}
+                dataTour="create-player-list" addTour="create-player-form"
+                headerActions={allowed('player.importCsv') && (
+                  <label className="px-3 py-2 text-sm font-bold text-gray-600 bg-white border border-gray-200 rounded-lg hover:border-gray-400 transition-colors cursor-pointer">
                         Upload CSV
                         <input type="file" accept=".csv" className="hidden" onChange={async (ev) => {
                           const file = ev.target.files?.[0];
                           if (!file) return;
+                          if (!guard('player.importCsv')) { ev.target.value = ''; return; }
                           ev.target.value = '';
                           const Papa = (await import('papaparse')).default;
                           Papa.parse(file, {
@@ -4849,437 +5085,186 @@ function ManagementView({
                           });
                         }} />
                       </label>
-                    </div>
-                  </div>
-                  <div className="relative">
-                    <input 
-                      placeholder="Search existing players..." 
-                      value={playerSearchText}
-                      onChange={e => setPlayerSearchText(e.target.value)}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 pl-11 focus:border-red-500 outline-none text-sm shadow-sm"
-                    />
-                    <Search className="w-5 h-5 text-gray-400 absolute left-4 top-3" />
-                  </div>
-                </div>
-                <div className="overflow-y-auto custom-scrollbar flex-1 divide-y divide-gray-100 bg-white">
-                  {players
-                    .filter(p => !playerSearchText || `${p.firstName} ${p.lastName}`.toLowerCase().includes(playerSearchText.toLowerCase()))
-                    .map(p => (
-                      <PlayerEditRow
-                        key={p.id}
-                        player={p}
-                        initialGender={playerGenderMap[p.id]}
-                        showGenderField
-                        hiddenFromStats={hiddenPlayerIdSet.has(p.id)}
-                        onToggleHiddenFromStats={onToggleHiddenPlayer}
-                        allRosterPlayers={allRosterPlayers}
-                        rosters={rosters}
-                        teams={teams}
-                        seasons={seasons}
-                        leagues={leagues}
-                        onEditPlayer={onEditPlayer}
-                        onDeletePlayer={onDeletePlayer}
-                      />
-                    ))}
-                  {players.filter(p => !playerSearchText || `${p.firstName} ${p.lastName}`.toLowerCase().includes(playerSearchText.toLowerCase())).length === 0 && (
-                    <div className="p-12 text-center text-gray-400 flex flex-col items-center">
-                      <User className="w-8 h-8 mb-2 opacity-50" />
-                      <p>No matching players found.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-            
-            <div className="lg:col-span-1 space-y-6">
-              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 sticky top-6">
-                <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-red-500" />
-                  Add New Player
-                </h3>
-                <div className="space-y-4">
-                  <input
-                    type="text"
-                    placeholder="First Name (Legal/Roster)... *"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                    value={newItemFirstName}
-                    onChange={e => setNewItemFirstName(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Last Name... *"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                    value={newItemLastName}
-                    onChange={e => setNewItemLastName(e.target.value)}
-                  />
-                  <div className="pt-2 pb-1 text-xs font-bold text-gray-400 uppercase tracking-wider">Optional Identity Fields</div>
-                  <input
-                    type="text"
-                    placeholder="Preferred First Name"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                    value={newPlayerPreferredName}
-                    onChange={e => setNewPlayerPreferredName(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Nickname"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                    value={newPlayerNickname}
-                    onChange={e => setNewPlayerNickname(e.target.value)}
-                  />
-                  <div className="pt-2 pb-1 text-xs font-bold text-gray-400 uppercase tracking-wider">Roster Eligibility (Internal — Never Displayed)</div>
-                  <select
-                    value={newPlayerGender}
-                    onChange={e => setNewPlayerGender(e.target.value as PlayerGender | '')}
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                  >
-                    <option value="">Gender... *</option>
-                    <option value="M">Man (M)</option>
-                    <option value="W">Woman (W)</option>
-                    <option value="NB">Non-binary (NB)</option>
-                  </select>
-                  <button
-                    onClick={() => {
-                      if (!newItemFirstName || !newItemLastName) return;
-                      onAddPlayer(newItemFirstName, newItemLastName, newPlayerPreferredName, newPlayerNickname, newPlayerGender || undefined);
-                      setNewItemFirstName('');
-                      setNewItemLastName('');
-                      setNewPlayerPreferredName('');
-                      setNewPlayerNickname('');
-                      setNewPlayerGender('');
-                    }}
-                    className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl transition-all shadow-sm hover:shadow-md"
-                  >
-                    Create Player
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Creation Form */}
-            <div className="lg:col-span-1 space-y-6">
-              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6">
-                <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-red-400" />
-                  {activeTab === 'games' ? 'Track New Video' : `Add New ${activeTab.slice(0, -1)}`}
-                </h3>
-
-                {activeTab === 'games' ? (
-                  <div className="flex flex-col items-center justify-center text-center p-8 bg-gray-100 rounded-xl border border-dashed border-gray-300">
-                    <Activity className="w-12 h-12 text-gray-300 mb-4" />
-                    <p className="text-gray-500 text-sm">Return to the <strong className="text-gray-700 font-bold">Tracker</strong> view and click <strong className="text-red-500 font-bold">Create New Game Link</strong> to add a game.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {activeTab === 'seasons' ? (
-                      <>
-                        <select
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newSeasonLeague}
-                          onChange={e => {
-                            setNewSeasonLeague(e.target.value);
-                            setNewSeasonDivision('');
-                          }}
-                        >
-                          <option value="">-- Select League --</option>
-                          {leagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                        </select>
-                        {newSeasonLeague && leagues.find(l => l.id === newSeasonLeague)?.divisions?.length ? (
-                          <select
-                            className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                            value={newSeasonDivision}
-                            onChange={e => setNewSeasonDivision(e.target.value)}
-                          >
-                            <option value="">-- Select Division (Optional) --</option>
-                            {leagues.find(l => l.id === newSeasonLeague)?.divisions?.map(d => (
-                              <option key={d} value={d}>{d}</option>
-                            ))}
-                          </select>
-                        ) : null}
-                        <input
-                          type="text"
-                          placeholder="Year (e.g., 2024)"
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newSeasonYear}
-                          onChange={e => setNewSeasonYear(e.target.value)}
-                        />
-                        <select
-                          className="w-full p-2 lg:p-3 border border-gray-200 rounded-lg lg:rounded-xl text-sm outline-none focus:border-red-400 focus:ring-1 focus:ring-red-400"
-                          value={newSeasonTournamentId}
-                          onChange={e => setNewSeasonTournamentId(e.target.value)}
-                        >
-                          <option value="">-- Championship Tournament (Optional) --</option>
-                          {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
-                        </select>
-                      </>
-                    ) : activeTab === 'teams' ? (
-                      <>
-                        <input
-                          type="text"
-                          placeholder="Team Name..."
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newItemFirstName}
-                          onChange={e => setNewItemFirstName(e.target.value)}
-                        />
-                        <select
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newTeamLeagueId}
-                          onChange={e => {
-                            setNewTeamLeagueId(e.target.value);
-                            setNewTeamDivision(''); // Reset division when league changes
-                          }}
-                        >
-                          <option value="">-- Select League (Optional) --</option>
-                          {leagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                        </select>
-                        {newTeamLeagueId && leagues.find(l => l.id === newTeamLeagueId)?.divisions?.length ? (
-                          <select
-                            className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                            value={newTeamDivision}
-                            onChange={e => setNewTeamDivision(e.target.value)}
-                          >
-                            <option value="">-- Select Division (Optional) --</option>
-                            {leagues.find(l => l.id === newTeamLeagueId)?.divisions?.map(d => (
-                              <option key={d} value={d}>{d}</option>
-                            ))}
-                          </select>
-                        ) : null}
-                      </>
-                    ) : activeTab === 'leagues' ? (
-                      <>
-                        <input
-                          type="text"
-                          placeholder="League Name..."
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newLeagueName}
-                          onChange={e => setNewLeagueName(e.target.value)}
-                        />
-                        <input
-                          type="text"
-                          placeholder="Divisions (comma separated, Optional)"
-                          className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                          value={newLeagueDivisionsStr}
-                          onChange={e => setNewLeagueDivisionsStr(e.target.value)}
-                        />
-                      </>
-                    ) : activeTab === 'tournaments' ? (
-                      <>
-                        <input type="text" placeholder="Tournament Name..." className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500 mb-2" value={newTournamentName} onChange={e => setNewTournamentName(e.target.value)} />
-                        <select className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500 mb-2" value={newTournamentSeasonId} onChange={e => setNewTournamentSeasonId(e.target.value)}>
-                          <option value="">-- Select Season --</option>
-                          {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
-                        </select>
-                      </>
-                    ) : (
-                      <input
-                        type="text"
-                        placeholder={`${activeTab.slice(0, -1)} Name...`}
-                        className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                        value={newItemFirstName}
-                        onChange={e => setNewItemFirstName(e.target.value)}
-                      />
-                    )}
-                    <button
-                      onClick={() => {
-                        if (activeTab === 'seasons') {
-                          if (!newSeasonLeague || !newSeasonYear) return;
-                          const selectedLeagueName = leagues.find(l => l.id === newSeasonLeague)?.name || 'Unknown';
-                          const divStr = newSeasonDivision ? ` (${newSeasonDivision})` : '';
-                          const name = `${selectedLeagueName}${divStr} ${newSeasonYear}`;
-                          onAddSeason(name, newSeasonLeague, newSeasonDivision || undefined, newSeasonYear, newSeasonTournamentId);
-                          setNewSeasonYear('');
-                          setNewSeasonTournamentId('');
-                          setNewSeasonDivision('');
-                        } else if (activeTab === 'teams') {
-                          if (!newItemFirstName) return;
-                          onAddTeam(newItemFirstName, newTeamLeagueId || undefined, newTeamDivision || undefined);
-                          setNewItemFirstName('');
-                          setNewTeamLeagueId('');
-                          setNewTeamDivision('');
-                        } else if (activeTab === 'tournaments') {
-                          if (!newTournamentName || !newTournamentSeasonId) return;
-                          onAddTournament(newTournamentName, newTournamentSeasonId);
-                          setNewTournamentName('');
-                          setNewTournamentSeasonId('');
-                        } else if (activeTab === 'leagues') {
-                          if (!newLeagueName) return;
-                          const divs = newLeagueDivisionsStr.split(',').map(s => s.trim()).filter(Boolean);
-                          onAddLeague(newLeagueName, divs.length > 0 ? divs : undefined);
-                          setNewLeagueName('');
-                          setNewLeagueDivisionsStr('');
-                        } else {
-                          if (!newItemFirstName) return;
-                          setNewItemFirstName('');
-                        }
-                      }}
-                      className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl transition-all"
-                    >
-                    </button>
-                  </div>
                 )}
-              </div>
+              >
+                {addingIn === 'players' && (
+                  <AddPanel
+                    title="Add a player"
+                    submitLabel="Add player"
+                    note="Legal or roster name first; that's what official rosters match against. Preferred name and nickname are what the site shows."
+                    canSubmit={!!newItemFirstName.trim() && !!newItemLastName.trim()}
+                    onSubmit={async () => {
+                      const id = await onAddPlayer(newItemFirstName.trim(), newItemLastName.trim(), newPlayerPreferredName.trim(), newPlayerNickname.trim(), );
+                      if (!id) return;
+                      toast.success(`Added ${newItemFirstName.trim()} ${newItemLastName.trim()}`);
+                      setNewItemFirstName(''); setNewItemLastName(''); setNewPlayerPreferredName(''); setNewPlayerNickname('');
+                      setAddingIn(null);
+                    }}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <Field label="First name *" hint="(legal / roster)">
+                      <input type="text" required value={newItemFirstName} onChange={e => setNewItemFirstName(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="Last name *">
+                      <input type="text" required value={newItemLastName} onChange={e => setNewItemLastName(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="Preferred first name">
+                      <input type="text" value={newPlayerPreferredName} onChange={e => setNewPlayerPreferredName(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="Nickname">
+                      <input type="text" value={newPlayerNickname} onChange={e => setNewPlayerNickname(e.target.value)} className={fieldClass()} />
+                    </Field>
+                  </AddPanel>
+                )}
+                {list.map(p => (
+                  <PlayerEditRow
+                    key={p.id}
+                    player={p}
+                    hiddenFromStats={hiddenPlayerIdSet.has(p.id)}
+                    onToggleHiddenFromStats={allowed('player.hideFromStats') ? onToggleHiddenPlayer : undefined}
+                    allRosterPlayers={allRosterPlayers}
+                    rosters={rosters}
+                    teams={teams}
+                    seasons={seasons}
+                    leagues={leagues}
+                    onEditPlayer={onEditPlayer}
+                    onDeletePlayer={onDeletePlayer}
+                    canEdit={allowed('player.edit')}
+                    canDelete={allowed('player.delete')}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{players.length ? 'No players match.' : 'No players yet.'}</EmptyRow>}
+              </SectionCard>
             </div>
-
-            {/* List View */}
-            <div className="lg:col-span-2 space-y-4">
-              <div className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden">
-                <div className="p-4 border-b border-gray-200 bg-gray-50/50 flex items-center justify-between">
-                  <h3 className="font-bold capitalize">{activeTab} List</h3>
-                  <span className="text-xs text-gray-400">
-                    {activeTab === 'leagues' && leagues.length}
-                    {activeTab === 'tournaments' && tournaments.length}
-                    {activeTab === 'teams' && teams.length}
-                    {activeTab === 'seasons' && seasons.length}
-                    {activeTab === 'games' && games.length}
-                    {activeTab === 'videos' && videos.length}
-                    {' items'}
-                  </span>
-                </div>
-
-                <div className="divide-y divide-neutral-800 max-h-[600px] overflow-y-auto custom-scrollbar">
-                  {activeTab === 'leagues' && leagues.map(l => (
-                    <div key={l.id} className="p-4 flex items-center justify-between hover:bg-gray-200/50 transition-colors group border-b border-gray-100 last:border-0">
-                      <div>
-                        <p className="font-bold">{l.name}</p>
-                        <p className="text-[10px] text-gray-400 uppercase">Divisions: {l.divisions?.join(', ') || 'None'} | ID: {l.id}</p>
-                      </div>
-                      <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                        <button
-                          onClick={() => {
-                            const newName = prompt(`Edit Name for ${l.name}:`, `${l.name}`);
-                            if (!newName) return;
-                            const newDivs = prompt(`Edit Divisions (comma separated):`, `${l.divisions?.join(', ') || ''}`);
-                            if (newDivs === null) return;
-                            const divArr = newDivs.split(',').map(d => d.trim()).filter(Boolean);
-                            onEditLeague(l.id, newName, divArr.length > 0 ? divArr : undefined);
-                          }}
-                          className="p-2 text-gray-400 hover:text-amber-500 rounded-full hover:bg-white"
-                          title="Edit League"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => { if (confirm(`Delete league ${l.name}?`)) onDeleteLeague(l.id); }}
-                          className="p-2 text-gray-400 hover:text-red-500 rounded-full hover:bg-white"
-                          title="Delete League"
-                        >
-                          <XCircle className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  {activeTab === 'tournaments' && tournaments.map(t => (
-                    <div key={t.id} className="p-4 flex items-center justify-between hover:bg-gray-200/50 transition-colors group border-b border-gray-100 last:border-0">
-                      <div>
-                        <p className="font-bold">{t.name}</p>
-                        <p className="text-[10px] text-gray-400 uppercase">Year: {t.year || 'N/A'} | League: {t.leagueId ? leagues.find(l => l.id === t.leagueId)?.name : 'None'} | Div: {t.division || 'None'} | ID: {t.id}</p>
-                      </div>
-                      <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                        <button
-                          onClick={() => {
-                            const newName = prompt(`Edit Name for ${t.name}:`, `${t.name}`);
-                            if (!newName) return;
-                            
-                            // Native prompt doesn't easily support dropdowns, so we'll leave it simple for now,
-                            // or allow them to paste the season ID, but practically, we should find a better UI later.
-                            // For now, prompt for the exact Season ID (since they can copy it from the UI or just use the Add form).
-                            const currentSeasonStr = seasons.find(s => s.id === t.seasonId)?.name || 'None';
-                            const newSeasonName = prompt(`Edit Season for ${t.name} (Type exact Season Name below or cancel to keep ${currentSeasonStr}):`, `${currentSeasonStr}`);
-                            
-                            let newSeasonId = t.seasonId;
-                            if (newSeasonName && newSeasonName !== currentSeasonStr) {
-                               const matched = seasons.find(s => s.name.toLowerCase() === newSeasonName.toLowerCase());
-                               if (matched) newSeasonId = matched.id;
-                               else {
-                                  alert(`Could not find a season perfectly matching "${newSeasonName}". Season unchanged.`);
-                               }
-                            }
-                            onEditTournament(t.id, newName, newSeasonId || '');
-                          }}
-                          className="p-2 text-gray-400 hover:text-amber-500 rounded-full hover:bg-white"
-                          title="Edit Tournament"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => { if (confirm(`Delete tournament ${t.name}?`)) onDeleteTournament(t.id); }}
-                          className="p-2 text-gray-400 hover:text-red-500 rounded-full hover:bg-white"
-                          title="Delete Tournament"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  {activeTab === 'teams' && teams.map(t => (
-                    <TeamEditRow
-                      key={t.id}
-                      team={t}
-                      onDeleteTeam={onDeleteTeam}
-                      onRefreshData={onRefreshData}
-                    />
-                  ))}
-                  {activeTab === 'seasons' && seasons.map(s => (
-                    <SeasonEditRow
-                      key={s.id}
-                      season={s}
-                      leagues={leagues}
-                      onEditSeason={onEditSeason}
-                      onDeleteSeason={onDeleteSeason}
-                    />
-                  ))}
-                  {activeTab === 'games' && [...games].sort((a, b) => new Date(serializeTimestamp(b.createdAt)).getTime() - new Date(serializeTimestamp(a.createdAt)).getTime()).map(g => (
-                    <GameEditRow
-                      key={g.id}
-                      game={g}
-                      seasons={seasons}
-                      teams={teams}
-                      videos={videos}
-                      leagues={leagues}
-                      tournaments={tournaments}
-                      onDeleteGame={onDeleteGame}
-                      onRefreshData={onRefreshData}
-                      isAdmin={isAdmin}
-                    />
-                  ))}
-
-                  {activeTab === 'videos' && [...videos].sort((a, b) => new Date(serializeTimestamp(b.createdAt)).getTime() - new Date(serializeTimestamp(a.createdAt)).getTime()).map(v => (
-                    <div key={v.id} className="p-4 flex flex-col gap-3 hover:bg-gray-200/50 transition-colors group border-b border-gray-100 last:border-0">
-                      <div className="flex items-center justify-between border-b border-gray-200/50 pb-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-[10px] bg-gray-100 px-2 py-1 rounded border border-gray-200 text-gray-600">
-                            ID: {v.id}
-                          </span>
-                          <span className="font-mono text-[10px] bg-red-50 text-red-600 font-bold px-2 py-1 rounded border border-red-200">
-                            YT: {v.youtubeId}
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => onDeleteVideo(v.id)}
-                          className="px-2 py-1 bg-white border border-gray-200 text-gray-400 hover:text-red-500 hover:border-red-500 hover:bg-red-50 rounded-md transition-all shadow-sm flex items-center gap-1 text-[10px] uppercase font-bold"
-                        >
-                          <Trash2 className="w-3 h-3" /> Delete
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                        <div className="flex flex-col">
-                           <span className="text-gray-400 uppercase font-bold text-[10px]">Title</span>
-                           <span className="text-gray-900 font-medium">{v.title}</span>
-                        </div>
-                        <div className="flex flex-col">
-                           <span className="text-gray-400 uppercase font-bold text-[10px]">Attached Game ID</span>
-                           <span className="font-mono text-gray-600 break-all">{v.gameId}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+          );
+        })() : activeTab === 'seasons' ? (() => {
+          const list = [...seasons]
+            .sort((a, b) => String(b.year || '').localeCompare(String(a.year || '')) || getSeasonDisplayName(a, leagues).localeCompare(getSeasonDisplayName(b, leagues)))
+            .filter(s => matches('seasons', getSeasonDisplayName(s, leagues), s.year, s.division));
+          const divisions = leagues.find(l => l.id === newSeasonLeague)?.divisions;
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Seasons" count={seasons.length} shown={list.length}
+                search={searchFor('seasons')} onSearch={setSearchFor('seasons')}
+                addLabel={allowed('season.add') ? 'Add season' : undefined} onAdd={() => setAddingIn('seasons')} adding={addingIn === 'seasons'}
+              >
+                {addingIn === 'seasons' && (
+                  <AddPanel
+                    title="Add a season"
+                    submitLabel="Add season"
+                    canSubmit={!!newSeasonLeague && !!newSeasonYear.trim()}
+                    onSubmit={async () => {
+                      const leagueName = leagues.find(l => l.id === newSeasonLeague)?.name || 'Unknown';
+                      const name = `${leagueName}${newSeasonDivision ? ` (${newSeasonDivision})` : ''} ${newSeasonYear.trim()}`;
+                      const id = await onAddSeason(name, newSeasonLeague, newSeasonDivision || undefined, newSeasonYear.trim(), newSeasonTournamentId);
+                      if (!id) return;
+                      toast.success(`Added ${name}`);
+                      setNewSeasonYear(''); setNewSeasonTournamentId(''); setNewSeasonDivision(''); setAddingIn(null);
+                    }}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <Field label="League *">
+                      <select required value={newSeasonLeague} onChange={e => { setNewSeasonLeague(e.target.value); setNewSeasonDivision(''); }} className={fieldClass()}>
+                        <option value="">Select...</option>
+                        {leagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Division">
+                      <select value={newSeasonDivision} onChange={e => setNewSeasonDivision(e.target.value)} disabled={!divisions?.length} className={fieldClass()}>
+                        <option value="">None</option>
+                        {divisions?.map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Year *">
+                      <input type="text" required placeholder="e.g. 2026" value={newSeasonYear} onChange={e => setNewSeasonYear(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="Championship tournament">
+                      <select value={newSeasonTournamentId} onChange={e => setNewSeasonTournamentId(e.target.value)} className={fieldClass()}>
+                        <option value="">None</option>
+                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+                      </select>
+                    </Field>
+                  </AddPanel>
+                )}
+                {list.map(s => (
+                  <SeasonEditRow
+                    key={s.id}
+                    season={s}
+                    leagues={leagues}
+                    tournaments={tournaments}
+                    onEditSeason={onEditSeason}
+                    onDeleteSeason={onDeleteSeason}
+                    canEdit={allowed('season.edit')}
+                    canDelete={allowed('season.delete')}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{seasons.length ? 'No seasons match.' : 'No seasons yet.'}</EmptyRow>}
+              </SectionCard>
             </div>
-          </>
-        )}
+          );
+        })() : activeTab === 'videos' ? (() => {
+          const list = [...videos]
+            .sort((a, b) => new Date(serializeTimestamp(b.createdAt)).getTime() - new Date(serializeTimestamp(a.createdAt)).getTime())
+            .filter(v => matches('videos', v.id, v.title, v.youtubeId, v.gameId));
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Videos" count={videos.length} shown={list.length}
+                search={searchFor('videos')} onSearch={setSearchFor('videos')} searchPlaceholder="Search by title, YouTube ID or game ID. Videos are added with their game."
+              >
+                {list.map(v => (
+                  <VideoRow key={v.id} video={v} games={games} teams={teams} canDelete={allowed('video.delete')} onDeleteVideo={onDeleteVideo} />
+                ))}
+                {list.length === 0 && <EmptyRow>{videos.length ? 'No videos match.' : 'No videos yet.'}</EmptyRow>}
+              </SectionCard>
+            </div>
+          );
+        })() : activeTab === 'leagues' ? (() => {
+          const list = leagues.filter(l => matches('leagues', l.name, l.divisions?.join(' ')));
+          return (
+            <div className="lg:col-span-3">
+              <SectionCard
+                title="Leagues" count={leagues.length} shown={list.length}
+                search={searchFor('leagues')} onSearch={setSearchFor('leagues')}
+                addLabel={allowed('league.add') ? 'Add league' : undefined} onAdd={() => setAddingIn('leagues')} adding={addingIn === 'leagues'}
+              >
+                {addingIn === 'leagues' && (
+                  <AddPanel
+                    title="Add a league"
+                    submitLabel="Add league"
+                    canSubmit={!!newLeagueName.trim()}
+                    onSubmit={async () => {
+                      const divs = newLeagueDivisionsStr.split(',').map(d => d.trim()).filter(Boolean);
+                      const id = await onAddLeague(newLeagueName.trim(), divs.length ? divs : undefined);
+                      if (!id) return;
+                      setNewLeagueName(''); setNewLeagueDivisionsStr(''); setAddingIn(null);
+                    }}
+                    onCancel={() => setAddingIn(null)}
+                  >
+                    <Field label="Name *">
+                      <input type="text" required value={newLeagueName} onChange={e => setNewLeagueName(e.target.value)} className={fieldClass()} />
+                    </Field>
+                    <Field label="Divisions" hint="(comma-separated)" className="md:col-span-2">
+                      <input type="text" placeholder="e.g. College, Club" value={newLeagueDivisionsStr} onChange={e => setNewLeagueDivisionsStr(e.target.value)} className={fieldClass()} />
+                    </Field>
+                  </AddPanel>
+                )}
+                {list.map(l => (
+                  <LeagueEditRow
+                    key={l.id}
+                    league={l}
+                    onEditLeague={onEditLeague}
+                    onDeleteLeague={onDeleteLeague}
+                    canEdit={allowed('league.edit')}
+                    canDelete={allowed('league.delete')}
+                  />
+                ))}
+                {list.length === 0 && <EmptyRow>{leagues.length ? 'No leagues match.' : 'No leagues yet.'}</EmptyRow>}
+              </SectionCard>
+            </div>
+          );
+        })() : null}
       </div>
     </div>
   );
@@ -5560,428 +5545,6 @@ function LeaderboardView({ events, moderatorUids = [], onMakeModerator }: {
   );
 }
 
-function CreateView({
-  teams, seasons, players, leagues, tournaments, events, games, onOpenGame,
-  moderatorUids, onMakeModerator,
-  searchQuery, setSearchQuery, newVideoData, setNewVideoData, isAddingGame, setIsAddingGame, onAddGame,
-  onAddTeam, onAddPlayer, onAddPlayerToRoster, onRemovePlayerFromRoster, onUpdateRosterPlayerNumber,
-  onCreateRoster, onCopyRoster, onDeleteRoster, onEditPlayer, onDeletePlayer,
-  activeTab: activeTabProp,
-  setActiveTab: setActiveTabProp
-}: any) {
-  const [localActiveTab, setLocalActiveTab] = useState<'rosters' | 'teams' | 'players' | 'games' | 'activity'>('rosters');
-  const activeTab = activeTabProp || localActiveTab;
-  const setActiveTab = setActiveTabProp || setLocalActiveTab;
-  const [selectedRosterId, setSelectedRosterId] = useState('');
-  const [rosters, setRosters] = useState<Roster[]>([]);
-  const [rosterPlayers, setRosterPlayers] = useState<(RosterPlayer & { player?: Player })[]>([]);
-  const [allRosterPlayers, setAllRosterPlayers] = useState<(RosterPlayer & { rosterId: string })[]>([]);
-  const [playerSearchText, setPlayerSearchText] = useState('');
-  const [teamSearchText, setTeamSearchText] = useState('');
-
-  // Name, league or division all match, so a moderator can check for an
-  // existing team before creating a duplicate.
-  const filteredTeams = useMemo(() => {
-    const q = teamSearchText.trim().toLowerCase();
-    const sorted = [...teams].sort((a: any, b: any) => (a.name || '').localeCompare(b.name || ''));
-    if (!q) return sorted;
-    return sorted.filter((t: any) =>
-      [t.name, t.league, t.division].filter(Boolean).join(' ').toLowerCase().includes(q),
-    );
-  }, [teams, teamSearchText]);
-
-  useEffect(() => {
-    if (activeTab === 'players') {
-      const q = query(collectionGroup(db, 'players'));
-      return onSnapshot(q, (snap) => {
-        const results: (RosterPlayer & { rosterId: string })[] = [];
-        snap.docs.forEach(doc => {
-          const rosterId = doc.ref.parent.parent?.id;
-          if (rosterId) {
-            results.push({ ...(doc.data() as RosterPlayer), id: doc.id, rosterId });
-          }
-        });
-        setAllRosterPlayers(results);
-      });
-    }
-  }, [activeTab]);
-
-
-  useEffect(() => {
-    const q = query(collection(db, 'rosters'));
-    return onSnapshot(q, (snap) => {
-      setRosters(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Roster[]);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!selectedRosterId) {
-      setRosterPlayers([]);
-      return;
-    }
-    return onSnapshot(collection(db, 'rosters', selectedRosterId, 'players'), (snap) => {
-      setRosterPlayers(snap.docs.map(doc => {
-        const data = doc.data() as RosterPlayer;
-        return { ...data, id: doc.id, player: players.find((p: any) => p.id === data.playerId) };
-      }));
-    });
-  }, [selectedRosterId, players]);
-
-
-
-  return (
-    <div className="space-y-8 -mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
-      <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold">Moderator - Creation Tools</h2>
-        <div data-tour="create-tabs" className="flex bg-gray-50 p-1 rounded-xl border border-gray-200">
-          {(['rosters', 'teams', 'players', 'games', 'activity'] as const).map(tab => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                "px-4 py-2 rounded-lg text-sm font-bold capitalize transition-all",
-                activeTab === tab ? "bg-red-600 text-white shadow-lg" : "text-gray-500 hover:text-gray-900"
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {activeTab === 'activity' ? (
-        <div className="space-y-8">
-          <RecentEventsView games={games} teams={teams} seasons={seasons} onOpenGame={onOpenGame} />
-          <LeaderboardView events={events} moderatorUids={moderatorUids} onMakeModerator={onMakeModerator} />
-        </div>
-      ) : activeTab === 'rosters' ? (
-        <UnifiedRosterEditor
-          teams={teams}
-          seasons={seasons}
-          players={players}
-          rosters={rosters}
-          rosterPlayers={rosterPlayers}
-          leagues={leagues}
-          selectedRosterId={selectedRosterId}
-          setSelectedRosterId={setSelectedRosterId}
-          onAddTeam={onAddTeam}
-          onAddPlayer={onAddPlayer}
-          onAddPlayerToRoster={onAddPlayerToRoster}
-          onRemovePlayerFromRoster={onRemovePlayerFromRoster}
-          onUpdateRosterPlayerNumber={onUpdateRosterPlayerNumber}
-          onCreateRoster={onCreateRoster}
-          onCopyRoster={onCopyRoster}
-          onDeleteRoster={onDeleteRoster}
-        />
-      ) : activeTab === 'teams' ? (
-        <div className="grid lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-4">
-          <div data-tour="create-team-list" className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col max-h-[800px]">
-            <div className="p-4 border-b border-gray-200 bg-gray-50/50 flex flex-col gap-3 shrink-0">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold capitalize">Existing Teams</h3>
-                <span className="text-xs text-gray-400 font-medium">
-                  {teamSearchText.trim() ? `${filteredTeams.length} of ${teams.length}` : `${teams.length} items`}
-                </span>
-              </div>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                <input
-                  type="text"
-                  value={teamSearchText}
-                  onChange={e => setTeamSearchText(e.target.value)}
-                  placeholder="Search existing teams..."
-                  className="w-full bg-white border border-gray-200 rounded-xl pl-10 pr-10 py-2.5 text-sm outline-none focus:border-red-500"
-                />
-                {teamSearchText && (
-                  <button
-                    onClick={() => setTeamSearchText('')}
-                    title="Clear search"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-600 transition-colors"
-                  >
-                    <XCircle className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="overflow-y-auto custom-scrollbar flex-1 divide-y divide-gray-100">
-              {filteredTeams.map((t: any) => (
-                <div key={t.id} className="p-3 flex items-center justify-between gap-3 hover:bg-white transition-colors">
-                  <div className="min-w-0">
-                    <p className="font-bold text-gray-900 text-sm truncate">{t.name}</p>
-                    <p className="text-xs text-gray-500 truncate">
-                      {[t.league, t.division].filter(Boolean).join(' · ') || 'No league or division set'}
-                    </p>
-                  </div>
-                </div>
-              ))}
-              {teams.length === 0 && (
-                <div className="p-6 text-center text-sm text-gray-400">No teams yet.</div>
-              )}
-              {teams.length > 0 && filteredTeams.length === 0 && (
-                <div className="p-6 text-center text-sm text-gray-400">No teams match "{teamSearchText}".</div>
-              )}
-            </div>
-          </div>
-        </div>
-        <div data-tour="create-team-form" className="lg:col-span-1 bg-white p-6 rounded-2xl border border-gray-200 shadow-sm h-fit sticky top-6">
-          <h3 className="text-xl font-bold mb-4">Create New Team</h3>
-          <p className="text-sm text-gray-500 mb-6">Create a team once, and it will be available to all authors forever. Search the list first — duplicates split a team's history.</p>
-          <form onSubmit={async (e) => {
-            e.preventDefault();
-            const data = new FormData(e.target as HTMLFormElement);
-            const teamName = data.get('teamName')?.toString().trim();
-            const league = data.get('league')?.toString().trim();
-            const division = data.get('division')?.toString().trim();
-            if (teamName) {
-              await onAddTeam(teamName, league, division);
-              (e.target as HTMLFormElement).reset();
-            }
-          }} className="flex flex-col gap-4">
-            <input name="teamName" type="text" placeholder="Team Name (e.g., Austin Outlaws)..." required className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3" />
-            <div className="flex gap-4">
-              <input name="league" type="text" placeholder="League (e.g., USQ)..." className="flex-1 w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3" />
-              <input name="division" type="text" placeholder="Division (e.g., College)..." className="flex-1 w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3" />
-            </div>
-            <button type="submit" className="bg-red-600 text-white px-6 py-3 rounded-xl font-bold transition-colors hover:bg-red-700 w-full">Add Team</button>
-          </form>
-        </div>
-        </div>
-      ) : activeTab === 'players' ? (
-        <div className="grid lg:grid-cols-3 gap-8">
-            <div className="lg:col-span-2 space-y-4">
-              <div data-tour="create-player-list" className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col max-h-[800px]">
-                <div className="p-4 border-b border-gray-200 bg-gray-50/50 flex flex-col gap-3 shrink-0">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-bold capitalize">Existing Players</h3>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-gray-400 font-medium">{players.length} items</span>
-                    </div>
-                  </div>
-                  <div className="relative">
-                    <input 
-                      placeholder="Search existing players..." 
-                      value={playerSearchText}
-                      onChange={e => setPlayerSearchText(e.target.value)}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 pl-11 focus:border-red-500 outline-none text-sm shadow-sm"
-                    />
-                    <Search className="w-5 h-5 text-gray-400 absolute left-4 top-3" />
-                  </div>
-                </div>
-                <div className="overflow-y-auto custom-scrollbar flex-1 divide-y divide-gray-100 bg-white">
-                  {players
-                    .filter((p: any) => !playerSearchText || `${p.firstName} ${p.lastName}`.toLowerCase().includes(playerSearchText.toLowerCase()))
-                    .map((p: any) => (
-                      <PlayerEditRow
-                        key={p.id}
-                        player={p}
-                        allRosterPlayers={allRosterPlayers}
-                        rosters={rosters}
-                        teams={teams}
-                        seasons={seasons}
-                        leagues={leagues}
-                        onEditPlayer={onEditPlayer}
-                        onDeletePlayer={onDeletePlayer}
-                      />
-                    ))
-                  }
-                  {players.filter((p: any) => !playerSearchText || `${p.firstName} ${p.lastName}`.toLowerCase().includes(playerSearchText.toLowerCase())).length === 0 && (
-                    <div className="p-12 text-center text-gray-400 flex flex-col items-center">
-                      <User className="w-8 h-8 mb-2 opacity-50" />
-                      <p>No matching players found.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-            
-            <div className="lg:col-span-1 space-y-6">
-              <div data-tour="create-player-form" className="bg-gray-50 border border-gray-200 rounded-2xl p-6 sticky top-6">
-                <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-red-500" />
-                  Add New Player
-                </h3>
-                <form onSubmit={async (e) => {
-                  e.preventDefault();
-                  const data = new FormData(e.target as HTMLFormElement);
-                  const fName = data.get('firstName')?.toString().trim();
-                  const lName = data.get('lastName')?.toString().trim();
-                  const pName = data.get('preferredName')?.toString().trim();
-                  const nName = data.get('nickname')?.toString().trim();
-                  if (fName && lName) {
-                    await onAddPlayer(fName, lName, pName, nName);
-                    (e.target as HTMLFormElement).reset();
-                  }
-                }} className="space-y-4">
-                  <input
-                    name="firstName"
-                    type="text"
-                    placeholder="First Name (Legal/Roster)... *"
-                    required
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                  />
-                  <input
-                    name="lastName"
-                    type="text"
-                    placeholder="Last Name... *"
-                    required
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                  />
-                  <div className="pt-2 pb-1 text-xs font-bold text-gray-400 uppercase tracking-wider">Optional Identity Fields</div>
-                  <input
-                    name="preferredName"
-                    type="text"
-                    placeholder="Preferred First Name"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                  />
-                  <input
-                    name="nickname"
-                    type="text"
-                    placeholder="Nickname"
-                    className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-red-500"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl transition-all shadow-sm hover:shadow-md"
-                  >
-                    Create Player
-                  </button>
-                </form>
-              </div>
-            </div>
-        </div>
-      ) : activeTab === 'games' ? (
-        <div data-tour="create-game-form" className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm max-w-2xl mx-auto">
-          <h3 className="text-xl font-bold mb-4 flex items-center gap-2">
-            <Plus className="w-5 h-5 text-red-500" />
-            Add New Game
-          </h3>
-          <p className="text-sm text-gray-500 mb-6">Create a new game by providing a YouTube URL and game metadata.</p>
-          <form onSubmit={onAddGame} className="space-y-4">
-            <input
-              type="text"
-              placeholder="YouTube URL or Video ID... *"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              required
-              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-            />
-            <div className="grid grid-cols-2 gap-4">
-              <select
-                value={newVideoData.homeTeamId}
-                onChange={(e) => setNewVideoData({ ...newVideoData, homeTeamId: e.target.value })}
-                required
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              >
-                <option value="">Select Home Team... *</option>
-                {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-              <select
-                value={newVideoData.awayTeamId}
-                onChange={(e) => setNewVideoData({ ...newVideoData, awayTeamId: e.target.value })}
-                required
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              >
-                <option value="">Select Away Team... *</option>
-                {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-              <select
-                value={newVideoData.leagueId || ''}
-                onChange={(e) => setNewVideoData({ ...newVideoData, leagueId: e.target.value, division: '' })}
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              >
-                <option value="">Select League (Optional)...</option>
-                {leagues.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-              
-              {newVideoData.leagueId && leagues.find((l: any) => l.id === newVideoData.leagueId)?.divisions ? (
-                <select
-                  value={newVideoData.division || ''}
-                  onChange={(e) => setNewVideoData({ ...newVideoData, division: e.target.value })}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-                >
-                  <option value="">Select Division (Optional)...</option>
-                  {leagues.find((l: any) => l.id === newVideoData.leagueId)?.divisions?.map((d: string) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  placeholder="Division (Optional)..."
-                  value={newVideoData.division || ''}
-                  onChange={(e) => setNewVideoData({ ...newVideoData, division: e.target.value })}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-                />
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <select
-                value={newVideoData.seasonId || ''}
-                onChange={(e) => setNewVideoData({ ...newVideoData, seasonId: e.target.value })}
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              >
-                <option value="">Select Season (Optional)...</option>
-                {seasons.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-              
-              <select
-                value={newVideoData.tournamentId || ''}
-                onChange={(e) => setNewVideoData({ ...newVideoData, tournamentId: e.target.value })}
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              >
-                <option value="">Select Tournament (Optional)...</option>
-                {tournaments.map((t: any) => (
-                  <option key={t.id} value={t.id}>
-                    {t.year ? `${t.year} ` : ''}{t.name}{t.division ? ` (${t.division})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4">
-              <input
-                type="date"
-                value={newVideoData.date || ''}
-                onChange={(e) => setNewVideoData({ ...newVideoData, date: e.target.value })}
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              />
-              <input
-                type="text"
-                placeholder="Game Tag (e.g. Finals)..."
-                value={newVideoData.tag || ''}
-                onChange={(e) => setNewVideoData({ ...newVideoData, tag: e.target.value })}
-                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 focus:border-red-500 outline-none"
-              />
-            </div>
-            
-            <input
-              type="text"
-              placeholder="Override Game ID (Optional, for advanced use)..."
-              value={newVideoData.gameId || ''}
-              onChange={(e) => setNewVideoData({ ...newVideoData, gameId: e.target.value })}
-              className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-xs font-mono focus:border-red-500 outline-none"
-            />
-            
-            <button
-              type="submit"
-              disabled={isAddingGame}
-              className="w-full bg-red-600 text-white font-bold py-3 rounded-xl transition-all hover:bg-red-700 disabled:opacity-50"
-            >
-              {isAddingGame ? 'Adding Game...' : 'Add Game'}
-            </button>
-          </form>
-        </div>
-      ) : null}
-
-    </div>
-  );
-}
-
 // --- Watch tab panel model --------------------------------------------------
 // The Watch view is a row of independent "views". One of them is the video, which
 // flexes; every other is a fixed-width column. Tabs live in a single grouped view
@@ -6003,9 +5566,9 @@ const WATCH_PANEL_WIDTH: Record<WatchPanelKey, number> = {
   momentum: 340,
 };
 
-type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'create' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
+type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
 
-const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'create', 'review', 'info', 'lists'];
+const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'review', 'info', 'lists'];
 
 // Parses a location hash into the routing/filter state it represents.
 //
@@ -6059,6 +5622,8 @@ function parseHashRoute(hashFull: string): {
     const route = hash.replace('#/', '');
     // The Info page used to be called Help; keep old links working.
     if (route === 'help') return { ...base, view: 'info' };
+    // Create was folded into Manage; keep old links working.
+    if (route === 'create') return { ...base, view: 'manage' };
     // 'lists' is intentionally excluded from any nav UI — it's a hidden page,
     // reachable only by navigating directly to #/lists.
     if (SIMPLE_ROUTES.includes(route)) return { ...base, view: route as RouteView };
@@ -6121,8 +5686,7 @@ export default function App() {
   const [view, setView] = useState<RouteView>(initialRoute.view || 'stats');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
-  const [managementActiveTab, setManagementActiveTab] = useState<'leagues' | 'tournaments' | 'search' | 'teams' | 'seasons' | 'players' | 'rosters' | 'games' | 'videos' | 'roles' | 'events' | 'import' | 'merge'>('teams');
-  const [createActiveTab, setCreateActiveTab] = useState<'rosters' | 'teams' | 'players' | 'games' | 'activity'>('rosters');
+  const [managementActiveTab, setManagementActiveTab] = useState<ManageSection>(DEFAULT_MANAGE_SECTION);
   const [beaterStatsTab, setBeaterStatsTab] = useState<'pairs' | 'solo' | 'team'>('pairs');
   const [activePlayerId, setActivePlayerId] = useState<string | null>(initialRoute.playerId);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(initialRoute.teamId);
@@ -6307,12 +5871,22 @@ export default function App() {
   const isAdmin = effectiveRole === 'admin';
   const canModerate = effectiveRole === 'admin' || effectiveRole === 'moderator';
 
+  // Every Manage write handler calls this first, so a control that is hidden from a role is also
+  // refused if it is reached another way (a stale tab, a devtools click, a role change mid-session).
+  // It is still client-side: firestore.rules is what actually stops a bad actor, and enforces the
+  // same table (lib/permissions).
+  const requirePermission = (action: ManageAction) => {
+    if (can(effectiveRole, action)) return true;
+    toast.error(requiredRole(action) === 'admin' ? 'Only the admin can do that.' : 'Only a moderator can do that.');
+    return false;
+  };
+
   // Where "View As" is offered. It used to be the Watch tab only, which left no way to check
   // an admin-only difference on the pages that actually have one — the opted-out players of
   // lib/hiddenPlayers are the whole point: an admin sees everyone, so the effect of hiding
-  // someone is invisible until you look as a plain viewer. Kept off /manage and /create,
-  // where downgrading your own role bounces you out of the page you are standing on.
-  const canSimulateRole = isAdminUser && (view === 'tracker' || view === 'stats' || view === 'lists' || view === 'playerProfile' || view === 'teamProfile' || view === 'gameProfile');
+  // someone is invisible until you look as a plain viewer. On /manage it shows what a moderator
+  // sees; dropping below moderator there bounces you out to Stats, where the picker still is.
+  const canSimulateRole = isAdminUser && (view === 'manage' || view === 'tracker' || view === 'stats' || view === 'lists' || view === 'playerProfile' || view === 'teamProfile' || view === 'gameProfile');
 
   // The Stats filter bar (league/year/team chips, position/control/flag selects, search) is
   // tall enough to push the actual table below the fold, especially for a signed-out viewer
@@ -6350,19 +5924,16 @@ export default function App() {
     localStorage.setItem('qr_events_header_expanded', String(next));
   };
 
-  // Protect the /manage and /create routes. Hiding the nav buttons was never enough — `view`
-  // is restored straight from the URL, so anyone could land on the moderator tools by typing
-  // the address. The matching half of this lives in firestore.rules; neither is sufficient alone.
+  // Protect the /manage route. Hiding the nav button was never enough — `view` is restored
+  // straight from the URL, so anyone could land on the moderator tools by typing the address.
+  // Inside Manage, admin sections are gated per section (lib/permissions), every write handler
+  // re-checks the role, and firestore.rules enforces the same table server-side.
   useEffect(() => {
-    if (view === 'manage' && !isAdmin) {
+    if (view === 'manage' && !canModerate) {
       setView('stats');
-      toast.error('You must be an admin to access management tools.');
+      toast.error('You must be a moderator to open Manage.');
     }
-    if (view === 'create' && !canModerate) {
-      setView('stats');
-      toast.error('You must be a moderator to access the creation tools.');
-    }
-  }, [view, isAdmin, canModerate]);
+  }, [view, canModerate]);
 
   // Demo data for when Firestore is unavailable
   const [demoData, setDemoData] = useState<{
@@ -6777,8 +6348,8 @@ export default function App() {
   // Lazy load full events registry ONLY if the user accesses heavy statistical views to circumvent massive read quotas.
   // Profile and lists views read off the same registry, so they must be listed here too — otherwise a direct
   // link to e.g. #/player/<id> lands on a view that never triggers the load and renders with no stats.
-  // 'create' is here for the Leaderboard tab, which is built from the same registry.
-  const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'review', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'create'];
+  // 'manage' is here for the Activity section's leaderboard, which is built from the same registry.
+  const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'review', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'manage'];
   useEffect(() => {
     if (EVENT_BACKED_VIEWS.includes(view)) {
       loadAllEvents();
@@ -6891,7 +6462,7 @@ export default function App() {
     // The old Cinema Mode is now "every panel gets its own view".
     setIsExpandedLayout: (expanded: boolean) => setOutWatchPanels(expanded ? watchTabDefs.map(t => t.key as WatchPanelKey) : []),
     isExpandedLayout: isWatchUngroupedAll,
-    setCreateTab: setCreateActiveTab,
+    setCreateTab: setManagementActiveTab,
     role: effectiveRole,
     canRecord: canRecordEvents,
     canCreate: canUseCreateTools,
@@ -6907,7 +6478,7 @@ export default function App() {
   const createTutorial = useTutorial({
     tourId: 'create-tools',
     uid: user?.uid ?? null,
-    ready: isAuthReady && view === 'create' && canUseCreateTools,
+    ready: isAuthReady && view === 'manage' && canUseCreateTools,
     app: tutorialApp,
   });
 
@@ -6925,7 +6496,7 @@ export default function App() {
 
   const handleReplayCreateTutorial = () => {
     // Unlike the tracker, we can just take them straight there.
-    if (createTutorial.replay() === 'pending') setView('create');
+    if (createTutorial.replay() === 'pending') { setManagementActiveTab(DEFAULT_MANAGE_SECTION); setView('manage'); }
   };
 
   // Roster Listeners for current video
@@ -7741,6 +7312,7 @@ export default function App() {
 
   // Management Actions
   const handleRunMigration = async () => {
+    if (!requirePermission('admin.migrate')) return;
     try {
       const [pSnap, tSnap, sSnap, gSnap, vSnap, lSnap] = await Promise.all([
         getDocs(collection(db, 'players')),
@@ -7805,6 +7377,7 @@ export default function App() {
   };
 
   const handleBackfillAuthorId = async () => {
+    if (!requirePermission('admin.migrate')) return;
     if (!user) return;
     const gamesSnap = await getDocs(collection(db, 'games'));
     let updated = 0;
@@ -7833,7 +7406,8 @@ export default function App() {
   };
 
   const handleAddLeague = async (name: string, divisions?: string[]) => {
-    if (!name.trim() || !isAdmin) return null;
+    if (!requirePermission('league.add')) return null;
+    if (!name.trim()) return null;
     try {
       const docRef = await addDoc(collection(db, 'leagues'), { name: name.trim(), divisions: divisions || [], createdAt: serverTimestamp() });
       await setDoc(doc(db, 'aggregated', 'leagues'), { data: arrayUnion({ id: docRef.id, name: name.trim(), divisions: divisions || [] }) }, { merge: true });
@@ -7847,6 +7421,7 @@ export default function App() {
   };
 
   const handleEditLeague = async (id: string, newName: string, newDivisions?: string[]) => {
+    if (!requirePermission('league.edit')) return;
     try {
       const leagueRef = doc(db, 'leagues', id);
       const oldLeague = leagues.find(l => l.id === id);
@@ -7872,7 +7447,7 @@ export default function App() {
   };
 
   const handleDeleteLeague = async (id: string) => {
-    if (!isAdmin) return;
+    if (!requirePermission('league.delete')) return;
     try {
       const deletedLeague = leagues.find(l => l.id === id);
       if (deletedLeague) {
@@ -7887,6 +7462,7 @@ export default function App() {
   };
 
   const handleAddTournament = async (name: string, seasonId: string, startDate?: string, endDate?: string, location?: string) => {
+    if (!requirePermission('tournament.add')) return null;
     if (!name.trim() || !seasonId) return null;
     try {
       const docData: any = { name: name.trim(), seasonId, createdAt: serverTimestamp() };
@@ -7906,6 +7482,7 @@ export default function App() {
   };
 
   const handleEditTournament = async (id: string, newName: string, newSeasonId: string, newStartDate?: string, newEndDate?: string, newLocation?: string) => {
+    if (!requirePermission('tournament.edit')) return;
     try {
       const tourneyRef = doc(db, 'tournaments', id);
       const oldTourney = tournaments.find(t => t.id === id);
@@ -7942,7 +7519,7 @@ export default function App() {
   };
 
   const handleDeleteTournament = async (id: string) => {
-    if (!isAdmin) return;
+    if (!requirePermission('tournament.delete')) return;
     try {
       const deletedTourney = tournaments.find(t => t.id === id);
       if (deletedTourney) {
@@ -7963,6 +7540,7 @@ export default function App() {
   };
 
   const handleAddTeam = async (name: string, leagueId?: string, division?: string) => {
+    if (!requirePermission('team.add')) return null;
     try {
       const teamData = { name, ...(leagueId && { leagueId }), ...(division && { division }) };
       const docRef = await addDoc(collection(db, 'teams'), { ...teamData, createdAt: serverTimestamp() });
@@ -7976,6 +7554,7 @@ export default function App() {
   };
 
   const handleEditTeamEmails = async (id: string, memberUids: string[]) => {
+    if (!requirePermission('team.editManagers')) return;
     try {
       const teamRef = doc(db, 'teams', id);
       await updateDoc(teamRef, { memberUids });
@@ -7997,6 +7576,7 @@ export default function App() {
   };
 
   const handleAddSeason = async (name: string, leagueId: string, division: string | undefined, year: string, tournamentId: string) => {
+    if (!requirePermission('season.add')) return null;
     try {
       const seasonData = { name, leagueId, ...(division && { division }), year, ...(tournamentId && { tournamentId }) };
       const docRef = await addDoc(collection(db, 'seasons'), { ...seasonData, createdAt: serverTimestamp() });
@@ -8010,6 +7590,8 @@ export default function App() {
   };
 
   const handleAddGlobalPlayer = async (firstName: string, lastName: string, preferredName?: string, nickname?: string, gender?: PlayerGender) => {
+    if (!requirePermission('player.add')) return null;
+    if (gender && !can(effectiveRole, 'player.editGender')) gender = undefined;
     try {
       // NOTE: gender is intentionally written only to the source players/{id} doc, never to the
       // aggregated/players blob that feeds public stats/list views — it must never be displayed.
@@ -8025,6 +7607,7 @@ export default function App() {
   };
 
   const handleAddPlayerToRoster = async (rosterId: string, playerId: string, number: string) => {
+    if (!requirePermission('roster.editPlayers')) return;
     try {
       await setDoc(doc(db, 'rosters', rosterId, 'players', playerId), {
         playerId,
@@ -8037,6 +7620,7 @@ export default function App() {
   };
 
   const handleUpdateRosterPlayerNumber = async (rosterId: string, rosterPlayerDocId: string, playerId: string, number: string, createdAt?: any) => {
+    if (!requirePermission('roster.editPlayers')) return false;
     try {
       // A full overwrite, not updateDoc: some imported roster entries carry extra fields
       // (id, rosterId) that the rules' field whitelist rejects on any update.
@@ -8053,6 +7637,7 @@ export default function App() {
   };
 
   const handleRemovePlayerFromRoster = async (rosterId: string, playerId: string) => {
+    if (!requirePermission('roster.removePlayer')) return;
     try {
       await deleteDoc(doc(db, 'rosters', rosterId, 'players', playerId));
     } catch (error) {
@@ -8061,6 +7646,7 @@ export default function App() {
   };
 
   const handleCreateRoster = async (teamId: string, seasonId: string) => {
+    if (!requirePermission('roster.add')) return null;
     try {
       // Check if roster already exists
       const q = query(collection(db, 'rosters'), where('teamId', '==', teamId), where('seasonId', '==', seasonId));
@@ -8083,6 +7669,7 @@ export default function App() {
 
   /** Adds one roster's players to another, keeping jersey numbers. Never touches players already there. */
   const handleCopyRoster = async (fromRosterId: string, toRosterId: string) => {
+    if (!requirePermission('roster.editPlayers')) return null;
     try {
       const [fromSnap, toSnap] = await Promise.all([
         getDocs(collection(db, 'rosters', fromRosterId, 'players')),
@@ -8112,6 +7699,7 @@ export default function App() {
   };
 
   const handleDeleteTeam = async (id: string) => {
+    if (!requirePermission('team.delete')) return;
     const relatedGames = statsGames.filter(g => g.homeTeamId === id || g.awayTeamId === id);
     const relatedVideos = statsVideos.filter(v => relatedGames.some(g => g.id === v.gameId));
     let relatedEvents = 0;
@@ -8151,6 +7739,7 @@ export default function App() {
   };
 
   const handleDeleteGame = async (id: string, tagParam?: string | null) => {
+    if (!requirePermission('game.delete')) return;
     const shortId = id.length > 16 ? id.substring(0, 16) + '…' : id;
     const isTargetedType = tagParam !== undefined;
     const typed = prompt(
@@ -8195,6 +7784,7 @@ export default function App() {
   };
 
   const handleDeleteVideo = async (id: string) => {
+    if (!requirePermission('video.delete')) return;
     const v = videos.find(v => v.id === id);
     if (!v) return;
     const relatedEventsCount = statsEvents.filter(e => e.videoId === v.id).length;
@@ -8220,6 +7810,7 @@ export default function App() {
   };
 
   const handleDeleteSeason = async (id: string) => {
+    if (!requirePermission('season.delete')) return;
     const season = seasons.find(s => s.id === id);
     const label = season ? `${getSeasonDisplayName(season, leagues)} (${id})` : id;
     try {
@@ -8259,6 +7850,7 @@ export default function App() {
   };
 
   const handleEditSeason = async (id: string, newName: string, newLeagueId: string, newDivision: string | undefined, newYear: string, newTournamentId: string) => {
+    if (!requirePermission('season.edit')) return;
     try {
       const oldSeason = seasons.find(s => s.id === id);
       if (!oldSeason) return;
@@ -8290,6 +7882,7 @@ export default function App() {
   };
 
   const handleDeletePlayer = async (id: string) => {
+    if (!requirePermission('player.delete')) return;
     try {
       const deletedPlayer = allPlayers.find(p => p.id === id);
       await deleteDoc(doc(db, 'players', id));
@@ -8301,6 +7894,8 @@ export default function App() {
   };
 
   const handleEditPlayer = async (id: string, newFirst: string, newLast: string, gender?: PlayerGender) => {
+    if (!requirePermission('player.edit')) return;
+    if (gender !== undefined && !requirePermission('player.editGender')) return;
     try {
       const oldPlayer = allPlayers.find(p => p.id === id);
       if (!oldPlayer) return;
@@ -8321,10 +7916,7 @@ export default function App() {
   // Opt a player out of (or back into) the public stat pages. Admin only, in the UI and in
   // firestore.rules — neither is sufficient alone. Nothing about their events changes.
   const handleToggleHiddenPlayer = async (id: string, hidden: boolean) => {
-    if (!isAdmin) {
-      toast.error('Only an admin can hide a player from the stat pages.');
-      return;
-    }
+    if (!requirePermission('player.hideFromStats')) return;
     try {
       await setPlayerHidden(id, hidden);
       setHiddenPlayerIds(prev => hidden ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter(pid => pid !== id));
@@ -8335,10 +7927,7 @@ export default function App() {
   // Moderators are stored as uids, never emails — appConfig/roles is world-readable, so an
   // email list there would hand every visitor the contributor roster.
   const handleAddRole = async (uid: string) => {
-    if (!isAdmin) {
-      toast.error("Only an admin can modify roles.");
-      return;
-    }
+    if (!requirePermission('role.grant')) return;
     const trimmed = uid.trim();
     if (!trimmed || moderatorUids.includes(trimmed)) return;
 
@@ -8359,10 +7948,7 @@ export default function App() {
   };
 
   const handleRemoveRole = async (uid: string) => {
-    if (!isAdmin) {
-      toast.error("Only an admin can modify roles.");
-      return;
-    }
+    if (!requirePermission('role.revoke')) return;
     try {
       const dbRef = doc(db, 'appConfig', 'roles');
       await updateDoc(dbRef, { moderators: arrayRemove(uid) });
@@ -8387,6 +7973,7 @@ export default function App() {
   const handleUpdateRecordEvent = async (eventId: string, updates: Partial<GameEvent>) => { };
 
   const handleDeleteRoster = async (id: string) => {
+    if (!requirePermission('roster.delete')) return;
     try {
       await deleteDoc(doc(db, 'rosters', id));
     } catch (error) { handleFirestoreError(error, OperationType.DELETE, 'rosters'); }
@@ -8660,6 +8247,7 @@ export default function App() {
 
   const handleSearchVideo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requirePermission('game.add')) return;
     if (!searchQuery) return;
     setIsAddingGame(true);
 
@@ -10802,26 +10390,13 @@ export default function App() {
 
             {canModerate && (
               <button
-                onClick={() => setView(view === 'create' ? 'stats' : 'create')}
-                className={cn(
-                  "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                  view === 'create' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-                )}
-              >
-                <Plus className="w-4 h-4" />
-                Create
-              </button>
-            )}
-
-            {isAdmin && (
-              <button
                 onClick={() => setView(view === 'manage' ? 'stats' : 'manage')}
                 className={cn(
                   "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
                   view === 'manage' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
                 )}
               >
-                <User className="w-4 h-4" />
+                <Settings className="w-4 h-4" />
                 Manage
               </button>
             )}
@@ -10905,26 +10480,13 @@ export default function App() {
 
                 {canModerate && (
                   <button
-                    onClick={() => setView(view === 'create' ? 'stats' : 'create')}
-                    className={cn(
-                      "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                      view === 'create' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                    )}
-                  >
-                    <Plus className="w-4 h-4" />
-                    Create
-                  </button>
-                )}
-
-                {isAdmin && (
-                  <button
                     onClick={() => setView(view === 'manage' ? 'stats' : 'manage')}
                     className={cn(
                       "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
                       view === 'manage' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
                     )}
                   >
-                    <User className="w-4 h-4" />
+                    <Settings className="w-4 h-4" />
                     Manage
                   </button>
                 )}
@@ -11062,7 +10624,7 @@ export default function App() {
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become a Moderator</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Moderators get the <strong>Create</strong> tab, which is where teams, players, rosters and games are made. Authors can only pick from what already exists, so when something is missing, a moderator has to add it.</p>
+                <p>Moderators get the <strong>Manage</strong> tab, which is where games, teams, rosters, tournaments and players are made. Authors can only pick from what already exists, so when something is missing, a moderator has to add it.</p>
                 <p>Moderator access is granted by hand. To be added, email <a href="mailto:quadballreference@gmail.com" className="text-red-600 font-bold hover:underline">quadballreference@gmail.com</a> or message <a href="https://www.reddit.com/user/quadballreference" target="_blank" rel="noopener noreferrer" className="text-red-600 font-bold hover:underline">u/quadballreference</a> on Reddit.</p>
                 <p>Either way, include the email address you sign in with — the role is attached to that address, so we can't grant it without one.</p>
               </div>
@@ -11209,7 +10771,7 @@ export default function App() {
             </section>
             </div>
           </div>
-        ) : view === 'manage' ? (
+        ) : view === 'manage' && canModerate ? (
           <ManagementView
             leagues={leagues}
             tournaments={tournaments}
@@ -11254,40 +10816,18 @@ export default function App() {
               setDemoData(data);
               setView('stats');
             }}
+            role={effectiveRole}
+            guard={requirePermission}
             activeTab={managementActiveTab}
             setActiveTab={setManagementActiveTab}
-          />
-        ) : view === 'create' && canUseCreateTools ? (
-          <CreateView
-            events={statsEventsRaw}
-            moderatorUids={moderatorUids}
-            onMakeModerator={isAdmin ? handleAddRole : undefined}
-            teams={teams}
-            seasons={seasons}
-            players={allPlayers}
-            leagues={leagues}
-            tournaments={tournaments}
-            games={games}
-            onOpenGame={handleOpenGameForReview}
             searchQuery={searchQuery}
             setSearchQuery={setSearchQuery}
             newVideoData={newVideoData}
             setNewVideoData={setNewVideoData}
             onAddGame={handleSearchVideo}
             isAddingGame={isAddingGame}
-            setIsAddingGame={setIsAddingGame}
-            onAddTeam={handleAddTeam}
-            onAddPlayer={handleAddGlobalPlayer}
-            onAddPlayerToRoster={handleAddPlayerToRoster}
-            onRemovePlayerFromRoster={handleRemovePlayerFromRoster}
-            onUpdateRosterPlayerNumber={handleUpdateRosterPlayerNumber}
-            onCreateRoster={handleCreateRoster}
-            onCopyRoster={handleCopyRoster}
-            onDeleteRoster={handleDeleteRoster}
-            onEditPlayer={handleEditPlayer}
-            onDeletePlayer={handleDeletePlayer}
-            activeTab={createActiveTab}
-            setActiveTab={setCreateActiveTab}
+            events={statsEventsRaw}
+            onOpenGame={handleOpenGameForReview}
           />
         ) : view === 'review' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
@@ -11918,7 +11458,7 @@ export default function App() {
         <TutorialOverlay steps={TRACKER_STEPS} {...trackerTutorial.tourProps} />
       )}
 
-      {view === 'create' && canUseCreateTools && (
+      {view === 'manage' && canUseCreateTools && (
         <TutorialOverlay steps={CREATE_STEPS} {...createTutorial.tourProps} />
       )}
 
