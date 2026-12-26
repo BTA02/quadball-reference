@@ -11,6 +11,8 @@ export interface PlayerPickerOption {
   pos?: string | null;
   /** Full position name, for tests and scripts to find a player by role. */
   position?: string | null;
+  /** A temp player (lib/tempPlayers.ts). */
+  temp?: boolean;
 }
 
 /** Rows in each section of the grid. Fixed, so the popup is the same size every time. */
@@ -23,13 +25,15 @@ const BENCH_ROWS = 12; // up to 24 on the bench before the grid grows
  * the right), a line, then the bench in two columns by last name. Nothing
  * scrolls inside it; if it runs off the panel, the panel scrolls down to show it.
  */
-export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, className, ...rest }: {
+export function PlayerPicker({ value, onChange, emptyLabel, groups, onAddTemp, disabled, className, ...rest }: {
   value: string | null | undefined;
   onChange: (id: string | null) => void;
   /** The "nobody" choice, first in the grid, also shown when nothing is picked. */
   emptyLabel: string;
   /** [on pitch, bench]. Either may be empty. */
   groups: PlayerPickerOption[][];
+  /** Offers "+ Temp player" under the bench, for someone the recorder can't name. */
+  onAddTemp?: () => void;
   disabled?: boolean;
   className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, 'onChange'>) {
@@ -64,7 +68,7 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
       <span className="flex items-baseline gap-1 w-full min-w-0">
         <span className="flex items-baseline min-w-0 text-gray-900">
           <span className="min-w-6 shrink-0">{m ? m[1] : ''}</span>
-          <span className="truncate">{m ? m[2] : o.name}</span>
+          <span className={cn('truncate', o.temp && 'italic')}>{m ? m[2] : o.name}</span>
         </span>
         {o.pos && <span className="shrink-0 text-xs font-semibold text-gray-400">{o.pos}</span>}
         <span className="ml-auto pl-1 shrink-0 font-bold tabular-nums text-gray-500">{o.number?.trim() || ''}</span>
@@ -130,6 +134,11 @@ export function PlayerPicker({ value, onChange, emptyLabel, groups, disabled, cl
           })()}
           <div className="my-2 border-t border-gray-300" role="separator" />
           {section(bench, BENCH_ROWS)}
+          {onAddTemp && (
+            <button type="button" onClick={() => { setOpen(false); onAddTemp(); }} className="mt-1 h-7 px-2 rounded text-xs font-semibold text-gray-500 hover:text-gray-900 hover:bg-gray-100">
+              + Temp player
+            </button>
+          )}
         </div>
       )}
     </div>

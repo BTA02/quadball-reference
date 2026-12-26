@@ -9,6 +9,8 @@ import Papa from 'papaparse';
 import {
   Play,
   Pause,
+  ClipboardPen,
+  Clapperboard,
   Plus,
   Trophy,
   User,
@@ -88,6 +90,7 @@ import {
   runTransaction
 } from 'firebase/firestore';
 import { auth, db, signIn, logOut, ensureAnonymousSession, handleFirestoreError, OperationType } from './lib/firebase';
+import FilmReviewView, { type FilmVideoOption } from './components/film/FilmReviewView';
 import { userLabel } from './lib/userLabel';
 import { cn } from './lib/utils';
 import { SectionCard, AddPanel, RowShell, Field, fieldClass, EmptyRow } from './components/manage/ManageKit';
@@ -145,10 +148,15 @@ import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
+import { TempPlayerDialog } from './components/TempPlayerDialog';
+import { isTempPlayerId, needsPlayer, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
 import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
-import { needsUpdate } from './lib/eventTags';
+import { NEEDS_PLAYER, needsUpdate } from './lib/eventTags';
+import { bySeason, gameFullName, gameParts, leagueDivisionName, matchupName, playerFullName, playerShortName, seasonName, teamFullName, teamShortName, tournamentOptions, type GameParts } from './lib/names';
+import { NeedsPlayerAlert } from './components/ui/NeedsPlayerAlert';
+import { NO_TRACK_FILTERS, TrackGames, type GameProgress, type TrackFilters } from './components/TrackGames';
 // --- Types ---
 
 export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'gameStart' | 'gamePause' | 'gameEnd' | 'foul' | 'card' | 'sub_in' | 'sub_out' | 'control_change' | 'turnover' | 'flag_released' | 'flag_catch' | 'control_start' | 'quadball_start';
@@ -225,31 +233,6 @@ interface Season {
   tournamentId?: string;
 }
 
-/** Format a season for display: "<league> <division?> <year>"
- *  e.g. "MLQ 2024", "USQ Club 2022", "IQA 2023"
- *  Falls back to season.name if league info is unavailable. */
-function getSeasonDisplayName(
-  season: Season,
-  leagues: League[]
-): string {
-  const league = season.leagueId ? leagues.find(l => l.id === season.leagueId) : null;
-  const parts: string[] = [];
-  
-  if (league) {
-    // Abbreviate: keep short words (≤3 chars like "US") intact, take first letter of longer words
-    // "US Quadball" → "USQ", "Major League Quadball" → "MLQ", "IQA" stays "IQA"
-    const words = league.name.split(/\s+/);
-    const abbrev = words.length > 1
-      ? words.map(w => w.length <= 3 ? w.toUpperCase() : w[0]?.toUpperCase()).join('')
-      : league.name;
-    parts.push(abbrev);
-  }
-  if (season.division) parts.push(season.division);
-  if (season.year) parts.push(season.year);
-  
-  return parts.length > 0 ? parts.join(' ') : (season.name || season.id);
-}
-
 interface Roster {
   id: string;
   teamId: string;
@@ -319,6 +302,8 @@ export interface DraftEvent {
   // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
   // the edit updates too.
   editingLinkedId?: string | null;
+  // Editing a temp player into a real one moves all of the temp's events; true limits it to this one.
+  keepTemp?: boolean;
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -1088,14 +1073,12 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
   };
 
   const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || id || '?';
-  const tournament = tournaments?.find((t: any) => t.id === g.tournamentId);
-  const season = seasons.find((s: any) => s.id === g.seasonId);
-  const where = tournament ? tournament.name : season ? getSeasonDisplayName(season, leagues) : 'No season or tournament';
+  const fullName = gameFullName(gameParts(g, { seasons, tournaments: tournaments || [], leagues: leagues || [] })) || 'No season or tournament';
 
   return (
     <RowShell
-      title={`${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}`}
-      subtitle={[g.date, where, g.tag].filter(Boolean).join(' · ')}
+      title={`${teamName(g.homeTeamId)} vs. ${teamName(g.awayTeamId)}`}
+      subtitle={[fullName, g.date].filter(Boolean).join(' · ')}
       id={g.id}
       badges={
         <>
@@ -1129,7 +1112,7 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
       <Field label="Tournament">
         <select value={tournamentId} onChange={e => handleTournamentChange(e.target.value)} className={fieldClass(tournamentId !== (g.tournamentId || ''))}>
           <option value="">None</option>
-          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+          {tournamentOptions(tournaments || [], seasons, leagues || []).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
         </select>
       </Field>
       {!tournamentId && (
@@ -1137,7 +1120,7 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
           <Field label="Season">
             <select value={seasonId} onChange={e => setSeasonId(e.target.value)} className={fieldClass(seasonId !== (g.seasonId || ''))}>
               <option value="">None</option>
-              {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+              {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
             </select>
           </Field>
           <Field label="League">
@@ -1161,8 +1144,9 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
   );
 }
 
-function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, canDelete = false, canEditManagers = false, onBeforeWrite }: {
+function TeamEditRow({ team: t, leagues, onDeleteTeam, onRefreshData, canEdit = true, canDelete = false, canEditManagers = false, onBeforeWrite }: {
   team: Team;
+  leagues: League[];
   onDeleteTeam: (id: string) => void;
   onRefreshData?: () => void;
   canEdit?: boolean;
@@ -1225,7 +1209,7 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, can
   return (
     <RowShell
       title={t.name}
-      subtitle={[t.nickname && `"${t.nickname}"`, (t as any).league, t.division].filter(Boolean).join(' · ') || 'No league or division set'}
+      subtitle={[t.nickname && `"${t.nickname}"`, leagueDivisionName(leagues.find((l: any) => l.id === t.leagueId)?.name || (t as any).league, t.division)].filter(Boolean).join(' · ') || 'No league or division set'}
       id={t.id}
       badges={<span className="flex items-center gap-0.5">{swatch(base.colorPrimaryDark, 'Primary dark')}{swatch(base.colorAccent, 'Accent')}{swatch(base.colorPrimaryLight, 'Primary light')}</span>}
       editing={editing}
@@ -1268,7 +1252,7 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, can
   );
 }
 
-function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDeleteSeason, canEdit = true, canDelete = false }: any) {
+function SeasonEditRow({ season: s, seasons, leagues, tournaments, onEditSeason, onDeleteSeason, canEdit = true, canDelete = false }: any) {
   const [editing, setEditing] = useState(false);
   const [tournamentId, setTournamentId] = useState(s.tournamentId || '');
   const [year, setYear] = useState(s.year || '');
@@ -1298,12 +1282,11 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
   };
 
   const leagueName = leagues.find((l: any) => l.id === s.leagueId)?.name;
-  const champ = tournaments?.find((t: any) => t.id === s.tournamentId);
 
   return (
     <RowShell
-      title={getSeasonDisplayName(s, leagues)}
-      subtitle={[leagueName, s.division, s.year, champ && `Championship: ${champ.name}`].filter(Boolean).join(' · ')}
+      title={seasonName(s, leagues)}
+      subtitle={[s.year, leagueName, s.division].filter(Boolean).join(' · ')}
       id={s.id}
       editing={editing}
       onEdit={() => setEditing(true)}
@@ -1333,7 +1316,7 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
       <Field label="Championship tournament">
         <select value={tournamentId} onChange={e => setTournamentId(e.target.value)} className={fieldClass(tournamentId !== (s.tournamentId || ''))}>
           <option value="">None</option>
-          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+          {tournamentOptions(tournaments || [], seasons, leagues || []).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
         </select>
       </Field>
     </RowShell>
@@ -1360,7 +1343,7 @@ function TournamentEditRow({ tournament: t, seasons, leagues, onEditTournament, 
   return (
     <RowShell
       title={t.name}
-      subtitle={[season ? getSeasonDisplayName(season, leagues) : 'No season', t.startDate && (t.endDate && t.endDate !== t.startDate ? `${t.startDate} to ${t.endDate}` : t.startDate), t.location].filter(Boolean).join(' · ')}
+      subtitle={[season ? seasonName(season, leagues) : 'No season', t.startDate && (t.endDate && t.endDate !== t.startDate ? `${t.startDate} to ${t.endDate}` : t.startDate), t.location].filter(Boolean).join(' · ')}
       id={t.id}
       editing={editing}
       onEdit={() => setEditing(true)}
@@ -1399,7 +1382,7 @@ function TournamentFields({ form, set, changed = () => false, seasons, leagues }
       <Field label="Season *">
         <select required value={form.seasonId} onChange={set('seasonId')} className={fieldClass(changed('seasonId'))}>
           <option value="">Select a season...</option>
-          {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+          {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
         </select>
       </Field>
       <Field label="Location">
@@ -1502,7 +1485,7 @@ function PlayerEditRow({
     const r = rosters.find((ro: any) => ro.id === rp.rosterId);
     const t = teams.find((tm: any) => tm.id === r?.teamId);
     const s = seasons.find((se: any) => se.id === r?.seasonId);
-    return t && s ? `${t.name} (${getSeasonDisplayName(s, leaguesProp)})` : null;
+    return t && s ? `${t.name} (${seasonName(s, leaguesProp)})` : null;
   }).filter(Boolean) as string[];
   const shownName = [p.preferredName || p.firstName, p.lastName].filter(Boolean).join(' ');
   const aka = [p.preferredName && p.preferredName !== p.firstName && `legal first name ${p.firstName}`, p.nickname && `"${p.nickname}"`].filter(Boolean).join(', ');
@@ -1559,13 +1542,13 @@ function PlayerEditRow({
   );
 }
 
-function VideoRow({ video: v, games, teams, canDelete, onDeleteVideo }: { video: any; games: any[]; teams: any[]; canDelete: boolean; onDeleteVideo: (id: string) => void }) {
+function VideoRow({ video: v, games, teams, describeGame, canDelete, onDeleteVideo }: { video: any; games: any[]; teams: any[]; describeGame: (g: any) => GameParts; canDelete: boolean; onDeleteVideo: (id: string) => void }) {
   const g = games.find((x: any) => x.id === v.gameId);
   const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || '?';
   return (
     <RowShell
-      title={v.title || v.youtubeId || v.id}
-      subtitle={[g ? `${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}` : `Game ${v.gameId || 'none'}`, v.youtubeId && `YouTube ${v.youtubeId}`].filter(Boolean).join(' · ')}
+      title={g ? `${teamName(g.homeTeamId)} vs. ${teamName(g.awayTeamId)}` : v.title || v.youtubeId || v.id}
+      subtitle={[g ? gameFullName(describeGame(g)) : `Game ${v.gameId || 'none'}`, v.youtubeId && `YouTube ${v.youtubeId}`].filter(Boolean).join(' · ')}
       id={v.id}
       canEdit={false}
       canDelete={canDelete}
@@ -1649,7 +1632,7 @@ function UnifiedRosterEditor({
     return rosters.filter((r: any) => {
       const team = teams.find((t: any) => t.id === r.teamId);
       const season = seasons.find((s: any) => s.id === r.seasonId);
-      return [team?.name, team?.division, team?.league, season ? getSeasonDisplayName(season, leaguesProp) : '']
+      return [team?.name, team?.division, team?.league, season ? seasonName(season, leaguesProp) : '']
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -1677,7 +1660,7 @@ function UnifiedRosterEditor({
     [selectedRoster, rosters, seasons],
   );
   const previousSeason = previousRoster && seasons.find((s: any) => s.id === previousRoster.seasonId);
-  const previousSeasonName = previousSeason ? getSeasonDisplayName(previousSeason, leaguesProp) : '';
+  const previousSeasonName = previousSeason ? seasonName(previousSeason, leaguesProp) : '';
 
   const handleCopyPrevious = async () => {
     if (!selectedRoster || !previousRoster || isCopying) return;
@@ -1848,7 +1831,7 @@ function UnifiedRosterEditor({
               <Field label="Season *" className="md:col-span-2 lg:col-span-3">
                 <select required className={fieldClass()} value={seasonSelection} onChange={e => setSeasonSelection(e.target.value)}>
                   <option value="">Select...</option>
-                  {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leaguesProp)}</option>)}
+                  {[...seasons].sort(bySeason(leaguesProp)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leaguesProp)}</option>)}
                 </select>
               </Field>
             </AddPanel>
@@ -1860,12 +1843,12 @@ function UnifiedRosterEditor({
               <RowShell
                 key={r.id}
                 title={team?.name || 'Unknown team'}
-                subtitle={season ? getSeasonDisplayName(season, leaguesProp) : 'Unknown season'}
+                subtitle={season ? seasonName(season, leaguesProp) : 'Unknown season'}
                 onClick={() => setSelectedRosterId(r.id)}
                 selected={selectedRosterId === r.id}
                 canEdit={false}
                 canDelete={!!onDeleteRoster}
-                onDelete={() => { if (confirm(`Delete the ${team?.name || ''} ${season ? getSeasonDisplayName(season, leaguesProp) : ''} roster?`)) onDeleteRoster(r.id); }}
+                onDelete={() => { if (confirm(`Delete the ${team?.name || ''} ${season ? seasonName(season, leaguesProp) : ''} roster?`)) onDeleteRoster(r.id); }}
               />
             );
           })}
@@ -3012,7 +2995,7 @@ function ManagementView({
                       onChange={e => setSelectedSeasonId(e.target.value)}
                     >
                       <option value="">-- Select Target Season --</option>
-                      {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+                      {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
                     </select>
                   </div>
                   <div className={`border-2 border-dashed border-gray-200 rounded-2xl p-12 text-center transition-all group ${selectedSeasonId ? 'hover:border-emerald-500/50' : 'opacity-50 cursor-not-allowed'}`}>
@@ -4802,7 +4785,7 @@ function ManagementView({
           />
         ) : activeTab === 'activity' ? (
           <div className="lg:col-span-3 space-y-8">
-            <RecentEventsView games={games} teams={teams} seasons={seasons} onOpenGame={onOpenGame} />
+            <RecentEventsView games={games} teams={teams} describeGame={g => gameParts(g, { seasons, tournaments, leagues })} onOpenGame={onOpenGame} />
             <LeaderboardView events={events} moderatorUids={moderatorUids} onMakeModerator={allowed('role.grant') ? onAddRole : undefined} />
           </div>
         ) : activeTab === 'games' ? (() => {
@@ -4851,13 +4834,13 @@ function ManagementView({
                     <Field label="Tournament">
                       <select value={newVideoData.tournamentId || ''} onChange={e => setNewVideoData({ ...newVideoData, tournamentId: e.target.value })} className={fieldClass()}>
                         <option value="">None</option>
-                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.year ? `${t.year} ` : ''}{t.name}{t.division ? ` (${t.division})` : ''}</option>)}
+                        {tournamentOptions(tournaments, seasons, leagues).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </Field>
                     <Field label="Season">
                       <select value={newVideoData.seasonId || ''} onChange={e => setNewVideoData({ ...newVideoData, seasonId: e.target.value })} className={fieldClass()}>
                         <option value="">None</option>
-                        {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+                        {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
                       </select>
                     </Field>
                     <Field label="League">
@@ -4959,6 +4942,7 @@ function ManagementView({
                 )}
                 {list.map(t => (
                   <TeamEditRow
+                    leagues={leagues}
                     key={t.id}
                     team={t}
                     onDeleteTeam={onDeleteTeam}
@@ -4974,10 +4958,10 @@ function ManagementView({
             </div>
           );
         })() : activeTab === 'tournaments' ? (() => {
-          const seasonName = (id?: string) => { const s = seasons.find(x => x.id === id); return s ? getSeasonDisplayName(s, leagues) : ''; };
+          const nameOfSeason = (id?: string) => seasonName(seasons.find(x => x.id === id), leagues, '');
           const list = [...tournaments]
             .sort((a: any, b: any) => (b.startDate || '').localeCompare(a.startDate || '') || (a.name || '').localeCompare(b.name || ''))
-            .filter((t: any) => matches('tournaments', t.name, t.location, seasonName(t.seasonId)));
+            .filter((t: any) => matches('tournaments', t.name, t.location, nameOfSeason(t.seasonId)));
           return (
             <div className="lg:col-span-3">
               <SectionCard
@@ -5136,8 +5120,8 @@ function ManagementView({
           );
         })() : activeTab === 'seasons' ? (() => {
           const list = [...seasons]
-            .sort((a, b) => String(b.year || '').localeCompare(String(a.year || '')) || getSeasonDisplayName(a, leagues).localeCompare(getSeasonDisplayName(b, leagues)))
-            .filter(s => matches('seasons', getSeasonDisplayName(s, leagues), s.year, s.division));
+            .sort(bySeason(leagues))
+            .filter(s => matches('seasons', seasonName(s, leagues), s.year, s.division));
           const divisions = leagues.find(l => l.id === newSeasonLeague)?.divisions;
           return (
             <div className="lg:col-span-3">
@@ -5179,13 +5163,14 @@ function ManagementView({
                     <Field label="Championship tournament">
                       <select value={newSeasonTournamentId} onChange={e => setNewSeasonTournamentId(e.target.value)} className={fieldClass()}>
                         <option value="">None</option>
-                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+                        {tournamentOptions(tournaments, seasons, leagues).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </Field>
                   </AddPanel>
                 )}
                 {list.map(s => (
                   <SeasonEditRow
+                    seasons={seasons}
                     key={s.id}
                     season={s}
                     leagues={leagues}
@@ -5211,7 +5196,7 @@ function ManagementView({
                 search={searchFor('videos')} onSearch={setSearchFor('videos')} searchPlaceholder="Search by title, YouTube ID or game ID. Videos are added with their game."
               >
                 {list.map(v => (
-                  <VideoRow key={v.id} video={v} games={games} teams={teams} canDelete={allowed('video.delete')} onDeleteVideo={onDeleteVideo} />
+                  <VideoRow key={v.id} video={v} games={games} teams={teams} describeGame={g => gameParts(g, { seasons, tournaments, leagues })} canDelete={allowed('video.delete')} onDeleteVideo={onDeleteVideo} />
                 ))}
                 {list.length === 0 && <EmptyRow>{videos.length ? 'No videos match.' : 'No videos yet.'}</EmptyRow>}
               </SectionCard>
@@ -5424,17 +5409,12 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
 }
 
 
-const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
-  if (!p) return 'Unknown';
-  if (!p.firstName) return p.lastName || 'Unknown';
+/** Roster order: by last name, temp players last. */
+const byRosterName = (a: { playerId: string; player?: Player }, b: { playerId: string; player?: Player }) =>
+  Number(isTempPlayerId(a.playerId)) - Number(isTempPlayerId(b.playerId))
+  || (a.player?.lastName || '').localeCompare(b.player?.lastName || '')
+  || (a.player?.firstName || '').localeCompare(b.player?.firstName || '');
 
-  const sameInitial = rosterPool.filter(rp => rp.player && rp.player.lastName === p.lastName && rp.player.firstName.charAt(0) === p.firstName.charAt(0));
-  if (sameInitial.length > 1) {
-    if (p.firstName.length >= 2) return `${p.firstName.substring(0, 2)}. ${p.lastName}`;
-    return `${p.firstName}. ${p.lastName}`; // fallback
-  }
-  return `${p.firstName.charAt(0)}. ${p.lastName}`;
-};
 
 function LeaderboardView({ events, moderatorUids = [], onMakeModerator }: {
   events: any[];
@@ -5542,7 +5522,7 @@ function LeaderboardView({ events, moderatorUids = [], onMakeModerator }: {
   );
 }
 
-// --- Watch tab panel model --------------------------------------------------
+// --- Track tab panel model --------------------------------------------------
 // The Watch view is a row of independent "views". One of them is the video, which
 // flexes; every other is a fixed-width column. Tabs live in a single grouped view
 // by default, and any of them can be "ungrouped" into a view of its own. Widths
@@ -5563,9 +5543,9 @@ const WATCH_PANEL_WIDTH: Record<WatchPanelKey, number> = {
   momentum: 340,
 };
 
-type RouteView = 'tracker' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
+type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
 
-const SIMPLE_ROUTES = ['tracker', 'video', 'manage', 'review', 'info', 'lists'];
+const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'review', 'info', 'lists'];
 
 // Parses a location hash into the routing/filter state it represents.
 //
@@ -5661,8 +5641,8 @@ export default function App() {
   const [seasons, setSeasons] = useState<Season[]>([]);
 
   // Roster Data for current video
-  const [homeRosterPlayers, setHomeRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
-  const [awayRosterPlayers, setAwayRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
+  const [homeRealRoster, setHomeRealRoster] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
+  const [awayRealRoster, setAwayRealRoster] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
   const [manualActivePlayerIds, setManualActivePlayerIds] = useState<Set<string>>(new Set());
 
   const [player, setPlayer] = useState<any>(null);
@@ -5688,6 +5668,9 @@ export default function App() {
   const [activePlayerId, setActivePlayerId] = useState<string | null>(initialRoute.playerId);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(initialRoute.teamId);
   const [activeGameId, setActiveGameId] = useState<string | null>(initialRoute.gameId);
+  const [tempPlayers, setTempPlayers] = useState<TempPlayer[]>([]);
+  // The temp player popup: adding one (then handing its id to whoever asked), or editing one.
+  const [tempDialog, setTempDialog] = useState<{ teamId: string; onAdded?: (id: string) => void } | { tempId: string } | null>(null);
   const [playerJerseyNumbers, setPlayerJerseyNumbers] = useState<string[]>([]);
 
   // Load jersey numbers for the active player from all roster entries
@@ -5878,7 +5861,7 @@ export default function App() {
     return false;
   };
 
-  // Where "View As" is offered. It used to be the Watch tab only, which left no way to check
+  // Where "View As" is offered. It used to be the Track tab only, which left no way to check
   // an admin-only difference on the pages that actually have one — the opted-out players of
   // lib/hiddenPlayers are the whole point: an admin sees everyone, so the effect of hiding
   // someone is invisible until you look as a plain viewer. On /manage it shows what a moderator
@@ -5907,7 +5890,7 @@ export default function App() {
   // and anyone with `?leaders=on`.
   const leadersOnly = LEADERS_ONLY_FORCED || effectiveRole === 'user';
 
-  // Same idea for the floating header above the Watch tab's event feed: density toggle,
+  // Same idea for the floating header above the Track tab's event feed: density toggle,
   // suggestion queue, and per-team completion controls all live under it, and a plain viewer
   // never touches any of that — so it starts collapsed to just the scrub/filter row for them.
   const [eventsHeaderExpandedOverride, setEventsHeaderExpandedOverride] = useState<boolean | null>(() => {
@@ -5952,26 +5935,26 @@ export default function App() {
   const [commandPaletteQuery, setCommandPaletteQuery] = useState('');
   const [commandPaletteSelectedIndex, setCommandPaletteSelectedIndex] = useState(0);
   const [pins, setPins] = usePersistentList<Pin>(currentVideo ? `qr_pins:${currentVideo.id}` : null);
-  const [watchLeagueId, setWatchLeagueId] = useState<string>('all');
-  const [watchDivision, setWatchDivision] = useState<string>('all');
-  const [trackerYearId, setTrackerYearId] = useState<string>('all');
-  const [trackerTeamId, setTrackerTeamId] = useState<string>('all');
-  const [trackerOpponentId, setTrackerOpponentId] = useState<string>('all');
-  const [trackerGameId, setTrackerGameId] = useState<string>('');
-  const [verifiedYearId, setVerifiedYearId] = useState<string>('all');
-  const [verifiedTeamId, setVerifiedTeamId] = useState<string>('all');
+  const [trackFilters, setTrackFilters] = useState<TrackFilters>(NO_TRACK_FILTERS);
 
   // Resolve which data to use for stats: demo data takes priority
-  const statsPlayers = demoData ? demoData.players : allPlayers;
 
   // Opted-out players are dropped from the public leaderboards, profiles and search — never
   // from the stats themselves, which stay computed exactly as before. Nobody is hidden from
   // an admin, and "View As" downgrades apply the filter, so the effect is checkable in place.
-  const hiddenStatsPlayerIds = useMemo(
-    () => (isAdmin ? new Set<string>() : new Set(hiddenPlayerIds)),
-    [isAdmin, hiddenPlayerIds]
-  );
+  //
+  // Temp players work the same way, for everyone including admins: counted in every stat, no
+  // row of their own.
   const statsEventsRaw = demoData ? demoData.events : allEvents;
+  const statsTempPlayers = useMemo(() => tempPlayersInEvents(statsEventsRaw) as Player[], [statsEventsRaw]);
+  const statsPlayers = useMemo(
+    () => [...(demoData ? demoData.players : allPlayers), ...statsTempPlayers],
+    [demoData, allPlayers, statsTempPlayers]
+  );
+  const hiddenStatsPlayerIds = useMemo(
+    () => new Set([...(isAdmin ? [] : hiddenPlayerIds), ...statsTempPlayers.map(p => p.id)]),
+    [isAdmin, hiddenPlayerIds, statsTempPlayers]
+  );
   const statsGamesRaw = useMemo(() => {
     const rawGames = demoData ? demoData.games : games;
     return rawGames.map(g => {
@@ -6000,7 +5983,7 @@ export default function App() {
         if (!yearMatch) return true;
         return parseInt(yearMatch[0], 10) > 2020;
       })
-      .sort((a,b) => (b.description || b.name).localeCompare(a.description || a.name));
+      .sort(bySeason(leagues));
   }, [demoData, seasons]);
   // No initialization needed — default '' means "All Seasons", which is correct
   // since dashboardGames already filters out legacy seasons via legacySeasonIds.
@@ -6028,7 +6011,7 @@ export default function App() {
   const tournamentYearOf = (t: Tournament): string | null => seasonYearOf(t.seasonId) || t.year || null;
 
   // The Stats filters' tournament list, with each tournament's year set to its season's year so
-  // the Year chips and the Tournament list agree.
+  // the Season chips and the Tournament list agree.
   const statsFilterTournaments = useMemo(
     () => tournaments.map(t => ({ ...t, year: tournamentYearOf(t) || undefined })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6052,6 +6035,12 @@ export default function App() {
   const statsGames = useMemo(() => {
     return statsGamesRaw.filter(g => !legacySeasonIds.has(g.seasonId));
   }, [statsGamesRaw, legacySeasonIds]);
+
+  /** The parts of a game's name (lib/names.ts), for every page that writes one out. */
+  const describeGame = useCallback(
+    (g: Game): GameParts => gameParts(g, { seasons: demoData ? demoData.seasons : seasons, tournaments, leagues }),
+    [demoData, seasons, tournaments, leagues],
+  );
 
   // Every authored event is valid — there is no verification gate any more. Accuracy is
   // settled by voting, and a downvoted event gets corrected rather than hidden. What data
@@ -6211,17 +6200,28 @@ export default function App() {
   useEffect(() => {
     if (!currentVideo) return;
 
-    const unsubscribe = onSnapshot(doc(db, 'gameEvents', currentVideo.gameId), (docSnap) => {
+    const { gameId } = currentVideo;
+    let latest: GameEvent[] | null = null;
+    const unsubscribe = onSnapshot(doc(db, 'gameEvents', gameId), (docSnap) => {
       const gameEvs = (docSnap.data()?.events || []) as GameEvent[];
+      latest = gameEvs;
       const newEvents = gameEvs
         .filter(e => e.videoId === currentVideo.id)
         .sort((a, b) => a.videoTime - b.videoTime);
       setEvents(newEvents);
+      setTempPlayers((docSnap.data()?.tempPlayers || []) as TempPlayer[]);
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, `gameEvents/${currentVideo.gameId}`);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      setTempPlayers([]);
+      setTempDialog(null);
+      // The all-games list is loaded once, so hand it what was recorded here before leaving.
+      const recorded = latest;
+      if (recorded) setAllEvents(prev => [...prev.filter(e => e.gameId !== gameId), ...recorded]);
+    };
   }, [currentVideo]);
 
   // Suggestions Listener — scoped to the current game, since a suggestion is a proposal
@@ -6348,10 +6348,11 @@ export default function App() {
   // 'manage' is here for the Activity section's leaderboard, which is built from the same registry.
   const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'review', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'manage'];
   useEffect(() => {
-    if (EVENT_BACKED_VIEWS.includes(view)) {
+    // The Track tab's front page sorts games by what their events still need.
+    if (EVENT_BACKED_VIEWS.includes(view) || (view === 'tracker' && !currentVideo)) {
       loadAllEvents();
     }
-  }, [view, loadAllEvents]);
+  }, [view, currentVideo, loadAllEvents]);
 
   const currentGame = useMemo(() => {
     if (!currentVideo) return null;
@@ -6367,12 +6368,33 @@ export default function App() {
     } as any;
   }, [currentVideo, games]);
 
+  // Temp players sit at the end of their team's roster, so every picker, the Players panel and
+  // the live stats treat them like anyone else.
+  const withTemps = (roster: typeof homeRealRoster, teamId?: string): typeof homeRealRoster => [
+    ...roster,
+    ...tempPlayers.filter(t => t.teamId === teamId).sort((a, b) => a.label.localeCompare(b.label)).map(t => ({
+      id: t.id, rosterId: '', playerId: t.id, number: t.number, createdAt: null, teamId: t.teamId,
+      player: { id: t.id, firstName: '', lastName: tempPlayerName(t.id), createdAt: null } as Player,
+    })),
+  ];
+  const homeRosterPlayers = useMemo(() => withTemps(homeRealRoster, currentGame?.homeTeamId), [homeRealRoster, tempPlayers, currentGame]);
+  const awayRosterPlayers = useMemo(() => withTemps(awayRealRoster, currentGame?.awayTeamId), [awayRealRoster, tempPlayers, currentGame]);
+
+  /** How the Events panel names a player: "A. Axtell", no number. Temps keep theirs ("Temp A 17"), as it tells them apart. */
+  const livePlayerName = (id: string): string | undefined => {
+    const pool = [homeRosterPlayers, awayRosterPlayers].find(r => r.some(rp => rp.playerId === id));
+    const rp = pool?.find(x => x.playerId === id);
+    if (isTempPlayerId(id)) return [tempPlayerName(id), rp?.number].filter(Boolean).join(' ');
+    const p = allPlayers.find(pl => pl.id === id);
+    return p && playerShortName(p, null, pool);
+  };
+
   // --- Guided tutorials -----------------------------------------------------
   // Steps and copy live in src/lib/tutorial/trackerSteps.tsx and createSteps.tsx.
   const canRecordEvents = effectiveRole !== 'user';
   const canUseCreateTools = canModerate;
 
-  // --- Watch tab: which views exist right now --------------------------------
+  // --- Track tab: which views exist right now --------------------------------
   // A roster half counts as "out" either because the combined Players panel was
   // popped out, or because that half was split off on its own. Whatever is left
   // still renders under the group's Players tab, so splitting one team out leaves
@@ -6525,8 +6547,8 @@ export default function App() {
     let unsubAway: any;
 
     const setup = async () => {
-      unsubHome = await fetchRoster(currentGame.homeTeamId, currentGame.seasonId, setHomeRosterPlayers);
-      unsubAway = await fetchRoster(currentGame.awayTeamId, currentGame.seasonId, setAwayRosterPlayers);
+      unsubHome = await fetchRoster(currentGame.homeTeamId, currentGame.seasonId, setHomeRealRoster);
+      unsubAway = await fetchRoster(currentGame.awayTeamId, currentGame.seasonId, setAwayRealRoster);
     };
 
     setup();
@@ -6823,18 +6845,16 @@ export default function App() {
         );
       })
       .map(g => {
-        const homeTeam = statsTeams.find(t => t.id === g.homeTeamId);
-        const awayTeam = statsTeams.find(t => t.id === g.awayTeamId);
         return {
           type: 'game' as const,
           id: g.id,
-          title: `${homeTeam?.name || 'Home'} vs ${awayTeam?.name || 'Away'}`,
-          subtitle: `${g.date || ''} ${g.division ? '• ' + g.division : ''} ${g.tag ? '• ' + g.tag : ''}`,
+          title: matchupName(statsTeams.find(t => t.id === g.homeTeamId), statsTeams.find(t => t.id === g.awayTeamId)),
+          subtitle: gameFullName(describeGame(g)),
         };
       });
 
     return [...matchedPlayers, ...matchedTeams, ...matchedGames].slice(0, 10);
-  }, [commandPaletteQuery, statsPlayers, statsTeams, statsGames, hiddenStatsPlayerIds]);
+  }, [commandPaletteQuery, statsPlayers, statsTeams, statsGames, hiddenStatsPlayerIds, describeGame]);
 
   const handleSelectCommandPaletteItem = (item: { type: 'player' | 'team' | 'game'; id: string }) => {
     setIsCommandPaletteOpen(false);
@@ -6897,6 +6917,133 @@ export default function App() {
       if (!snap.exists()) throw new Error('This game has no recorded events.');
       tx.update(ref, { events: change((snap.data().events || []) as GameEvent[]) });
     });
+
+  // --- Temp players (lib/tempPlayers.ts) ---
+  const handleAddTempPlayer = async (teamId: string, number: string): Promise<string | null> => {
+    if (!currentVideo || !user) return null;
+    const temp = newTempPlayer(tempPlayers, teamId, number);
+    try {
+      // The empty union makes sure a brand new doc has an events array: the rules compare
+      // against it on the next write.
+      await setDoc(doc(db, 'gameEvents', currentVideo.gameId), { events: arrayUnion(), tempPlayers: arrayUnion(temp) }, { merge: true });
+      return temp.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'tempPlayers');
+      return null;
+    }
+  };
+
+  const handleUpdateTempNumber = async (tempId: string, number: string) => {
+    if (!currentVideo) return;
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'gameEvents', currentVideo.gameId);
+        const temps = ((await tx.get(ref)).data()?.tempPlayers || []) as TempPlayer[];
+        tx.update(ref, { tempPlayers: temps.map(t => (t.id === tempId ? { ...t, number } : t)) });
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'tempPlayers');
+    }
+  };
+
+  /** Drops a temp nobody recorded anything for. */
+  const handleRemoveTempPlayer = async (tempId: string) => {
+    if (!currentVideo) return;
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'gameEvents', currentVideo.gameId);
+        const data = (await tx.get(ref)).data();
+        if (((data?.events || []) as GameEvent[]).some(e => refersTo(e, tempId))) throw new Error(`${tempPlayerName(tempId)} has recorded events.`);
+        tx.update(ref, { tempPlayers: ((data?.tempPlayers || []) as TempPlayer[]).filter(t => t.id !== tempId) });
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'tempPlayers');
+    }
+  };
+
+  /**
+   * Points the listed events (every one of `from`'s when null) at another player, and reports
+   * which ones moved. The rules let an author change only their own events, one per write, so
+   * without moderator rights this goes event by event and leaves other people's alone.
+   */
+  const moveEvents = async (gameId: string, from: string, to: string, ids: Set<string> | null) => {
+    const ref = doc(db, 'gameEvents', gameId);
+    const mine = (e: GameEvent) => canModerate || (e.userId === user?.uid && e.status !== 'verified');
+    const moved: string[] = [];
+    let left = 0;
+    for (;;) {
+      const batch = await runTransaction(db, async tx => {
+        const evs = ((await tx.get(ref)).data()?.events || []) as GameEvent[];
+        const hits = evs.filter(e => refersTo(e, from) && (!ids || ids.has(e.id)));
+        const movable = hits.filter(mine);
+        const now = new Set((canModerate ? movable : movable.slice(0, 1)).map(e => e.id));
+        if (now.size) tx.update(ref, { events: evs.map(e => (now.has(e.id) ? reassignPlayer(e, from, to) : e)) });
+        return { ids: [...now], left: hits.length - now.size, more: movable.length > now.size };
+      });
+      moved.push(...batch.ids);
+      left = batch.left;
+      if (!batch.more) return { moved, left };
+    }
+  };
+
+  /**
+   * Names a temp player: all of their events in the game go to the real player and the temp is
+   * gone. `alreadyMoved` are events an edit has just moved, so Undo covers those too.
+   */
+  const handleResolveTempPlayer = async (tempId: string, realId: string, alreadyMoved: string[] = []) => {
+    if (!currentVideo || !user) return;
+    const { gameId } = currentVideo;
+    const ref = doc(db, 'gameEvents', gameId);
+    const temp = tempPlayers.find(t => t.id === tempId);
+    const name = tempPlayerName(tempId);
+    const real = allPlayers.find(p => p.id === realId);
+    const realName = real ? playerFullName(real) : 'the player';
+    try {
+      const { moved, left } = await moveEvents(gameId, tempId, realId, null);
+      const all = new Set([...alreadyMoved, ...moved]);
+      // Pending drafts still pointing at the temp follow along.
+      setDraftEvents(prev => prev.map(d => ({
+        ...reassignPlayer(d, tempId, realId),
+        assistedByPlayerId: d.assistedByPlayerId === tempId ? realId : d.assistedByPlayerId,
+        swapPlayerId: d.swapPlayerId === tempId ? realId : d.swapPlayerId,
+      })));
+      if (left) {
+        toast.warning(`${left} of ${name}'s events were recorded by someone else, so ${name} stays until a moderator moves them.`);
+        return;
+      }
+      await runTransaction(db, async tx => {
+        const temps = ((await tx.get(ref)).data()?.tempPlayers || []) as TempPlayer[];
+        tx.update(ref, { tempPlayers: temps.filter(t => t.id !== tempId) });
+      });
+      toast.success(`${name} is now ${realName} (${all.size} event${all.size === 1 ? '' : 's'})`, {
+        duration: 6000,
+        action: temp && {
+          label: 'Undo',
+          onClick: async () => {
+            try {
+              await setDoc(ref, { tempPlayers: arrayUnion(temp) }, { merge: true });
+              await moveEvents(gameId, realId, tempId, all);
+            } catch (error) {
+              handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
+            }
+          },
+        },
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
+    }
+  };
+
+  /** The temp player an edit is replacing with a real one, if it is doing that. */
+  const tempSwapInDraft = (draft: DraftEvent): { tempId: string; realId: string } | null => {
+    if (!draft.editingEventId) return null;
+    const linkedPick = draft.type === 'goal' ? draft.assistedByPlayerId : draft.type === 'sub_out' ? draft.subPlayerId : null;
+    for (const [id, pick] of [[draft.editingEventId, draft.playerId], [draft.editingLinkedId, linkedPick]]) {
+      const was = id ? events.find(e => e.id === id)?.playerId : null;
+      if (isTempPlayerId(was) && pick && !isTempPlayerId(pick)) return { tempId: was, realId: pick };
+    }
+    return null;
+  };
 
   const handleDeleteRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
@@ -6973,9 +7120,10 @@ export default function App() {
 
     // Seek a few seconds before the event and play, so the play leading into it runs on screen.
     // The draft keeps the event's own time; only the video moves.
+    const seekTo = Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS);
     try {
       if (player) {
-        player.seekTo(Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS), true);
+        player.seekTo(seekTo, true);
         player.playVideo();
       }
     } catch (e) {}
@@ -7054,6 +7202,10 @@ export default function App() {
   const handleSaveEdit = async (draft: DraftEvent) => {
     if (!currentVideo || !draft.type || !draft.editingEventId) return;
     const { gameId } = currentVideo;
+    const tempSwap = draft.keepTemp ? null : tempSwapInDraft(draft);
+    const editedTempIds = tempSwap
+      ? events.filter(e => (e.id === draft.editingEventId || e.id === draft.editingLinkedId) && refersTo(e, tempSwap.tempId)).map(e => e.id)
+      : [];
     try {
       // The linked event the draft loaded (a goal's assist, a sub out's sub in) changes in the
       // same write: it follows the edited event's time and team and takes the newly picked
@@ -7095,7 +7247,7 @@ export default function App() {
           });
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
-      toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
+      if (!tempSwap) toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
       // Extras picked during the edit are new events in their own right. An event whose linked
       // assist / sub in was updated above gets nothing new; one that had none gets it here.
       if (draft.type === 'goal' && draft.assistedByPlayerId && !linkedFound) {
@@ -7105,6 +7257,7 @@ export default function App() {
         const position = (draft.playerId && activePlayerPositions.get(draft.playerId)) || 'chaser';
         await handleAddEvent('sub_in', draft.subPlayerId, undefined, draft.editingEventId, draft.teamId || null, position, draft.videoTime, draft.gameTime);
       }
+      if (tempSwap) await handleResolveTempPlayer(tempSwap.tempId, tempSwap.realId, editedTempIds);
     } catch (error) {
       // The draft is still in the queue, so nothing is lost.
       handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
@@ -7809,7 +7962,7 @@ export default function App() {
   const handleDeleteSeason = async (id: string) => {
     if (!requirePermission('season.delete')) return;
     const season = seasons.find(s => s.id === id);
-    const label = season ? `${getSeasonDisplayName(season, leagues)} (${id})` : id;
+    const label = season ? `${seasonName(season, leagues)} (${id})` : id;
     try {
       // Refuse while games or tournaments still point here: deleting would orphan their stats.
       const gameCount = games.filter(g => (g as any).seasonId === id).length;
@@ -8399,214 +8552,17 @@ export default function App() {
 
   const enrichedEvents = useMemo(() => enrichEventsWithGameTime(events), [events]);
 
-  const trackingYears = useMemo(() => {
-    const ySet = new Set<string>();
-    const gamesWithVideos = new Set(statsVideos.map(v => v.gameId));
-
-    statsGames.forEach(g => {
-      if (!gamesWithVideos.has(g.id)) return; // Exclude games without videos
-
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (s && s.name) ySet.add(s.name);
-      else if (g.seasonId) ySet.add(g.seasonId);
-    });
-    return Array.from(ySet).sort((a, b) => b.localeCompare(a));
-  }, [statsGames, statsSeasons, statsVideos, watchLeagueId, watchDivision]);
-
-  const watchLeagues = useMemo(() => {
-    const lSet = new Set<string>();
-    statsSeasons.forEach(s => {
-      const lid = s.leagueId || s.league;
-      if (lid) lSet.add(lid);
-    });
-    return Array.from(lSet).sort();
-  }, [statsSeasons]);
-
-  const watchDivisions = useMemo(() => {
-    if (watchLeagueId === 'all') return [];
-    const dSet = new Set<string>();
-    statsSeasons.forEach(s => {
-      const lid = s.leagueId || s.league;
-      if (lid === watchLeagueId && s.division) {
-        dSet.add(s.division);
-      }
-    });
-    return Array.from(dSet).sort();
-  }, [statsSeasons, watchLeagueId]);
-  const trackingTeams = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return;
-      }
-      tSet.add(g.homeTeamId);
-      tSet.add(g.awayTeamId);
-    });
-    return Array.from(tSet)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, trackerYearId, watchLeagueId, watchDivision]);
-
-  const trackingOpponents = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return;
-      }
-      if (trackerTeamId !== 'all') {
-        if (g.homeTeamId !== trackerTeamId && g.awayTeamId !== trackerTeamId) return;
-        tSet.add(g.homeTeamId === trackerTeamId ? g.awayTeamId : g.homeTeamId);
-      } else {
-        tSet.add(g.homeTeamId);
-        tSet.add(g.awayTeamId);
-      }
-    });
-    return Array.from(tSet)
-      .filter(tid => tid !== trackerTeamId)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, trackerYearId, trackerTeamId, watchLeagueId, watchDivision]);
-
-  const trackingFilteredGames = useMemo(() => {
-    return statsGames.filter(g => {
-      // Anything short of pristine (both sides 'complete', subs included) belongs here —
-      // that's the only bar the "Completed Games" list holds to.
-      if (isPristineComplete(g)) return false;
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return false;
-      }
-      if (watchLeagueId !== 'all') {
-        if (!s) return false;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return false;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return false;
-      }
-      if (trackerTeamId !== 'all') {
-        if (g.homeTeamId !== trackerTeamId && g.awayTeamId !== trackerTeamId) return false;
-      }
-      if (trackerOpponentId !== 'all') {
-        if (g.homeTeamId !== trackerOpponentId && g.awayTeamId !== trackerOpponentId) return false;
-      }
-      return true;
-    }).map(g => {
-      const hTeam = statsTeams.find(t => t.id === g.homeTeamId);
-      const aTeam = statsTeams.find(t => t.id === g.awayTeamId);
-      const hName = hTeam?.nickname || hTeam?.name || g.homeTeamId;
-      const aName = aTeam?.nickname || aTeam?.name || g.awayTeamId;
-      
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      const tId = g.tournamentId || s?.tournamentId;
-      const tournament = tournaments.find(t => t.id === tId);
-      const tournamentName = tournament ? tournament.name : null;
-      let subTitle = '';
-      if (tournamentName && g.tag) subTitle = `${tournamentName} - ${g.tag}`;
-      else if (tournamentName) subTitle = tournamentName;
-      else if (g.tag) subTitle = g.tag;
-
-      return { ...g, displayName: `${hName} vs ${aName}`, subTitle };
-    }).sort((a, b) => {
-      if (a.date && b.date) {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      }
-      if (a.date) return -1;
-      if (b.date) return 1;
-      const tA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt instanceof Date ? a.createdAt.getTime() : 0);
-      const tB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt instanceof Date ? b.createdAt.getTime() : 0);
-      return tB - tA;
-    });
-  }, [statsGames, statsSeasons, statsTeams, tournaments, trackerYearId, trackerTeamId, trackerOpponentId, watchLeagueId, watchDivision]);
-
-  const verifiedTeams = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      // "Completed Games" is pristine games only (both sides 'complete', subs included);
-      // anything short of that stays in Watch and Contribute (trackingFilteredGames).
-      if (!isPristineComplete(g)) return;
-      if (verifiedYearId !== 'all') {
-        const s = statsSeasons.find(sea => sea.id === g.seasonId);
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== verifiedYearId) return;
-      }
-      tSet.add(g.homeTeamId);
-      tSet.add(g.awayTeamId);
-    });
-    return Array.from(tSet)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, verifiedYearId]);
-
-  const verifiedFilteredGames = useMemo(() => {
-    return statsGames.filter(g => {
-      if (!isPristineComplete(g)) return false;
-      if (verifiedYearId !== 'all') {
-        const s = statsSeasons.find(sea => sea.id === g.seasonId);
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== verifiedYearId) return false;
-      }
-      if (verifiedTeamId !== 'all') {
-        if (g.homeTeamId !== verifiedTeamId && g.awayTeamId !== verifiedTeamId) return false;
-      }
-      return true;
-    }).map(g => {
-      const hTeam = statsTeams.find(t => t.id === g.homeTeamId);
-      const aTeam = statsTeams.find(t => t.id === g.awayTeamId);
-      const hName = hTeam?.nickname || hTeam?.name || g.homeTeamId;
-      const aName = aTeam?.nickname || aTeam?.name || g.awayTeamId;
-      
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      const tId = g.tournamentId || s?.tournamentId;
-      const tournament = tournaments.find(t => t.id === tId);
-      const tournamentName = tournament ? tournament.name : null;
-      let subTitle = '';
-      if (tournamentName && g.tag) subTitle = `${tournamentName} - ${g.tag}`;
-      else if (tournamentName) subTitle = tournamentName;
-      else if (g.tag) subTitle = g.tag;
-
-      return { ...g, displayName: `${hName} vs ${aName}`, subTitle };
-    }).sort((a, b) => {
-      if (a.date && b.date) {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      }
-      if (a.date) return -1;
-      if (b.date) return 1;
-      const tA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt instanceof Date ? a.createdAt.getTime() : 0);
-      const tB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt instanceof Date ? b.createdAt.getTime() : 0);
-      return tB - tA;
-    });
-  }, [statsGames, statsSeasons, statsTeams, tournaments, verifiedYearId, verifiedTeamId]);
-
-  const trackerActiveVideos = useMemo(() => {
-    if (!trackerGameId && trackingFilteredGames.length === 0) return [];
-    const targetId = trackerGameId || trackingFilteredGames[0]?.id;
-    return statsVideos.filter(v => v.gameId === targetId);
-  }, [statsVideos, trackerGameId, trackingFilteredGames]);
+  // How far along each game is, for the Track page's sections.
+  const gameProgress = useMemo(() => {
+    const m = new Map<string, GameProgress>();
+    for (const e of statsEvents) {
+      const p = m.get(e.gameId) || { events: 0, needPlayer: 0 };
+      p.events++;
+      if (needsPlayer(e)) p.needPlayer++;
+      m.set(e.gameId, p);
+    }
+    return m;
+  }, [statsEvents]);
 
   const activeTrackingEvents = useMemo(() => {
     if (!currentVideo) return [];
@@ -8625,9 +8581,10 @@ export default function App() {
     hasAutoSeekedRef.current = false;
   }, [currentVideo?.id]);
 
-  // Auto-seek to first event or pending seek time
+  // Auto-seek to first event or pending seek time. Not for the Watch page's local file: it opens
+  // where the coach left it, and its clip already starts at the game.
   useEffect(() => {
-    if (!player) return;
+    if (!player || player.__film) return;
     if (pendingSeekTimeRef.current !== null) {
       try {
         player.seekTo(pendingSeekTimeRef.current, true);
@@ -8674,7 +8631,7 @@ export default function App() {
     return active;
   }, [manualActivePlayerIds, activeTrackingEvents, currentTime]);
 
-  // --- Watch tab: the panel bodies -------------------------------------------
+  // --- Track tab: the panel bodies -------------------------------------------
   // Each body renders into a positioned parent (the panel shell supplies
   // `relative`), so a body is identical whether it is showing inside the tab
   // group or in a view of its own. `renderRostersBody` is the only one that
@@ -8693,7 +8650,8 @@ export default function App() {
     </div>
   );
 
-  const renderWatchScoreboard = () =>
+  // compact: the Watch page's version, just the heart of it (teams, score, clock, target).
+  const renderWatchScoreboard = (compact = false) =>
                       (() => {
                         if (!currentGame) return null;
                         const pastEvents = activeTrackingEvents.filter(e => e.videoTime <= currentTime);
@@ -8701,8 +8659,8 @@ export default function App() {
                         const winCond = computeWinCondition(pastEvents, currentGame.homeTeamId, currentGame.awayTeamId);
                         const homeTeamObj = teams.find(t => t.id === currentGame.homeTeamId);
                         const awayTeamObj = teams.find(t => t.id === currentGame.awayTeamId);
-                        const homeName = homeTeamObj?.nickname || homeTeamObj?.name || 'Home';
-                        const awayName = awayTeamObj?.nickname || awayTeamObj?.name || 'Away';
+                        const homeName = teamShortName(homeTeamObj, 'Home');
+                        const awayName = teamShortName(awayTeamObj, 'Away');
                         const homeColor = avoidWhite(homeTeamObj?.colorPrimaryDark || homeTeamObj?.colorPrimary || '#dc2626');
                         const awayColor = avoidWhite(awayTeamObj?.colorPrimaryLight || awayTeamObj?.colorLight || '#2563eb');
                         const currentDodgeballTeamId = getControlTeamAtTime(computeControlPeriods(pastEvents), currentTime);
@@ -8710,7 +8668,7 @@ export default function App() {
                         return (
                           <div className={cn("bg-white border rounded py-1.5 px-1.5 sm:px-2 shrink-0 shadow-sm flex items-center justify-between w-full mx-auto gap-1 sm:gap-2 relative", winCond.flagOnPitch && !winCond.winner ? "bg-yellow-50 border-yellow-300" : "border-gray-200")}>
                             {/* Toolbar: every scoreboard button sits on the left, in this order. */}
-                            <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
+                            {!compact && <div className="pr-1 sm:pr-1.5 border-r border-gray-200 flex items-center shrink-0">
                               <button data-tour="switch-video" onClick={() => setCurrentVideo(null)} className="p-1.5 rounded text-gray-400 hover:text-gray-900 hover:bg-gray-100 transition-colors" title="Switch video" aria-label="Switch video">
                                 <ChevronLeft className="w-5 h-5" />
                               </button>
@@ -8733,7 +8691,7 @@ export default function App() {
                               >
                                 <ArrowRightLeft className="w-5 h-5" />
                               </button>
-                            </div>
+                            </div>}
 
                             {/* Left team (home unless sides are swapped) */}
                             {(() => {
@@ -8756,7 +8714,7 @@ export default function App() {
                               <p className="text-xs font-mono font-bold text-gray-800 bg-gray-100 px-2 py-0.5 rounded shadow-inner leading-none">{formatTime(gameTime)}</p>
                               {winCond.winner ? (
                                 <p className="text-[8px] font-bold text-yellow-600 uppercase tracking-widest mt-1 truncate">
-                                  Winner: {teams.find(t => t.id === winCond.winner)?.nickname || teams.find(t => t.id === winCond.winner)?.name || winCond.winner}
+                                  Winner: {teamShortName(teams.find(t => t.id === winCond.winner), winCond.winner)}
                                 </p>
                               ) : winCond.targetSet ? (
                                 <div className="flex items-center gap-1 mt-1 text-[8px] font-bold uppercase tracking-widest text-yellow-600">
@@ -8784,6 +8742,9 @@ export default function App() {
                         );
                       })();
 
+  // On Watch the events are for reading: jump to one or vote on it. Changing them belongs to Track.
+  const eventsViewOnly = view === 'watch';
+  const eventsFilter = eventsViewOnly && eventsFilterSet === 'needs_updates' ? 'all' : eventsFilterSet;
   const renderEventsBody = () => (
     <div id="events-scroll-container" data-tour="events-feed" className="absolute inset-0 overflow-y-auto p-3 custom-scrollbar bg-gray-50">
                     <div className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur-md pb-3 pt-1 mb-4 border-b border-gray-200/60 flex flex-col gap-2.5">
@@ -8817,20 +8778,22 @@ export default function App() {
                           <SkipForward className="w-3 h-3" />
                           Now
                         </button>
-                        <button
-                          onClick={handleRegeneratePossessionPins}
-                          className="flex items-center gap-1 px-2 py-1 rounded transition-all border bg-white text-purple-500 border-purple-200 hover:text-purple-700 hover:border-purple-400 shadow-sm shrink-0"
-                          title="Regenerate auto-pins (possession & control) for the current video"
-                        >
-                          <RefreshCcw className="w-3 h-3" />
-                        </button>
-                        <select value={eventsFilterSet} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
+                        {!eventsViewOnly && (
+                          <button
+                            onClick={handleRegeneratePossessionPins}
+                            className="flex items-center gap-1 px-2 py-1 rounded transition-all border bg-white text-purple-500 border-purple-200 hover:text-purple-700 hover:border-purple-400 shadow-sm shrink-0"
+                            title="Regenerate auto-pins (possession & control) for the current video"
+                          >
+                            <RefreshCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                        <select value={eventsFilter} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
                           <option value="all">All Events</option>
                           <option value="all_no_subs">All (No Subs)</option>
                           {currentGame?.homeTeamId && <option value="home_focused">Home Focused</option>}
                           {currentGame?.awayTeamId && <option value="away_focused">Away Focused</option>}
                           <option value="possession_scoring">Possessions & Scoring</option>
-                          {effectiveRole !== 'user' && <option value="needs_updates">Needs Updates</option>}
+                          {effectiveRole !== 'user' && !eventsViewOnly && <option value="needs_updates">Needs Updates</option>}
                         </select>
                         <button
                           onClick={toggleEventsHeaderExpanded}
@@ -8851,14 +8814,14 @@ export default function App() {
                                 <button
                                   key={opt.key}
                                   onClick={() => setEventDensity(opt.key)}
-                                  title={`${opt.label} events — ${opt.key === 'full' ? 'everything shown, including the voting/editing footer' : 'same as Full, without the voting/editing footer'}`}
+                                  title={`${opt.label} events — ${opt.key === 'full' ? 'everything shown, including the footer under each event' : 'same as Full, without the footer under each event'}`}
                                   className={cn('flex-1 flex items-center justify-center gap-1 py-1 rounded text-[9px] font-bold uppercase tracking-wider transition-all', eventDensity === opt.key ? 'bg-gray-900 text-white' : 'text-gray-400 hover:text-gray-700')}
                                 >
                                   {opt.icon}
                                 </button>
                               ))}
                             </div>
-                            {suggestions.some(s => s.status === 'open') && (
+                            {!eventsViewOnly && suggestions.some(s => s.status === 'open') && (
                               <button
                                 onClick={() => setShowSuggestionQueue(v => !v)}
                                 className={cn('flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border shrink-0', showSuggestionQueue ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' : 'bg-white text-gray-400 border-gray-200 hover:text-amber-500')}
@@ -8868,15 +8831,17 @@ export default function App() {
                                 {suggestions.filter(s => s.status === 'open').length}
                               </button>
                             )}
-                            <button
-                              onClick={() => setSuggestFormState({ mode: 'add' })}
-                              className="flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border bg-white text-gray-400 border-gray-200 hover:text-blue-500 hover:border-blue-300 shrink-0"
-                              title="Suggest a missing event"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
+                            {!eventsViewOnly && (
+                              <button
+                                onClick={() => setSuggestFormState({ mode: 'add' })}
+                                className="flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border bg-white text-gray-400 border-gray-200 hover:text-blue-500 hover:border-blue-300 shrink-0"
+                                title="Suggest a missing event"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
-                          {showSuggestionQueue && (
+                          {!eventsViewOnly && showSuggestionQueue && (
                             <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/30 p-2">
                               {suggestions.filter(s => s.status === 'open').sort((a, b) => b.score - a.score).map(sugg => (
                                 <SuggestionCard
@@ -8885,7 +8850,7 @@ export default function App() {
                                   voterId={voterId}
                                   canModerate={canModerate}
                                   compact
-                                  playerName={(id) => { const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                  playerName={livePlayerName}
                                   teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                   onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                   onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -8902,7 +8867,7 @@ export default function App() {
                               )}
                             </div>
                           )}
-                          {canModerate && currentGame && (
+                          {!eventsViewOnly && canModerate && currentGame && (
                             <div className="flex flex-col gap-1.5">
                               <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Tracking Complete</p>
                               {/* Completion is per team, so whoever tracked one side can publish that
@@ -8925,7 +8890,7 @@ export default function App() {
                                         style={{ color: teamColor }}
                                         title={teamObj?.name || (side === 'home' ? 'Home' : 'Away')}
                                       >
-                                        {teamObj?.nickname || teamObj?.name || (side === 'home' ? 'Home' : 'Away')}
+                                        {teamShortName(teamObj, side === 'home' ? 'Home' : 'Away')}
                                       </span>
                                       <div className="ml-auto flex items-center gap-1">
                                         {current !== 'none' && <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" />}
@@ -8969,7 +8934,7 @@ export default function App() {
                       } as any));
                       let displayEvents = [...activeTrackingEvents, ...pinEvents].sort((a,b) => a.videoTime - b.videoTime);
                       
-                      switch (eventsFilterSet) {
+                      switch (eventsFilter) {
                         case 'all_no_subs':
                           displayEvents = displayEvents.filter(e => (e.type !== 'sub_in' && e.type !== 'sub_out') || e.type.startsWith('pin_'));
                           break;
@@ -9038,7 +9003,7 @@ export default function App() {
                         const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" /> };
                         // Subs, clock and other bookkeeping read quieter than plays.
                         const isMinor = eventImpact(evt.type) === 'minor';
-                        const openSuggestionsForEvent = suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
+                        const openSuggestionsForEvent = eventsViewOnly ? [] : suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
                         const subOutPosition = evt.type === 'sub_out' ? resolveSubOutPosition(evt) : null;
                         const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (taggedLabel(evt) || cfg.label);
                         return (
@@ -9051,28 +9016,28 @@ export default function App() {
                                   <p className="font-mono text-[9px] text-gray-400 w-12 text-center">({formatTime(evt.videoTime)})</p>
                                 </div>
                                 <div className="flex flex-col justify-center gap-0.5 ml-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <p className={cn('text-sm capitalize', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                    <p className={cn('text-sm capitalize whitespace-nowrap', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
                                       {label}
                                     </p>
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
-                                    {eventsFilterSet === 'needs_updates' && effectiveRole !== 'user' && (() => {
+                                    {needsPlayer(evt) && (
+                                      <NeedsPlayerAlert
+                                        onClick={eventsViewOnly || !(canModerate || (canRecordEvents && evt.userId === user?.uid && evt.status !== 'verified')) ? undefined
+                                          : isTempPlayerId(evt.playerId) && tempPlayers.some(t => t.id === evt.playerId) ? () => setTempDialog({ tempId: evt.playerId })
+                                            : () => handleEditRecordedEvent(evt.id)}
+                                      />
+                                    )}
+                                    {eventsFilter === 'needs_updates' && effectiveRole !== 'user' && (() => {
                                       const why = needsUpdate(evt);
-                                      return why ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
+                                      return why && why !== NEEDS_PLAYER ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
                                     })()}
                                   </div>
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
                                       {evt.playerId ? (() => {
-                                        const p = allPlayers.find(pl => pl.id === evt.playerId);
-                                        return p ? (
-                                          <span
-                                            className="font-bold tracking-tight"
-                                            style={evt.teamId === currentGame?.homeTeamId ? { color: feedHomeColor } : evt.teamId === currentGame?.awayTeamId ? { color: feedAwayColor } : { color: '#374151' }}
-                                          >
-                                            {p.firstName.charAt(0)}. {p.lastName}
-                                          </span>
-                                        ) : 'Player';
+                                        const color = evt.teamId === currentGame?.homeTeamId ? feedHomeColor : evt.teamId === currentGame?.awayTeamId ? feedAwayColor : '#374151';
+                                        return <span className={cn('font-bold tracking-tight', isTempPlayerId(evt.playerId) && 'italic')} style={{ color }}>{livePlayerName(evt.playerId) || 'Unknown player'}</span>;
                                       })() : (() => {
                                         const t = teams.find(tm => tm.id === evt.teamId);
                                         return t ? (
@@ -9091,7 +9056,7 @@ export default function App() {
                               <div className="flex items-center gap-2">
                                 <button
                                   onClick={() => player?.seekTo(evt.videoTime)}
-                                  className="text-[10px] font-mono bg-gray-100 hover:bg-red-600 px-2 py-1 rounded transition-colors"
+                                  className="text-[10px] font-mono bg-gray-100 hover:bg-red-600 px-2 py-1 rounded whitespace-nowrap transition-colors"
                                 >
                                   Seek {formatTime(evt.videoTime)}
                                 </button>
@@ -9143,40 +9108,42 @@ export default function App() {
                                 {/* Every editing entry point lives here, in this order: edit, delete,
                                     suggest a fix, suggest a removal. Nothing edit-related sits in the
                                     header any more, so Compact can hide this one div and be done. */}
-                                <div className="flex items-center gap-1">
-                                  {(canModerate || (evt.userId === user?.uid && evt.status !== 'verified')) && (
-                                    <>
-                                      <button
-                                        onClick={() => handleEditRecordedEvent(evt.id)}
-                                        className="p-1 text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-blue-100"
-                                        title="Edit Event"
-                                      >
-                                        <Edit2 className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        onClick={() => { if (window.confirm('Delete this event permanently?')) handleDeleteRecordedEvent(evt.id) }}
-                                        className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
-                                        title="Delete Event"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    onClick={() => setSuggestFormState({ mode: 'edit', targetEvent: evt })}
-                                    className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-amber-100"
-                                    title="Suggest a fix"
-                                  >
-                                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    onClick={() => setSuggestFormState({ mode: 'delete', targetEvent: evt })}
-                                    className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
-                                    title="Suggest this be removed"
-                                  >
-                                    <Ban className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
+                                {!eventsViewOnly && (
+                                  <div className="flex items-center gap-1">
+                                    {(canModerate || (evt.userId === user?.uid && evt.status !== 'verified')) && (
+                                      <>
+                                        <button
+                                          onClick={() => handleEditRecordedEvent(evt.id)}
+                                          className="p-1 text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-blue-100"
+                                          title="Edit Event"
+                                        >
+                                          <Edit2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          onClick={() => { if (window.confirm('Delete this event permanently?')) handleDeleteRecordedEvent(evt.id) }}
+                                          className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
+                                          title="Delete Event"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                    <button
+                                      onClick={() => setSuggestFormState({ mode: 'edit', targetEvent: evt })}
+                                      className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-amber-100"
+                                      title="Suggest a fix"
+                                    >
+                                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => setSuggestFormState({ mode: 'delete', targetEvent: evt })}
+                                      className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
+                                      title="Suggest this be removed"
+                                    >
+                                      <Ban className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -9201,7 +9168,7 @@ export default function App() {
                                         suggestion={sugg}
                                         voterId={voterId}
                                         canModerate={canModerate}
-                                        playerName={(id) => { const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                        playerName={livePlayerName}
                                         teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                         onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                         onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -9245,13 +9212,15 @@ export default function App() {
                                   <MapPin className="w-2.5 h-2.5" />
                                   {pinType} @ {formatTime(event.videoTime)}
                                 </button>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); setPins(prev => prev.filter(pin => pin.id !== event.id)); }} 
-                                  className="text-gray-400 hover:text-red-500 transition-colors p-0.5 opacity-0 group-hover:opacity-100 shrink-0" 
-                                  title="Dismiss Pin"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
+                                {!eventsViewOnly && (
+                                  <button 
+                                    onClick={(e) => { e.stopPropagation(); setPins(prev => prev.filter(pin => pin.id !== event.id)); }} 
+                                    className="text-gray-400 hover:text-red-500 transition-colors p-0.5 opacity-0 group-hover:opacity-100 shrink-0" 
+                                    title="Dismiss Pin"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
                                 <div className={`flex-1 h-[2px] ${lineClass} opacity-30 group-hover:opacity-100 transition-opacity`}></div>
                               </div>
                             );
@@ -9263,7 +9232,7 @@ export default function App() {
                           }
 
                           const nestedAssist = event.type === 'goal' ? nestedAssistByGoalId.get(event.id) : undefined;
-                          const hasOpenSuggestions = suggestions.some(s => s.targetEventId === event.id && s.status === 'open');
+                          const hasOpenSuggestions = !eventsViewOnly && suggestions.some(s => s.targetEventId === event.id && s.status === 'open');
 
                           // Home events hug the left edge, away events hug the right edge, and
                           // team-less (neutral) events stay centered — alignment alone signals
@@ -9349,11 +9318,10 @@ export default function App() {
     keep: (rp: RosterPlayer & { player: Player }) => boolean,
     showPos: boolean,
   ): PlayerPickerOption[][] => {
-    const list = pool.filter(keep).sort((a, b) =>
-      (a.player?.lastName || '').localeCompare(b.player?.lastName || '') || (a.player?.firstName || '').localeCompare(b.player?.firstName || ''));
+    const list = pool.filter(keep).sort(byRosterName);
     const toOption = (rp: RosterPlayer & { player: Player }): PlayerPickerOption => {
       const position = activePlayerPositions.get(rp.playerId) || null;
-      return { id: rp.playerId, number: rp.number, name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
+      return { id: rp.playerId, number: rp.number, temp: isTempPlayerId(rp.playerId), name: playerShortName(rp.player, null, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
     };
     const posOrder: Record<string, number> = { chaser: 1, keeper: 2, beater: 3, seeker: 4 };
     const onPitch = pool.filter(rp => keep(rp) && activePlayerPositions.has(rp.playerId))
@@ -9603,6 +9571,17 @@ export default function App() {
                                       </button>
                                     );
                                   };
+                                  const pickPlayer = (newPlr: string | null) => {
+                                    setDraftEvents(prev => prev.map(d => {
+                                      if (d.id !== draft.id) return d;
+                                      const updatedDraft = { ...d, playerId: newPlr };
+                                      // Position is whatever it was already set to (defaulting to chaser the
+                                      // first time), never guessed from the newly-picked player's history —
+                                      // changing who's subbing in shouldn't silently change the position too.
+                                      if (newPlr && d.type === 'sub_in' && !updatedDraft.position) updatedDraft.position = 'chaser';
+                                      return updatedDraft;
+                                    }));
+                                  };
                                   return (
                                     <div className="flex flex-col gap-2 w-full">
                                     <div className="flex items-center gap-2">
@@ -9629,17 +9608,8 @@ export default function App() {
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
                                         }, draft.type !== 'sub_in')}
-                                        onChange={(newPlr) => {
-                                          setDraftEvents(prev => prev.map(d => {
-                                            if (d.id !== draft.id) return d;
-                                            const updatedDraft = { ...d, playerId: newPlr };
-                                            // Position is whatever it was already set to (defaulting to chaser the
-                                            // first time), never guessed from the newly-picked player's history —
-                                            // changing who's subbing in shouldn't silently change the position too.
-                                            if (newPlr && d.type === 'sub_in' && !updatedDraft.position) updatedDraft.position = 'chaser';
-                                            return updatedDraft;
-                                          }));
-                                        }}
+                                        onAddTemp={draft.type === 'sub_out' ? undefined : () => setTempDialog({ teamId: draft.teamId!, onAdded: pickPlayer })}
+                                        onChange={pickPlayer}
                                       />
                                     </div>}
                                     </div>
@@ -9671,6 +9641,7 @@ export default function App() {
                                         emptyLabel="Nobody"
                                         disabled={!draft.teamId}
                                         groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)), false) : []}
+                                        onAddTemp={() => setTempDialog({ teamId: draft.teamId!, onAdded: id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id } : d)) })}
                                         onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id || '' } : d))}
                                       />
                                       </div>
@@ -9749,11 +9720,29 @@ export default function App() {
                                         emptyLabel="No assist"
                                         disabled={!draft.teamId}
                                         groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId, true) : []}
+                                        onAddTemp={() => setTempDialog({ teamId: draft.teamId!, onAdded: id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d)) })}
                                         onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d))}
                                       />
                                       </div>
                                     )}
 
+                                {/* Swapping a temp for a real player moves the rest of the temp's events too. */}
+                                {(() => {
+                                  const swap = tempSwapInDraft(draft);
+                                  const count = swap ? events.filter(e => refersTo(e, swap.tempId)).length : 0;
+                                  if (!swap || count < 2) return null;
+                                  return (
+                                    <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={!draft.keepTemp}
+                                        onChange={e => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, keepTemp: !e.target.checked } : d))}
+                                        className="w-4 h-4 accent-emerald-600 shrink-0"
+                                      />
+                                      Move all {count} {tempPlayerName(swap.tempId)} events to this player
+                                    </label>
+                                  );
+                                })()}
                               </div>
 
                               <div className="flex gap-2 w-full mt-1">
@@ -9821,7 +9810,7 @@ export default function App() {
                       const swapCols = sidesSwapped && twoCol ? '[direction:rtl] [&>*]:[direction:ltr]' : '';
                       const sideTeamLabel = (side: 'home' | 'away') => {
                         const t = teams.find(tm => tm.id === (side === 'home' ? currentGame?.homeTeamId : currentGame?.awayTeamId));
-                        return t?.nickname || t?.name || (side === 'home' ? 'Home' : 'Away');
+                        return teamShortName(t, side === 'home' ? 'Home' : 'Away');
                       };
                       const pastEvents = activeTrackingEvents.filter(e => e.videoTime <= currentTime);
                       const liveStats = new Map<string, { g: number, a: number, plus: number, minus: number }>();
@@ -9964,6 +9953,22 @@ export default function App() {
                       }
 
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
+                      // Recording stays on Track: a local file's times may be slightly off.
+                      const canRecordHere = isAuthToRecord && view !== 'watch';
+                      const tempEditButton = (playerId: string) => canRecordHere && isTempPlayerId(playerId) && (
+                        <button
+                          onClick={e => { e.stopPropagation(); setTempDialog({ tempId: playerId }); }}
+                          className="ml-1 align-middle text-gray-400 hover:text-blue-500"
+                          title="Set the number, or say who this is"
+                          aria-label={`Edit ${tempPlayerName(playerId)}`}
+                        ><Edit2 className="w-3 h-3" /></button>
+                      );
+                      const addTempButton = (teamId?: string) => teamId ? (
+                        <button
+                          onClick={() => setTempDialog({ teamId })}
+                          className="py-1 text-[10px] font-semibold text-gray-400 hover:text-gray-700 rounded border border-dashed border-gray-200 hover:border-gray-400"
+                        >+ Temp player</button>
+                      ) : <div />;
                       return (
                         <div className="flex flex-col gap-4 w-full max-w-full">
                           <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
@@ -9981,13 +9986,13 @@ export default function App() {
 
                           <div className="flex flex-col gap-3">
                             {['chaser', 'keeper', 'beater', 'seeker'].map(pos => {
-                              const homePlrs = homeRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              const awayPlrs = awayRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              const homePlrs = homeRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort(byRosterName);
+                              const awayPlrs = awayRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort(byRosterName);
 
                               if ((!showHome || homePlrs.length === 0) && (!showAway || awayPlrs.length === 0)) return null;
 
-                              homePlrs.sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              awayPlrs.sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              homePlrs.sort(byRosterName);
+                              awayPlrs.sort(byRosterName);
 
                               const maxRows = Math.max(showHome ? homePlrs.length : 0, showAway ? awayPlrs.length : 0);
 
@@ -10000,7 +10005,7 @@ export default function App() {
                                   onDrop={e => {
                                     e.preventDefault();
                                     e.currentTarget.style.backgroundColor = 'transparent';
-                                    if (!isAuthToRecord) return;
+                                    if (!canRecordHere) return;
                                     try {
                                       const data = JSON.parse(e.dataTransfer.getData('text/plain'));
                                       if (data.playerId && data.teamId) {
@@ -10027,13 +10032,13 @@ export default function App() {
                                       const sTime = seekerTime.get(rp.playerId) || 0;
                                       return (
                                         <div
-                                          draggable={isAuthToRecord}
+                                          draggable={canRecordHere}
                                           onDragStart={(e) => {
-                                            if (!isAuthToRecord) { e.preventDefault(); return; }
+                                            if (!canRecordHere) { e.preventDefault(); return; }
                                             e.dataTransfer.setData('text/plain', JSON.stringify({ playerId: rp.playerId, teamId: rp.teamId, source: isBench ? 'bench' : 'active' }))
                                           }}
                                           onClick={() => {
-                                            if (!isAuthToRecord) return;
+                                            if (!canRecordHere) return;
                                             if (!isBench) {
                                               if (selectedPlayerId === rp.playerId) {
                                                 setSelectedPlayerId(null);
@@ -10046,17 +10051,18 @@ export default function App() {
                                           className={cn(
                                             "flex flex-col px-1.5 py-1 rounded border shadow-sm w-full transition-all relative z-0",
                                             !isBench
-                                              ? (isAuthToRecord ? "cursor-pointer active:scale-95 cursor-grab active:cursor-grabbing" : "cursor-default")
-                                              : cn("opacity-60 grayscale-[0.3]", isAuthToRecord ? "cursor-grab active:cursor-grabbing" : "cursor-default"),
+                                              ? (canRecordHere ? "cursor-pointer active:scale-95 cursor-grab active:cursor-grabbing" : "cursor-default")
+                                              : cn("opacity-60 grayscale-[0.3]", canRecordHere ? "cursor-grab active:cursor-grabbing" : "cursor-default"),
                                             selectedPlayerId === rp.playerId
                                               ? "bg-slate-900 border-slate-700 shadow-xl"
                                               : "bg-white/80 border-gray-200 hover:border-gray-400"
                                           )}
                                         >
                                           <div className="overflow-hidden">
-                                            <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
-                                              {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                            <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
+                                              {playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                               {rp.number?.trim() && <span className={cn("ml-1 font-semibold", selectedPlayerId === rp.playerId ? "text-slate-500" : "text-gray-400")}>{rp.number.trim()}</span>}
+                                              {tempEditButton(rp.playerId)}
                                             </span>
                                           </div>
                                           <div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-mono justify-between overflow-hidden", selectedPlayerId === rp.playerId ? "text-slate-400" : "text-gray-500")}>
@@ -10127,8 +10133,8 @@ export default function App() {
                             })}
                             {/* Bench Section */}
                             {(() => {
-                              const homeBench = homeRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              const awayBench = awayRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              const homeBench = homeRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort(byRosterName);
+                              const awayBench = awayRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort(byRosterName);
 
                               if ((!showHome || homeBench.length === 0) && (!showAway || awayBench.length === 0)) return null;
 
@@ -10141,16 +10147,17 @@ export default function App() {
 
                                 return (
                                   <div
-                                    draggable={isAuthToRecord}
+                                    draggable={canRecordHere}
                                     onDragStart={(e) => {
-                                      if (!isAuthToRecord) { e.preventDefault(); return; }
+                                      if (!canRecordHere) { e.preventDefault(); return; }
                                       e.dataTransfer.setData('text/plain', JSON.stringify({ playerId: rp.playerId, teamId: rp.teamId, source: 'bench' }))
                                     }}
-                                    className={cn("flex flex-col px-1.5 py-1 bg-gray-50/50 rounded border border-gray-200 shadow-sm w-full overflow-hidden opacity-60 hover:bg-gray-100/50 transition-colors", isAuthToRecord ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
+                                    className={cn("flex flex-col px-1.5 py-1 bg-gray-50/50 rounded border border-gray-200 shadow-sm w-full overflow-hidden opacity-60 hover:bg-gray-100/50 transition-colors", canRecordHere ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
                                   >
-                                    <span className="text-[10px] font-bold truncate text-gray-500" title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
-                                      {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                    <span className="text-[10px] font-bold truncate text-gray-500" title={playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
+                                      {playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                       {rp.number?.trim() && <span className="ml-1 font-semibold text-gray-400">{rp.number.trim()}</span>}
+                                      {tempEditButton(rp.playerId)}
                                     </span>
                                     <div className="flex items-center gap-1.5 mt-0.5 text-[8px] font-mono text-gray-400 justify-between">
                                       <div className="flex items-center gap-1.5">
@@ -10171,7 +10178,7 @@ export default function App() {
                                   onDrop={e => {
                                     e.preventDefault();
                                     e.currentTarget.style.backgroundColor = 'transparent';
-                                    if (!isAuthToRecord) return;
+                                    if (!canRecordHere) return;
                                     try {
                                       const data = JSON.parse(e.dataTransfer.getData('text/plain'));
                                       if (data.playerId && data.teamId && data.source === 'active') {
@@ -10181,7 +10188,7 @@ export default function App() {
                                   }}
                                 >
                                   <div className="text-[9px] uppercase font-bold text-gray-400 text-center tracking-widest bg-gray-100 py-0.5 rounded shadow-inner mb-1 pointer-events-none">
-                                    Bench — drag here to sub out
+                                    {canRecordHere ? 'Bench — drag here to sub out' : 'Bench'}
                                   </div>
                                   {Array.from({ length: maxBenchRows }).map((_, i) => (
                                     <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
@@ -10189,6 +10196,12 @@ export default function App() {
                                       {showAway && renderBenchPlayer(awayBench[i])}
                                     </div>
                                   ))}
+                                  {canRecordHere && (
+                                    <div className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
+                                      {showHome && addTempButton(currentGame?.homeTeamId)}
+                                      {showAway && addTempButton(currentGame?.awayTeamId)}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })()}
@@ -10224,6 +10237,41 @@ export default function App() {
     </div>
   );
 
+  // --- Watch (film review) page ----------------------------------------------------
+  // Once a local file is lined up with its game, the Watch page hands App a player adapter over the local
+  // video. With it, currentVideo/player drive the Events panel and scoreboard exactly as on Track.
+  const handleFilmPlayerLink = useCallback((link: { videoDocId: string; player: any } | null) => {
+    if (!link) {
+      setPlayer((prev: any) => (prev?.__film ? null : prev));
+      return;
+    }
+    const vid = statsVideos.find(v => v.id === link.videoDocId);
+    if (vid) setCurrentVideo(prev => (prev?.id === vid.id ? prev : vid));
+    setPlayer(link.player);
+  }, [statsVideos]);
+
+  // Every game with a video, newest first.
+  const filmVideos: FilmVideoOption[] = useMemo(() => {
+    const gameById = new Map(statsGames.map(g => [g.id, g]));
+    const teamById = new Map(statsTeams.map(t => [t.id, t]));
+    return statsVideos
+      .map(v => {
+        const g = gameById.get(v.gameId);
+        const sub = g && [gameFullName(describeGame(g)), g.date ? new Date(g.date + 'T12:00:00').toLocaleDateString() : null]
+          .filter(Boolean).join(' · ');
+        return {
+          id: v.id,
+          youtubeId: v.youtubeId,
+          gameId: v.gameId,
+          label: g ? matchupName(teamById.get(g.homeTeamId), teamById.get(g.awayTeamId)) : (v.title || 'Untitled video'),
+          sub: sub || v.title,
+          date: g?.date || '',
+        };
+      })
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+      .map(({ date, ...rest }) => rest);
+  }, [statsVideos, statsGames, statsTeams, describeGame]);
+
   const renderWatchPanelBody = (k: WatchPanelKey) => {
     if (k === 'live_events') return renderEventsBody();
     if (k === 'record') return renderRecordBody();
@@ -10236,7 +10284,7 @@ export default function App() {
   const watchPanelMeta = (k: WatchPanelKey): { label: string; icon: React.ReactNode } => {
     const teamLabel = (id: string | undefined) => {
       const t = teams.find(tm => tm.id === id);
-      return t?.nickname || t?.name || '';
+      return teamShortName(t, '');
     };
     // shrink-0 on every icon here: each one sits as a direct child of a flex row
     // that also holds a truncating label, and without it a tight row shrinks the
@@ -10253,7 +10301,7 @@ export default function App() {
   if (!isAuthReady) return <div className="min-h-screen bg-white flex items-center justify-center text-gray-900">Loading...</div>;
 
   return (
-    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", (view === 'tracker' && currentVideo) ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
+    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
       <Toaster position="top-right" richColors />
       {suggestFormState && (
         <SuggestEditForm
@@ -10279,8 +10327,40 @@ export default function App() {
           }}
         />
       )}
+      {tempDialog && (() => {
+        const temp = 'tempId' in tempDialog ? tempPlayers.find(t => t.id === tempDialog.tempId) : null;
+        if ('tempId' in tempDialog && !temp) return null;
+        const teamId = temp ? temp.teamId : (tempDialog as { teamId: string }).teamId;
+        const isHome = teamId === currentGame?.homeTeamId;
+        const team = teams.find(t => t.id === teamId);
+        const roster = isHome ? homeRealRoster : awayRealRoster;
+        const eventCount = temp ? events.filter(e => refersTo(e, temp.id)).length : 0;
+        const inDraft = !!temp && draftEvents.some(d => refersTo(d, temp.id) || d.assistedByPlayerId === temp.id || d.swapPlayerId === temp.id);
+        const close = () => setTempDialog(null);
+        return (
+          <TempPlayerDialog
+            key={temp?.id || `add-${teamId}`}
+            mode={temp ? 'edit' : 'add'}
+            name={temp ? tempPlayerName(temp.id) : `Temp ${nextTempLabel(tempPlayers, teamId)}`}
+            teamName={team?.name || (isHome ? 'Home' : 'Away')}
+            teamColor={isHome ? avoidWhite(team?.colorPrimaryDark || team?.colorPrimary || '#dc2626') : avoidWhite(team?.colorPrimaryLight || team?.colorLight || '#2563eb')}
+            number={temp?.number || ''}
+            eventCount={eventCount}
+            roster={[...roster].sort(byRosterName).map(rp => ({ id: rp.playerId, label: playerShortName(rp.player, rp.number, roster) }))}
+            onClose={close}
+            onSaveNumber={async number => {
+              close();
+              if (temp) { await handleUpdateTempNumber(temp.id, number); return; }
+              const id = await handleAddTempPlayer(teamId, number);
+              if (id && 'onAdded' in tempDialog) tempDialog.onAdded?.(id);
+            }}
+            onResolve={temp ? realId => { close(); void handleResolveTempPlayer(temp.id, realId); } : undefined}
+            onRemove={temp && !eventCount && !inDraft ? () => { close(); void handleRemoveTempPlayer(temp.id); } : undefined}
+          />
+        );
+      })()}
       {/* Header */}
-      <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", (view === 'tracker' && currentVideo) ? "shrink-0" : "sticky top-0")}>
+      <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "shrink-0" : "sticky top-0")}>
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
           <a href="#/home" className="flex items-center gap-3 min-w-0 rounded-lg">
             <img src="/quadball-logo.svg" alt="" className="w-10 h-10 object-contain drop-shadow-sm" />
@@ -10306,7 +10386,17 @@ export default function App() {
                 view === 'tracker' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
               )}
             >
-              <Play className="w-4 h-4" />
+              <ClipboardPen className="w-4 h-4" />
+              Track
+            </button>
+            <button
+              onClick={() => setView('watch')}
+              className={cn(
+                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
+                view === 'watch' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
+              )}
+            >
+              <Clapperboard className="w-4 h-4" />
               Watch
             </button>
             <button
@@ -10399,7 +10489,17 @@ export default function App() {
                     view === 'tracker' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
                   )}
                 >
-                  <Play className="w-4 h-4" />
+                  <ClipboardPen className="w-4 h-4" />
+                  Track
+                </button>
+                <button
+                  onClick={() => setView('watch')}
+                  className={cn(
+                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
+                    view === 'watch' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
+                  )}
+                >
+                  <Clapperboard className="w-4 h-4" />
                   Watch
                 </button>
                 <button
@@ -10470,8 +10570,17 @@ export default function App() {
         </div>
       </header>
 
-      <main className={cn("mx-auto w-full", (view === 'tracker' && currentVideo) ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
-        {view === 'info' ? (
+      <main className={cn("mx-auto w-full", ((view === 'tracker' && currentVideo) || view === 'watch') ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
+        {view === 'watch' ? (
+          <FilmReviewView
+            videos={filmVideos}
+            initialVideoId={currentVideo?.id}
+            uid={user && !user.isAnonymous ? user.uid : null}
+            onPlayerLink={handleFilmPlayerLink}
+            renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : k === 'rosters' ? renderRostersBody(['home', 'away']) : k === 'momentum' ? renderMomentumBody() : null)}
+            renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
+          />
+        ) : view === 'info' ? (
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
             {user && (
@@ -10512,12 +10621,21 @@ export default function App() {
               </div>
             )}
             <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">How to Watch a Game</h2>
+              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">How to Track a Game</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>While watching a video, <strong>Events</strong> show the events that happen during the game. For spectators, that's where they can upvote and downvote events. For signed-in users, they will have a <strong>Record</strong> tab where they can (optionally) record the various game events that happen. Adding events to the proper timestamp of the video will ensure stats are calculated accurately.</p>
                 <p>Anyone can add any amount of events, and they will be accessible globally. It isn't important to get everything done, just that any event added is accurate.</p>
                 <p>The <strong>GameCast</strong> tab shows the various events in a more condensed format. The <strong>Players</strong> tab shows the players on each team. Each player's basic performance is shown under their name.</p>
                 <p>For authors, the Players tab also allows for a different way to add stats. Clicking on a name pops up a quick access to recording an event. Dragging and dropping allows for substitutions as well.</p>
+              </div>
+            </div>
+
+            <div className="mb-12">
+              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Reviewing Film</h2>
+              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
+                <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. It plays the game's YouTube video, or a file on your own computer. A file makes rewinding, frame stepping and seeking instant, and nothing is uploaded.</p>
+                <p>Pick a game in the <strong>Game</strong> panel to play its YouTube video, which already matches the game's events. A file works without a game too, for plain film study. To add the game's events to it, pick its game and say when the first whistle is in your video, and the event times are converted to match it. That only lasts for your session and never changes the game's events. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
+                <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle, arrow and Q and B marker tools for drawing on the picture. Drawing, frame steps and the shuttle need a file. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
               </div>
             </div>
 
@@ -10558,7 +10676,7 @@ export default function App() {
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Add A Game</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>After signing in, authors can add videos from the Watch tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
+                <p>After signing in, authors can add videos from the Track tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
               </div>
             </div>
 
@@ -10748,7 +10866,7 @@ export default function App() {
           />
         ) : view === 'review' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
-            <GameCastView players={statsPlayers} events={statsEvents} teams={statsTeams} games={statsGames} />
+            <GameCastView players={statsPlayers} events={statsEvents} teams={statsTeams} games={statsGames} describeGame={describeGame} />
           </div>
         ) : view === 'stats' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
@@ -10756,7 +10874,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-[10px] font-mono text-gray-400">
               <span className={demoData ? 'text-amber-500' : 'text-green-500'}>● {demoData ? 'Demo CSV' : 'Firestore'}</span>
               <span>{dashboardEvents.length.toLocaleString()} events</span>
-              <span>{statsPlayers.length} players</span>
+              <span>{statsPlayers.length - statsTempPlayers.length} players</span>
               <span>{statsGames.length} games</span>
               <span>{statsTeams.length} teams</span>
               <span>{statsSeasons.length} seasons</span>
@@ -10938,6 +11056,7 @@ export default function App() {
         ) : view === 'playerProfile' && activePlayerId ? (
           <PlayerProfileView
             players={statsPlayers} events={dashboardEvents} games={dashboardGames} seasons={statsSeasons} teams={statsTeams} leagues={leagues}
+            describeGame={describeGame}
             activePlayerId={activePlayerId}
             initialSeasonId={statsSelectedYears.length === 1 ? statsSelectedYears[0] : ''}
             onBack={popProfile}
@@ -10958,6 +11077,7 @@ export default function App() {
         ) : view === 'teamProfile' && activeTeamId ? (
           <TeamProfileView
             players={statsPlayers} events={dashboardEvents} games={dashboardGames} seasons={statsSeasons} teams={statsTeams} leagues={leagues}
+            describeGame={describeGame}
             activeTeamId={activeTeamId}
             onBack={popProfile}
             onPlayerSelect={handlePlayerProfileClick}
@@ -10966,6 +11086,7 @@ export default function App() {
         ) : view === 'gameProfile' && activeGameId ? (
           <GameBoxScoreView
             players={statsPlayers} events={statsEvents} games={statsGames} seasons={statsSeasons} teams={statsTeams} videos={videos}
+            describeGame={describeGame}
             activeGameId={activeGameId}
             onBack={popProfile}
             onPlayerSelect={handlePlayerProfileClick}
@@ -10986,216 +11107,17 @@ export default function App() {
             onBack={() => setView('stats')}
           />
         ) : !currentVideo ? (
-          <div className="mx-auto mt-8 px-6 pb-16">
-
-            <div className="flex flex-col xl:flex-row gap-6 w-full items-start">
-
-              {/* Completed Games List */}
-              <div className="xl:w-[450px] xl:min-w-[450px] w-full bg-white border border-amber-200/60 rounded-2xl shadow-sm overflow-hidden p-6 flex flex-col">
-                <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-amber-500" /> Completed Games</h3>
-                <div className="grid grid-cols-1 gap-3 mb-4 shrink-0 bg-amber-50/30 p-3 rounded-xl border border-amber-100">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Season</span>
-                    <select
-                      value={verifiedYearId}
-                      onChange={e => { setVerifiedYearId(e.target.value); setVerifiedTeamId('all'); }}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-500 font-medium"
-                    >
-                      <option value="all">All Seasons</option>
-                      {trackingYears.map(y => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Team</span>
-                    <select
-                      value={verifiedTeamId}
-                      onChange={e => setVerifiedTeamId(e.target.value)}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-500 font-medium"
-                    >
-                      <option value="all">All Teams</option>
-                      {verifiedTeams.map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="space-y-1.5 flex-1 min-h-[200px] max-h-[400px] overflow-y-auto custom-scrollbar pr-1 pb-4">
-                  {verifiedFilteredGames.map(g => {
-                    const acts = statsVideos.filter(v => v.gameId === g.id);
-                    if (acts.length === 0) return null;
-                    return acts.map((vid, idx) => (
-                      <button
-                        key={`verified_${g.id}_${vid.id}_${idx}`}
-                        onClick={() => setCurrentVideo(vid)}
-                        className="w-full py-2 px-3 border rounded-lg flex items-center gap-2.5 transition-all text-left hover:bg-amber-50 bg-amber-50/20 border-amber-200/50 hover:border-amber-300"
-                      >
-                        <div className="w-12 h-8 bg-black rounded overflow-hidden flex-shrink-0 border border-amber-200/50">
-                          <img src={`https://img.youtube.com/vi/${vid.youtubeId}/mqdefault.jpg`} alt="" className="w-full h-full object-cover opacity-90" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-bold text-xs leading-snug text-gray-900">{g.displayName}</p>
-                          {g.subTitle && <p className="text-[9px] font-normal truncate mt-0.5 text-amber-700/60">{g.subTitle}</p>}
-                          <div className="flex items-center gap-2 mt-0.5 text-[10px] font-medium text-amber-600/80">
-                            <span className="flex items-center gap-1">
-                              <ShieldCheck className="w-2.5 h-2.5" /> Complete
-                            </span>
-                            <span className="flex items-center gap-1 opacity-80">
-                              <Clock className="w-2.5 h-2.5" />
-                              {g.date ? new Date(g.date + "T12:00:00").toLocaleDateString() : '-'}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    ));
-                  })}
-                  {verifiedFilteredGames.length === 0 && (
-                    <div className="text-center py-12 border-2 border-dashed border-amber-200 rounded-xl bg-amber-50/30 flex flex-col justify-center items-center">
-                      <ShieldCheck className="w-8 h-8 text-amber-200 mb-2" />
-                      <p className="text-amber-500 font-medium text-sm">No completed games yet.</p>
-                      <p className="text-[10px] text-amber-400 mt-1">Mark games as complete to see them here.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Unified Video List */}
-              <div className="xl:flex-1 w-full bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden p-6 flex flex-col">
-                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-3"><Play className="w-5 h-5 text-gray-400" /> Watch and Contribute</h3>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 shrink-0 bg-gray-50/50 p-4 rounded-xl border border-gray-100">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">League</span>
-                    <select
-                      value={watchLeagueId}
-                      onChange={e => { setWatchLeagueId(e.target.value); setWatchDivision('all'); setTrackerYearId('all'); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Leagues</option>
-                      {watchLeagues.map(l => (
-                        <option key={l} value={l}>{leagues.find(lg => lg.id === l)?.name || l}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Division</span>
-                    <select
-                      value={watchDivision}
-                      onChange={e => { setWatchDivision(e.target.value); setTrackerYearId('all'); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium disabled:opacity-50"
-                      disabled={watchLeagueId === 'all'}
-                    >
-                      <option value="all">All Divisions</option>
-                      {watchDivisions.map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Season</span>
-                    <select
-                      value={trackerYearId}
-                      onChange={e => { setTrackerYearId(e.target.value); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Seasons</option>
-                      {trackingYears.map(y => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Team</span>
-                    <select
-                      value={trackerTeamId}
-                      onChange={e => { setTrackerTeamId(e.target.value); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Teams</option>
-                      {trackingTeams.map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 flex-1 min-h-[300px] max-h-[400px] overflow-y-auto custom-scrollbar pr-2 pb-4">
-                  {trackingFilteredGames.map(g => {
-                    const acts = statsVideos.filter(v => v.gameId === g.id);
-                    if (acts.length === 0) return null;
-
-                    // Pristine games (both sides 'complete') live in the Completed Games list,
-                    // so anything reaching this list is either half-done ("Partial") or fully
-                    // tracked but missing subs on at least one side ("Missing Subs").
-                    const someComplete = isPartiallyComplete(g);
-                    const bothComplete = isFullyComplete(g);
-                    const completeSides = (['home', 'away'] as const)
-                      .filter(side => sideCompletion(g, side) !== 'none')
-                      .map(side => {
-                        const t = statsTeams.find(tm => tm.id === (side === 'home' ? g.homeTeamId : g.awayTeamId));
-                        return t?.nickname || t?.name || side;
-                      });
-                    const statusLabel = bothComplete ? 'Missing Subs' : 'Partial';
-                    const isVerified = someComplete;
-                    return acts.map((vid, idx) => (
-                      <button
-                        key={`${g.id}_${vid.id}_${idx}`}
-                        onClick={() => setCurrentVideo(vid)}
-                        className={cn(
-                          "w-full py-2 px-3 border rounded-lg flex items-center gap-3 transition-all text-left hover:bg-gray-100",
-                          isVerified
-                            ? "bg-amber-50/20 border-amber-200/50 hover:border-amber-300 hover:bg-amber-100/30"
-                            : "bg-white border-transparent hover:border-gray-300"
-                        )}
-                      >
-                        <div className={cn("w-14 h-10 bg-black rounded overflow-hidden flex-shrink-0 border", isVerified ? "border-amber-200/50" : "border-gray-200")}>
-                          <img src={`https://img.youtube.com/vi/${vid.youtubeId}/mqdefault.jpg`} alt="" className="w-full h-full object-cover opacity-90 transition-opacity" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="flex-1 min-w-0 flex items-center justify-between">
-                          <div className="min-w-0 pr-4">
-                            <p className={cn("font-bold text-sm leading-snug transition-colors", isVerified ? "text-gray-900" : "text-gray-800")}>{g.displayName}</p>
-                            {g.subTitle && <p className={cn("text-[10px] font-normal truncate mt-0.5", isVerified ? "text-amber-700/60" : "text-gray-500")}>{g.subTitle}</p>}
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <p className={cn("text-[11px] flex items-center gap-1 font-medium", isVerified ? "text-amber-600/80" : "text-gray-500")}>
-                                <Clock className="w-3 h-3" />
-                                {g.date ? new Date(g.date + "T12:00:00").toLocaleDateString() : '-'}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            {someComplete && (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
-                                  bothComplete ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
-                                )}
-                                title={bothComplete ? 'Both teams complete, subs missing on at least one side' : `Complete: ${completeSides.join(', ')}`}
-                              >
-                                <ShieldCheck className="w-3 h-3" />
-                                {statusLabel}
-                              </span>
-                            )}
-                            <ChevronRight className={cn("w-4 h-4", isVerified ? "text-amber-300" : "text-gray-300")} />
-                          </div>
-                        </div>
-                      </button>
-                    ));
-                  })}
-
-                  {trackingFilteredGames.length === 0 && (
-                    <div className="text-center py-20 border-2 border-dashed border-gray-200 rounded-xl bg-gray-50 flex flex-col justify-center items-center">
-                      <Database className="w-10 h-10 text-gray-300 mb-3" />
-                      <p className="text-gray-500 font-medium">No videos match your selected filters.</p>
-                      <button onClick={() => { setWatchLeagueId('all'); setTrackerYearId('all'); setTrackerTeamId('all'); }} className="mt-3 text-sm text-red-600 font-bold hover:underline">Clear Filters</button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
+          <TrackGames
+            games={statsGames}
+            videos={statsVideos}
+            teams={statsTeams}
+            describeGame={describeGame}
+            progress={gameProgress}
+            progressLoaded={eventsLoaded || !!demoData}
+            filters={trackFilters}
+            onFiltersChange={setTrackFilters}
+            onOpen={v => setCurrentVideo(v)}
+          />
         ) : (
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 overflow-y-auto lg:overflow-y-hidden lg:overflow-x-auto">
 

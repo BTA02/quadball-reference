@@ -545,6 +545,34 @@ await it('revisions are publicly readable', async () => {
   await assertSucceeds(getDoc(revDoc(testEnv.unauthenticatedContext().firestore())));
 });
 
+console.log('\nfilm bookmarks');
+
+const markDoc = (ctxDb, uid = AUTHOR_UID) => doc(ctxDb, 'filmBookmarks', uid, 'videos', 'v_vid1');
+const marks = { items: [{ id: '1', t: 12.5, note: 'hoop open' }], label: 'A vs B' };
+
+await it('a signed-in user may save and read their own bookmarks', async () => {
+  await assertSucceeds(setDoc(markDoc(asAuthor()), marks));
+  await assertSucceeds(getDoc(markDoc(asAuthor())));
+});
+
+await it('nobody else may read them, not even an admin', async () => {
+  await assertFails(getDoc(markDoc(asAuthor(OTHER_UID))));
+  await assertFails(getDoc(markDoc(asAdmin())));
+  await assertFails(getDoc(markDoc(testEnv.unauthenticatedContext().firestore())));
+});
+
+await it('nobody may write into someone else\'s bookmarks', async () => {
+  await assertFails(setDoc(markDoc(asAuthor(OTHER_UID)), marks));
+});
+
+await it('an anonymous session may NOT save bookmarks to the server', async () => {
+  await assertFails(setDoc(markDoc(asAnon(), ANON_UID), marks));
+});
+
+await it('bookmark docs reject unknown fields', async () => {
+  await assertFails(setDoc(markDoc(asAuthor()), { ...marks, owner: 'x' }));
+});
+
 await testEnv.cleanup();
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

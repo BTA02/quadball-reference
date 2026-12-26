@@ -1,9 +1,11 @@
 import React, { useState, useMemo } from 'react';
+import { bySeason, gameEventName, leagueDivisionName, seasonName, teamShortName, type GameParts } from '../lib/names';
+import { isTempPlayerId } from '../lib/tempPlayers';
 import { ChevronLeft } from 'lucide-react';
 import { 
   computeExtendedStats, computeTeamQuadballStats, computeBeaterSoloStats, 
   computeBeaterPairStats, computeSeekerStats, AdvancedPlayerStats, 
-  getScoreboardName, computeBeaterStints, buildPlayerTeamMap, 
+  computeBeaterStints, buildPlayerTeamMap, 
   computeControlPeriodsFromEvents, BeaterStint 
 } from '../lib/statsComputations';
 
@@ -13,18 +15,6 @@ interface Team { id: string; name: string; [k: string]: any; }
 interface Game { id: string; isVerified?: boolean; seasonId: string; homeTeamId: string; awayTeamId: string; [k: string]: any; }
 interface Season { id: string; name: string; description?: string; year?: string; division?: string; league?: string; leagueId?: string; [k: string]: any; }
 interface League { id: string; name: string; [k: string]: any; }
-
-function getSeasonLabel(s: Season, leagues: League[]): string {
-  const league = s.leagueId ? leagues.find(l => l.id === s.leagueId) : null;
-  const parts: string[] = [];
-  if (league) {
-    const words = league.name.split(/\s+/);
-    parts.push(words.length > 1 ? words.map(w => w.length <= 3 ? w.toUpperCase() : w[0]?.toUpperCase()).join('') : league.name);
-  }
-  if (s.division) parts.push(s.division);
-  if (s.year) parts.push(s.year);
-  return parts.length > 0 ? parts.join(' ') : (s.name || s.id);
-}
 
 function formatMinutes(min: number): string {
   if (min <= 0) return '—';
@@ -51,12 +41,14 @@ import {
 
 
 export default function PlayerProfileView({
-  players, events, games, seasons, teams, activePlayerId, initialSeasonId, leagues,
+  players, events, games, seasons, teams, activePlayerId, describeGame, initialSeasonId, leagues,
   onBack, onTeamSelect, onGameSelect, jerseyNumbers, statsFilter, onSeekToGameVideo
 }: {
   players: Player[]; events: GameEvent[]; games: Game[]; seasons: Season[]; teams: Team[];
   activePlayerId: string; initialSeasonId?: string; onBack: () => void;
   onTeamSelect?: (id: string) => void; onGameSelect?: (id: string) => void;
+  /** The parts of a game's name (lib/names.ts). */
+  describeGame: (g: any) => GameParts;
   jerseyNumbers?: string[]; statsFilter?: string; leagues?: League[];
   onSeekToGameVideo?: (gameId: string, videoTime: number) => void;
 }) {
@@ -74,7 +66,7 @@ export default function PlayerProfileView({
   const { playedGames, validSeasons } = useMemo(() => {
     const played = games.filter(g => events.some(e => e.gameId === g.id && (e.playerId === activePlayerId || e.subPlayerId === activePlayerId)));
     const pSeasons = Array.from(new Set(played.map(g => g.seasonId))).map(sid => seasons.find(s => s.id === sid)).filter(Boolean) as Season[];
-    pSeasons.sort((a,b) => (b.description || b.name).localeCompare(a.description || a.name));
+    pSeasons.sort(bySeason(leagues || []));
     return { playedGames: played, validSeasons: pSeasons };
   }, [events, games, activePlayerId, seasons]);
 
@@ -411,7 +403,8 @@ export default function PlayerProfileView({
   const dodgePairStats = useMemo(() => {
     if (positionTab !== 'dodgeball' || activeGames.length === 0) return [];
     const stats = computeBeaterPairStats(activeEvents, players, activeGames, baseFilters);
-    const pairs = stats.filter(p => p.player1Id === activePlayerId || p.player2Id === activePlayerId);
+    // A temp partner's minutes still count in this player's own totals; the pair just gets no row.
+    const pairs = stats.filter(p => (p.player1Id === activePlayerId || p.player2Id === activePlayerId) && !isTempPlayerId(p.player1Id) && !isTempPlayerId(p.player2Id));
     return sortBy(pairs, pairSortKey, pairSortDir);
   }, [activeEvents, players, activeGames, activePlayerId, positionTab, pairSortKey, pairSortDir, baseFilters]);
 
@@ -447,7 +440,7 @@ export default function PlayerProfileView({
          
          const playerTeamId = gEvents.find(e => e.playerId === activePlayerId && e.teamId && e.teamId !== 'null')?.teamId;
          const opponent = g.homeTeamId === playerTeamId ? g.awayTeamId : g.homeTeamId;
-         const oppName = getScoreboardName?.(teams.find(t => t.id === opponent)) || teams.find(t => t.id === opponent)?.name || 'Unknown';
+         const oppName = teamShortName(teams.find(t => t.id === opponent), 'Opponent');
 
          const pStatAny = pStat as any;
          if (pStat && ((pStatAny.gamesPlayed || 0) > 0 || (pStatAny.minutesPlayed || 0) > 0 || (pStatAny.totalMinutes || 0) > 0 || (pStatAny.stints || 0) > 0)) {
@@ -455,14 +448,14 @@ export default function PlayerProfileView({
              ...pStat,
              gameId: g.id,
              opponent: oppName,
-             description: g.tag
+             description: gameEventName(describeGame(g))
            };
          }
          return null;
        }).filter(s => s !== null);
     }
     return [];
-  }, [playedGames, activeSeasonId, events, players, activePlayerId, teams, positionTab, baseFilters]);
+  }, [playedGames, activeSeasonId, events, players, activePlayerId, teams, positionTab, baseFilters, describeGame]);
 
   const sortedPerGame = useMemo(() => sortBy(perGameStats as any[], sortKey, sortDir), [perGameStats, sortKey, sortDir]);
 
@@ -477,14 +470,14 @@ export default function PlayerProfileView({
       const pStat = stat.find((st: any) => st.playerId === activePlayerId);
       const pStatAny = pStat as any;
       if (pStat && ((pStatAny.gamesPlayed || 0) > 0 || (pStatAny.minutesPlayed || 0) > 0 || (pStatAny.totalMinutes || 0) > 0 || (pStatAny.stints || 0) > 0)) {
-        const l = s.league || 'Other';
+        const l = leagueDivisionName(leaguesList.find(x => x.id === s.leagueId)?.name) || 'Other';
         if (!leagues[l]) leagues[l] = [];
-        leagues[l].push({ ...pStat, seasonLabel: getSeasonLabel(s, leaguesList) });
+        leagues[l].push({ ...pStat, seasonLabel: seasonName(s, leaguesList) });
       }
     });
 
     Object.keys(leagues).forEach(k => {
-      leagues[k] = leagues[k].sort((a,b) => b.gamesPlayed - a.gamesPlayed).slice(0, 10);
+      leagues[k] = leagues[k].slice(0, 10);
     });
     return leagues;
   }, [validSeasons, playedGames, events, players, activePlayerId, positionTab, baseFilters]);
@@ -527,7 +520,7 @@ export default function PlayerProfileView({
       const leaguesForTeam = new Set<string>();
       playerGamesForTeam.forEach(g => {
         const season = seasons.find(s => s.id === g.seasonId);
-        leaguesForTeam.add(season?.league || 'Other');
+        leaguesForTeam.add(leagueDivisionName(leaguesList.find(l => l.id === season?.leagueId)?.name) || 'Other');
       });
       leaguesForTeam.forEach(league => {
         if (!leagues[league]) leagues[league] = [];
@@ -745,7 +738,7 @@ export default function PlayerProfileView({
                         {t.colorPrimaryDark && (
                           <div className="w-2.5 h-2.5 rounded-full flex-shrink-0 border border-gray-300" style={{ backgroundColor: t.colorPrimaryDark }} />
                         )}
-                        {t.nickname || t.name}
+                        {teamShortName(t)}
                       </button>
                     ))}
                   </div>
@@ -770,8 +763,8 @@ export default function PlayerProfileView({
           onChange={e => setSelectedSeasonId(e.target.value)}
           className="bg-gray-50 border text-xs font-medium tracking-wide shadow-sm border-gray-200 text-gray-700 rounded-lg px-3 py-2 outline-none focus:border-blue-500"
         >
-          <option value="all">View All Championships...</option>
-          {validSeasons.map(s => <option key={s.id} value={s.id}>{getSeasonLabel(s, leaguesList)}</option>)}
+          <option value="all">All seasons</option>
+          {validSeasons.map(s => <option key={s.id} value={s.id}>{seasonName(s, leaguesList)}</option>)}
         </select>
       </div>
 
@@ -1051,7 +1044,7 @@ export default function PlayerProfileView({
           
           <div className="p-0 overflow-x-auto flex-1 bg-white">
             {activeSeasonId === 'all' ? (
-              <div className="p-10 text-center text-gray-400 text-sm flex items-center justify-center h-full">Select a single championship to view split game logs.</div>
+              <div className="p-10 text-center text-gray-400 text-sm flex items-center justify-center h-full">Pick a season to see split game logs.</div>
             ) : sortedPerGame.length === 0 ? (
               <div className="p-10 text-center text-gray-400 text-sm flex items-center justify-center h-full">No recorded games.</div>
             ) : (
@@ -1060,7 +1053,7 @@ export default function PlayerProfileView({
                 <tbody>
                   {sortedPerGame.map(r => renderRow(r, (
                     <button onClick={() => onGameSelect?.(r.gameId)} className="text-blue-600 hover:underline flex flex-col items-start max-w-[220px] overflow-hidden">
-                      <span className="font-bold truncate w-full text-left">vs {r.opponent || 'Opponent'}</span>
+                      <span className="font-bold truncate w-full text-left">vs. {r.opponent}</span>
                       {r.description && <span className="text-[10px] text-gray-500 font-normal truncate w-full text-left leading-tight mt-0.5">{r.description}</span>}
                     </button>
                   ), r.gameId))}
@@ -1097,7 +1090,7 @@ export default function PlayerProfileView({
                 {Object.entries(seasonAverages).map(([league, rows]) => (
                   <div key={league} className="mt-6 border border-gray-200 rounded-lg overflow-hidden">
                     <div className="bg-blue-50/60 font-bold px-4 py-2 text-blue-800 uppercase tracking-widest text-[10px] border-b border-blue-100">
-                      {league} League
+                      {league}
                     </div>
                     <table className="w-full border-collapse">
                       <thead>{renderAggHeader()}</thead>
@@ -1138,10 +1131,10 @@ export default function PlayerProfileView({
                         const map = buildPlayerTeamMap(gameEvents);
                         const teamId = map.get(activePlayerId) || gameEvents.find(e => e.playerId === activePlayerId && e.teamId && e.teamId !== 'null')?.teamId;
                         const opp = g.homeTeamId === teamId ? g.awayTeamId : g.homeTeamId;
-                        const oppName = teams.find(t => t.id === opp)?.name || 'Opponent';
+                        const oppName = teamShortName(teams.find(t => t.id === opp), 'Opponent');
                         return (
                           <option key={g.id} value={g.id}>
-                            vs {oppName} ({g.tag || 'Game'})
+                            {[`vs. ${oppName}`, gameEventName(describeGame(g))].filter(Boolean).join(', ')}
                           </option>
                         );
                       })}
@@ -1431,10 +1424,10 @@ export default function PlayerProfileView({
                         const map = buildPlayerTeamMap(gameEvents);
                         const teamId = map.get(activePlayerId) || gameEvents.find(e => e.playerId === activePlayerId && e.teamId && e.teamId !== 'null')?.teamId;
                         const opp = g.homeTeamId === teamId ? g.awayTeamId : g.homeTeamId;
-                        const oppName = teams.find(t => t.id === opp)?.name || 'Opponent';
+                        const oppName = teamShortName(teams.find(t => t.id === opp), 'Opponent');
                         return (
                           <option key={g.id} value={g.id}>
-                            vs {oppName} ({g.tag || 'Game'})
+                            {[`vs. ${oppName}`, gameEventName(describeGame(g))].filter(Boolean).join(', ')}
                           </option>
                         );
                       })}
@@ -1595,10 +1588,10 @@ export default function PlayerProfileView({
                         const map = buildPlayerTeamMap(gameEvents);
                         const teamId = map.get(activePlayerId) || gameEvents.find(e => e.playerId === activePlayerId && e.teamId && e.teamId !== 'null')?.teamId;
                         const opp = g.homeTeamId === teamId ? g.awayTeamId : g.homeTeamId;
-                        const oppName = teams.find(t => t.id === opp)?.name || 'Opponent';
+                        const oppName = teamShortName(teams.find(t => t.id === opp), 'Opponent');
                         return (
                           <option key={g.id} value={g.id}>
-                            vs {oppName} ({g.tag || 'Game'})
+                            {[`vs. ${oppName}`, gameEventName(describeGame(g))].filter(Boolean).join(', ')}
                           </option>
                         );
                       })}

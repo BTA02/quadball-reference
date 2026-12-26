@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { TrendingUp, Activity, CheckCircle2, Zap } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { teamShortName } from '../lib/names';
 import { EventType } from '../App';
 import { computeControlPeriodsFromEvents } from '../lib/statsComputations';
 
@@ -36,8 +37,8 @@ export default function MatchMomentumView({
   
   const homeTeam = teams.find(t => t.id === homeTeamId);
   const awayTeam = teams.find(t => t.id === awayTeamId);
-  const homeName = homeTeam?.nickname || homeTeam?.name || 'Home';
-  const awayName = awayTeam?.nickname || awayTeam?.name || 'Away';
+  const homeName = teamShortName(homeTeam, 'Home');
+  const awayName = teamShortName(awayTeam, 'Away');
   const avoidWhite = (hex: string) => {
     const normalized = hex.trim().toLowerCase();
     return (normalized === '#ffffff' || normalized === '#fff' || normalized === 'white') ? '#6b7280' : hex;

@@ -1,6 +1,9 @@
 import React, { useState, useMemo } from 'react';
+import { type GameParts } from '../lib/names';
+import { GameName } from './ui/GameName';
 import { ChevronLeft } from 'lucide-react';
 import { emptySplit, addToSplit, formatMadeTaken, type ShotTypeSplit } from '../lib/eventTags';
+import { isTempPlayerId } from '../lib/tempPlayers';
 import { computeAdvancedStats, computeBeaterPairStats, computeBeaterSoloStats, computeGameClockIntervals, getGameSecondsInWindow } from '../lib/statsComputations';
 
 interface Player { id: string; firstName: string; lastName: string; preferredName?: string; nickname?: string; [k: string]: any; }
@@ -14,16 +17,17 @@ import {
 } from './ui/StatsTable';
 
 export default function GameBoxScoreView({
-  players, events, games, seasons, teams, videos, activeGameId,
+  players, events, games, seasons, teams, videos, activeGameId, describeGame,
   onBack, onPlayerSelect, onTeamSelect, onWatchVideo
 }: {
   players: Player[]; events: GameEvent[]; games: Game[]; seasons: Season[]; teams: Team[]; videos?: any[];
+  /** The parts of a game's name (lib/names.ts). */
+  describeGame: (g: any) => GameParts;
   activeGameId: string; onBack: () => void;
   onPlayerSelect?: (id: string) => void; onTeamSelect?: (id: string) => void;
   onWatchVideo?: (video: any) => void;
 }) {
   const game = games.find(g => g.id === activeGameId);
-  const season = seasons.find(s => s.id === game?.seasonId);
   const homeTeam = teams.find(t => t.id === game?.homeTeamId);
   const awayTeam = teams.find(t => t.id === game?.awayTeamId);
   const video = videos?.find(v => v.gameId === activeGameId);
@@ -51,13 +55,15 @@ export default function GameBoxScoreView({
     const beaterSolosMap = new Map(bSolos.map(b => [b.playerId, b.totalMinutes]));
 
     // Filter active Quaffle players (hide pure beaters who logged 0 actual offensive numbers)
+    // Temp players count toward everyone else's numbers but get no row.
     const activeStats = stats.filter(s => {
+      if (isTempPlayerId(s.playerId)) return false;
       const isBeater = beaterSolosMap.has(s.playerId) && (beaterSolosMap.get(s.playerId) || 0) >= s.minutesPlayed * 0.8;
       if (isBeater && s.goals === 0 && s.assists === 0 && s.shots === 0) return false;
       return s.minutesPlayed > 0 || s.goals > 0 || s.assists > 0 || s.shots > 0;
     });
     
-    const activePairs = pairs.filter(p => p.totalMinutes > 0);
+    const activePairs = pairs.filter(p => p.totalMinutes > 0 && !isTempPlayerId(p.player1Id) && !isTempPlayerId(p.player2Id));
 
     // Tag split per player, straight from this game's events (legacy attempts read as missed
     // drives), see lib/eventTags.ts. Dunk goals and missed drives are kept apart. Untagged goals,
@@ -239,17 +245,8 @@ export default function GameBoxScoreView({
       </div>
 
       <div className="bg-white border text-center border-gray-200 rounded-2xl shadow-sm p-8 flex flex-col items-center justify-center relative overflow-hidden">
-        <div className="absolute top-4 left-4 flex flex-col gap-1.5 items-start max-w-[50%]">
-          <div className="text-[10px] text-gray-400 tracking-widest uppercase font-bold px-3 py-1 bg-gray-100 rounded-full truncate max-w-full">
-            {season?.description || season?.name}
-          </div>
-          {game?.tag && (
-            <div className="text-[10px] text-gray-500 font-bold px-3 py-1 bg-gray-50 uppercase tracking-widest rounded-full border border-gray-100 shadow-sm truncate max-w-full">
-              {game.tag}
-            </div>
-          )}
-        </div>
-        
+        <GameName parts={describeGame(game)} className="text-sm font-semibold text-gray-700" />
+
         <div className="flex flex-col md:flex-row items-center gap-8 md:gap-16 my-4 w-full justify-center">
           <div className="flex flex-col items-center">
             <button onClick={() => onTeamSelect?.(game.homeTeamId)} className="text-2xl font-black text-gray-900 hover:text-blue-600 transition-colors">
