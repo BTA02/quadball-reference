@@ -611,7 +611,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         className={cn(
           'flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors',
           size === 'lg' ? 'px-2 py-2 text-xs' : 'p-1.5',
-          tool === t.k
+          tool === t.k && canDraw
             ? 'bg-gray-900 text-white'
             : size === 'lg' ? 'bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100' : 'text-white/80 hover:bg-white/15',
         )}
@@ -636,6 +636,15 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
   const renderMarkup = () => (
     <div className="absolute inset-0 overflow-y-auto p-4 space-y-5 text-sm">
+      {onYoutube && (
+        <section data-film="file-only" className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <p className="text-xs font-bold text-amber-900">{canDraw ? 'Some tools don’t work on YouTube videos' : 'Markup doesn’t work on YouTube videos'}</p>
+          <p className="mt-1 text-xs text-amber-900">Open a video file of this game to {canDraw ? '' : 'draw on the picture, '}step frame by frame and rewind smoothly.</p>
+          <button onClick={openFile} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-gray-900 py-2 text-xs font-bold text-white hover:bg-red-600">
+            <FolderOpen className="w-4 h-4" /> Open video file
+          </button>
+        </section>
+      )}
       <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Skip</h4>
         <div className="grid grid-cols-6 gap-1.5">
@@ -648,9 +657,9 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         </div>
       </section>
 
-      <section>
+      <section className={cn(onYoutube && 'opacity-50')}>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Shuttle</h4>
-        <p className="text-xs text-gray-500 mb-2">{onYoutube ? `${canDraw ? 'Frame steps and the shuttle' : 'Frame steps, the shuttle and drawing'} only work with a video file.` : 'Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.'}</p>
+        <p className="text-xs text-gray-500 mb-2">Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.</p>
         <input
           type="range"
           min={-100}
@@ -685,7 +694,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         </div>
       </section>
 
-      {canDraw && <section>
+      <fieldset disabled={!canDraw} className={cn(!canDraw && 'opacity-40 [&_*]:cursor-not-allowed')}>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Draw</h4>
         <div className="grid grid-cols-3 gap-1.5 mb-3">{toolButtons('lg')}</div>
         <div className="flex items-center gap-2.5 mb-3">{colorButtons('ring-gray-900')}</div>
@@ -701,7 +710,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           <input type="checkbox" checked={clearOnPlay || onYoutube} disabled={onYoutube} onChange={e => setClearOnPlay(e.target.checked)} className="accent-red-600" />
           Clear drawings when the video plays
         </label>
-      </section>}
+      </fieldset>
 
       <section className="text-[11px] text-gray-400 leading-relaxed border-t border-gray-100 pt-3">
         <span className="font-bold text-gray-500">Keys:</span> Space play/pause · ← → 3 s · , . frame · V P O A tools · Z undo · C clear · B bookmark · F fullscreen
@@ -1066,7 +1075,7 @@ function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId,
     <div className="absolute inset-0 overflow-y-auto p-4 space-y-5 text-sm">
       <section>
         <h4 className={heading}>{stepBadge(1)} Open the video</h4>
-        {!fileName && <p className="mb-2 text-xs text-gray-500">{onYoutube ? 'Playing from YouTube. You can switch to your own file of the game.' : 'Open your own file, or pick a game below to play its YouTube video.'}</p>}
+        {!fileName && <p className="mb-2 text-xs text-gray-500">{onYoutube ? 'Playing from YouTube, so markup is off. Open a video file of this game to draw on it, step frame by frame and rewind smoothly.' : 'Open your own file, or pick a game below to play its YouTube video.'}</p>}
         {fileName && <p className="mb-2 truncate text-xs font-bold text-gray-800" title={fileName}>{fileName}</p>}
         <div className="flex flex-col gap-1.5">
           <button onClick={onOpenFile} className={cn('flex items-center justify-center gap-2 rounded-lg py-2 font-bold', fileName ? 'border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'bg-red-600 text-white hover:bg-red-700')}>
@@ -1104,6 +1113,9 @@ function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId,
           <button onClick={() => onPlayYoutube(selected.id)} className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 bg-gray-50 py-2 font-bold text-gray-700 hover:bg-gray-100">
             <Play className="w-4 h-4" /> Play its YouTube video
           </button>
+        )}
+        {selected && !onYoutube && !fileName && youtubeIdOf(selected.youtubeId) && (
+          <p className="mb-3 text-xs text-amber-800">Markup doesn’t work on YouTube videos. To draw, step frame by frame and rewind smoothly, open a video file instead.</p>
         )}
         <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
           {matches.filter(v => v.id !== selectedId).map(v => (
