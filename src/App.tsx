@@ -7121,13 +7121,6 @@ export default function App() {
     // Seek a few seconds before the event and play, so the play leading into it runs on screen.
     // The draft keeps the event's own time; only the video moves.
     const seekTo = Math.max(0, exactDbEvent.videoTime - EDIT_SEEK_LEAD_SECONDS);
-    // Watch has the Events panel but no Record panel, so an edit started there opens on Track.
-    if (view === 'watch') {
-      pendingSeekTimeRef.current = seekTo;
-      setView('tracker');
-      toast.success('Editing on Track. Save to update the event, or discard to leave it as it was.');
-      return;
-    }
     try {
       if (player) {
         player.seekTo(seekTo, true);
@@ -8749,6 +8742,9 @@ export default function App() {
                         );
                       })();
 
+  // On Watch the events are for reading: jump to one or vote on it. Changing them belongs to Track.
+  const eventsViewOnly = view === 'watch';
+  const eventsFilter = eventsViewOnly && eventsFilterSet === 'needs_updates' ? 'all' : eventsFilterSet;
   const renderEventsBody = () => (
     <div id="events-scroll-container" data-tour="events-feed" className="absolute inset-0 overflow-y-auto p-3 custom-scrollbar bg-gray-50">
                     <div className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur-md pb-3 pt-1 mb-4 border-b border-gray-200/60 flex flex-col gap-2.5">
@@ -8782,20 +8778,22 @@ export default function App() {
                           <SkipForward className="w-3 h-3" />
                           Now
                         </button>
-                        <button
-                          onClick={handleRegeneratePossessionPins}
-                          className="flex items-center gap-1 px-2 py-1 rounded transition-all border bg-white text-purple-500 border-purple-200 hover:text-purple-700 hover:border-purple-400 shadow-sm shrink-0"
-                          title="Regenerate auto-pins (possession & control) for the current video"
-                        >
-                          <RefreshCcw className="w-3 h-3" />
-                        </button>
-                        <select value={eventsFilterSet} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
+                        {!eventsViewOnly && (
+                          <button
+                            onClick={handleRegeneratePossessionPins}
+                            className="flex items-center gap-1 px-2 py-1 rounded transition-all border bg-white text-purple-500 border-purple-200 hover:text-purple-700 hover:border-purple-400 shadow-sm shrink-0"
+                            title="Regenerate auto-pins (possession & control) for the current video"
+                          >
+                            <RefreshCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                        <select value={eventsFilter} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
                           <option value="all">All Events</option>
                           <option value="all_no_subs">All (No Subs)</option>
                           {currentGame?.homeTeamId && <option value="home_focused">Home Focused</option>}
                           {currentGame?.awayTeamId && <option value="away_focused">Away Focused</option>}
                           <option value="possession_scoring">Possessions & Scoring</option>
-                          {effectiveRole !== 'user' && <option value="needs_updates">Needs Updates</option>}
+                          {effectiveRole !== 'user' && !eventsViewOnly && <option value="needs_updates">Needs Updates</option>}
                         </select>
                         <button
                           onClick={toggleEventsHeaderExpanded}
@@ -8816,14 +8814,14 @@ export default function App() {
                                 <button
                                   key={opt.key}
                                   onClick={() => setEventDensity(opt.key)}
-                                  title={`${opt.label} events — ${opt.key === 'full' ? 'everything shown, including the voting/editing footer' : 'same as Full, without the voting/editing footer'}`}
+                                  title={`${opt.label} events — ${opt.key === 'full' ? 'everything shown, including the footer under each event' : 'same as Full, without the footer under each event'}`}
                                   className={cn('flex-1 flex items-center justify-center gap-1 py-1 rounded text-[9px] font-bold uppercase tracking-wider transition-all', eventDensity === opt.key ? 'bg-gray-900 text-white' : 'text-gray-400 hover:text-gray-700')}
                                 >
                                   {opt.icon}
                                 </button>
                               ))}
                             </div>
-                            {suggestions.some(s => s.status === 'open') && (
+                            {!eventsViewOnly && suggestions.some(s => s.status === 'open') && (
                               <button
                                 onClick={() => setShowSuggestionQueue(v => !v)}
                                 className={cn('flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border shrink-0', showSuggestionQueue ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' : 'bg-white text-gray-400 border-gray-200 hover:text-amber-500')}
@@ -8833,15 +8831,17 @@ export default function App() {
                                 {suggestions.filter(s => s.status === 'open').length}
                               </button>
                             )}
-                            <button
-                              onClick={() => setSuggestFormState({ mode: 'add' })}
-                              className="flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border bg-white text-gray-400 border-gray-200 hover:text-blue-500 hover:border-blue-300 shrink-0"
-                              title="Suggest a missing event"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
+                            {!eventsViewOnly && (
+                              <button
+                                onClick={() => setSuggestFormState({ mode: 'add' })}
+                                className="flex items-center gap-1 px-2 py-1.5 rounded-md text-[10px] font-bold transition-all border bg-white text-gray-400 border-gray-200 hover:text-blue-500 hover:border-blue-300 shrink-0"
+                                title="Suggest a missing event"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
-                          {showSuggestionQueue && (
+                          {!eventsViewOnly && showSuggestionQueue && (
                             <div className="space-y-2 max-h-64 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/30 p-2">
                               {suggestions.filter(s => s.status === 'open').sort((a, b) => b.score - a.score).map(sugg => (
                                 <SuggestionCard
@@ -8867,7 +8867,7 @@ export default function App() {
                               )}
                             </div>
                           )}
-                          {canModerate && currentGame && (
+                          {!eventsViewOnly && canModerate && currentGame && (
                             <div className="flex flex-col gap-1.5">
                               <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Tracking Complete</p>
                               {/* Completion is per team, so whoever tracked one side can publish that
@@ -8934,7 +8934,7 @@ export default function App() {
                       } as any));
                       let displayEvents = [...activeTrackingEvents, ...pinEvents].sort((a,b) => a.videoTime - b.videoTime);
                       
-                      switch (eventsFilterSet) {
+                      switch (eventsFilter) {
                         case 'all_no_subs':
                           displayEvents = displayEvents.filter(e => (e.type !== 'sub_in' && e.type !== 'sub_out') || e.type.startsWith('pin_'));
                           break;
@@ -9003,7 +9003,7 @@ export default function App() {
                         const cfg = EVENT_CONFIG[evt.type as EventType] || { label: evt.type, icon: <AlertCircle className="w-4 h-4" /> };
                         // Subs, clock and other bookkeeping read quieter than plays.
                         const isMinor = eventImpact(evt.type) === 'minor';
-                        const openSuggestionsForEvent = suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
+                        const openSuggestionsForEvent = eventsViewOnly ? [] : suggestions.filter(s => s.targetEventId === evt.id && s.status === 'open');
                         const subOutPosition = evt.type === 'sub_out' ? resolveSubOutPosition(evt) : null;
                         const label = (evt.type === 'sub_in' && evt.position) ? `${evt.position} In` : (evt.type === 'sub_out' && subOutPosition) ? `${subOutPosition} Out` : (evt.type === 'card' && evt.color) ? `${evt.color} Card` : (taggedLabel(evt) || cfg.label);
                         return (
@@ -9023,12 +9023,12 @@ export default function App() {
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
                                     {needsPlayer(evt) && (
                                       <NeedsPlayerAlert
-                                        onClick={!(canModerate || (canRecordEvents && evt.userId === user?.uid && evt.status !== 'verified')) ? undefined
+                                        onClick={eventsViewOnly || !(canModerate || (canRecordEvents && evt.userId === user?.uid && evt.status !== 'verified')) ? undefined
                                           : isTempPlayerId(evt.playerId) && tempPlayers.some(t => t.id === evt.playerId) ? () => setTempDialog({ tempId: evt.playerId })
                                             : () => handleEditRecordedEvent(evt.id)}
                                       />
                                     )}
-                                    {eventsFilterSet === 'needs_updates' && effectiveRole !== 'user' && (() => {
+                                    {eventsFilter === 'needs_updates' && effectiveRole !== 'user' && (() => {
                                       const why = needsUpdate(evt);
                                       return why && why !== NEEDS_PLAYER ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
                                     })()}
@@ -9108,40 +9108,42 @@ export default function App() {
                                 {/* Every editing entry point lives here, in this order: edit, delete,
                                     suggest a fix, suggest a removal. Nothing edit-related sits in the
                                     header any more, so Compact can hide this one div and be done. */}
-                                <div className="flex items-center gap-1">
-                                  {(canModerate || (evt.userId === user?.uid && evt.status !== 'verified')) && (
-                                    <>
-                                      <button
-                                        onClick={() => handleEditRecordedEvent(evt.id)}
-                                        className="p-1 text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-blue-100"
-                                        title="Edit Event"
-                                      >
-                                        <Edit2 className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        onClick={() => { if (window.confirm('Delete this event permanently?')) handleDeleteRecordedEvent(evt.id) }}
-                                        className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
-                                        title="Delete Event"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    onClick={() => setSuggestFormState({ mode: 'edit', targetEvent: evt })}
-                                    className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-amber-100"
-                                    title="Suggest a fix"
-                                  >
-                                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    onClick={() => setSuggestFormState({ mode: 'delete', targetEvent: evt })}
-                                    className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
-                                    title="Suggest this be removed"
-                                  >
-                                    <Ban className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
+                                {!eventsViewOnly && (
+                                  <div className="flex items-center gap-1">
+                                    {(canModerate || (evt.userId === user?.uid && evt.status !== 'verified')) && (
+                                      <>
+                                        <button
+                                          onClick={() => handleEditRecordedEvent(evt.id)}
+                                          className="p-1 text-gray-400 hover:text-blue-500 hover:bg-blue-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-blue-100"
+                                          title="Edit Event"
+                                        >
+                                          <Edit2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          onClick={() => { if (window.confirm('Delete this event permanently?')) handleDeleteRecordedEvent(evt.id) }}
+                                          className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
+                                          title="Delete Event"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                    <button
+                                      onClick={() => setSuggestFormState({ mode: 'edit', targetEvent: evt })}
+                                      className="p-1 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-amber-100"
+                                      title="Suggest a fix"
+                                    >
+                                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => setSuggestFormState({ mode: 'delete', targetEvent: evt })}
+                                      className="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors rounded flex items-center justify-center border border-transparent hover:border-red-100"
+                                      title="Suggest this be removed"
+                                    >
+                                      <Ban className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -9210,13 +9212,15 @@ export default function App() {
                                   <MapPin className="w-2.5 h-2.5" />
                                   {pinType} @ {formatTime(event.videoTime)}
                                 </button>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); setPins(prev => prev.filter(pin => pin.id !== event.id)); }} 
-                                  className="text-gray-400 hover:text-red-500 transition-colors p-0.5 opacity-0 group-hover:opacity-100 shrink-0" 
-                                  title="Dismiss Pin"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
+                                {!eventsViewOnly && (
+                                  <button 
+                                    onClick={(e) => { e.stopPropagation(); setPins(prev => prev.filter(pin => pin.id !== event.id)); }} 
+                                    className="text-gray-400 hover:text-red-500 transition-colors p-0.5 opacity-0 group-hover:opacity-100 shrink-0" 
+                                    title="Dismiss Pin"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
                                 <div className={`flex-1 h-[2px] ${lineClass} opacity-30 group-hover:opacity-100 transition-opacity`}></div>
                               </div>
                             );
@@ -9228,7 +9232,7 @@ export default function App() {
                           }
 
                           const nestedAssist = event.type === 'goal' ? nestedAssistByGoalId.get(event.id) : undefined;
-                          const hasOpenSuggestions = suggestions.some(s => s.targetEventId === event.id && s.status === 'open');
+                          const hasOpenSuggestions = !eventsViewOnly && suggestions.some(s => s.targetEventId === event.id && s.status === 'open');
 
                           // Home events hug the left edge, away events hug the right edge, and
                           // team-less (neutral) events stay centered — alignment alone signals
@@ -9951,7 +9955,7 @@ export default function App() {
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
                       // Recording stays on Track: a local file's times may be slightly off.
                       const canRecordHere = isAuthToRecord && view !== 'watch';
-                      const tempEditButton = (playerId: string) => isAuthToRecord && isTempPlayerId(playerId) && (
+                      const tempEditButton = (playerId: string) => canRecordHere && isTempPlayerId(playerId) && (
                         <button
                           onClick={e => { e.stopPropagation(); setTempDialog({ tempId: playerId }); }}
                           className="ml-1 align-middle text-gray-400 hover:text-blue-500"
