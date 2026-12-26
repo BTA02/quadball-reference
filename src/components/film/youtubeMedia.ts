@@ -21,21 +21,34 @@ export function youtubeIdOf(raw: string | undefined): string {
   return m ? m[1] : '';
 }
 
-/** `start` is where the embed was told to begin: until it first plays, YouTube reports 0. */
+/**
+ * `start` is where the embed was told to begin: until it first plays, YouTube reports 0.
+ *
+ * Every call is guarded, because YouTube's player throws once its iframe is gone, and that can happen
+ * under us: when the embed is swapped or closed, and always in dev, where StrictMode mounts it twice
+ * and the first player reports ready just before it's destroyed. A dead player reads as stopped.
+ */
 export function youtubeMedia(player: any, start: number): FilmMedia {
-  const notStarted = () => [-1, 5].includes(player.getPlayerState());
+  const call = <T,>(method: string, fallback: T, ...args: unknown[]): T => {
+    try {
+      return player.getIframe() ? (player[method](...args) ?? fallback) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  // -1 not started, 1 playing, 2 paused, 3 buffering, 5 cued.
+  const state = () => call('getPlayerState', -1);
   return {
-    get currentTime() { return (player.getCurrentTime() || 0) || (notStarted() ? start : 0); },
-    set currentTime(t: number) { player.seekTo(t, true); },
-    get duration() { return player.getDuration() || 0; },
-    // 1 playing, 3 buffering.
-    get paused() { return ![1, 3].includes(player.getPlayerState()); },
-    get playbackRate() { return player.getPlaybackRate(); },
-    set playbackRate(r: number) { player.setPlaybackRate(r); },
-    get muted() { return player.isMuted(); },
-    set muted(m: boolean) { if (m) player.mute(); else player.unMute(); },
-    play: async () => { player.playVideo(); },
-    pause: () => { player.pauseVideo(); },
+    get currentTime() { return call('getCurrentTime', 0) || ([-1, 5].includes(state()) ? start : 0); },
+    set currentTime(t: number) { call('seekTo', null, t, true); },
+    get duration() { return call('getDuration', 0); },
+    get paused() { return ![1, 3].includes(state()); },
+    get playbackRate() { return call('getPlaybackRate', 1); },
+    set playbackRate(r: number) { call('setPlaybackRate', null, r); },
+    get muted() { return call('isMuted', false); },
+    set muted(m: boolean) { call(m ? 'mute' : 'unMute', null); },
+    play: async () => { call('playVideo', null); },
+    pause: () => { call('pauseVideo', null); },
     addEventListener: () => {},
     removeEventListener: () => {},
   };

@@ -750,13 +750,17 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
                   iframeClassName="w-full h-full"
                   opts={{ width: '100%', height: '100%', playerVars: { autoplay: 0, fs: 0, playsinline: 1, start: youtubeStart } }}
                   onReady={e => {
-                    videoRef.current = youtubeMedia(e.target, youtubeStart);
-                    setDuration(e.target.getDuration() || 0);
+                    // Can run more than once (see youtubeMedia), so each player gets the current speed and sound.
+                    const media = youtubeMedia(e.target, youtubeStart);
+                    media.playbackRate = rate;
+                    media.muted = muted;
+                    videoRef.current = media;
+                    setDuration(media.duration);
                     setVideoSize({ w: 16, h: 9 });
                     setYoutubeReady(true);
                   }}
                   onStateChange={e => {
-                    setDuration(e.target.getDuration() || 0);
+                    if (videoRef.current) setDuration(videoRef.current.duration);
                     // Buffering (3) keeps whichever state it interrupted.
                     if (e.data === 1) { setPlaying(true); clearDrawings(); }
                     else if (e.data !== 3) setPlaying(false);
