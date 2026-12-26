@@ -8,7 +8,7 @@
 // Layout mirrors the Track page: the video flexes on the left, one fixed-width side view group on
 // the right. Which side views exist here comes from sideViews.ts.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import {
   Bookmark, Check, Circle, Clapperboard, Eraser, FastForward, Film, FolderOpen, Maximize, Minimize,
@@ -18,7 +18,7 @@ import {
 import { db } from '../../lib/firebase';
 import { cn } from '../../lib/utils';
 import {
-  canPickWithHandle, formatClock, formatClockTenths, loadLastHandle, parseFilmTag,
+  canPickWithHandle, formatClock, formatClockTenths, loadLastHandle, parseClock, parseFilmTag,
   pickVideoWithHandle, readFilmLink, reopenHandle, saveFilmLink, saveLastHandle, filmStart, type FilmLink, type StartSource,
 } from './filmSource';
 import { sideViewsFor, type SideViewKey } from './sideViews';
@@ -462,6 +462,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           events={filmEvents}
           start={fileStart}
           source={startSource}
+          fileLength={duration}
           ready={eventsLoaded && duration > 0}
           time={time}
           onSeek={seek}
@@ -477,20 +478,21 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-500">
           {!src ? 'Open a video and pick its game to use this panel.'
             : !linkedVideo ? 'Pick which game this file is to use this panel.'
-              : !eventsLoaded || !duration ? 'Lining up the times…'
-                : 'Line up the times once, and this panel follows the video.'}
+              : !eventsLoaded || !duration ? 'Matching the times…'
+                : 'Set the first whistle, and this panel follows the video.'}
           {src && !(linkedVideo && (!eventsLoaded || !duration)) && (
             <button onClick={() => setSideView('film')} className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-600">
-              {linkedVideo ? 'Line up the times' : 'Pick the game'}
+              {linkedVideo ? 'Match the times' : 'Pick the game'}
             </button>
           )}
         </div>
       );
     }
-    return renderAppSideView?.(k) ?? null;
+    // Keyed so a panel doesn't inherit the scroll position of the one it replaces.
+    return <Fragment key={k}>{renderAppSideView?.(k) ?? null}</Fragment>;
   };
-  // A file that's ready to use opens on its events; one that isn't stays on the Game panel.
-  useEffect(() => { if (src && linedUp && startSource !== 'set') setSideView(prev => (prev === 'film' ? 'live_events' : prev)); }, [src, linedUp]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A file that's ready to use opens on its events; one that isn't, or is a guess, stays on the Game panel.
+  useEffect(() => { if (src && linedUp && startSource === 'tag') setSideView(prev => (prev === 'film' ? 'live_events' : prev)); }, [src, linedUp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Keyboard ------------------------------------------------------------------------
   useEffect(() => {
@@ -790,7 +792,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
             <Film className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate" title={file.name}>
               {linkedVideo
-                ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{linedUp ? (fileStart! > 0 && <> · starts at {formatClock(fileStart!)} of the online video</>) : eventsLoaded && duration > 0 && <> · times not lined up</>}</>
+                ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{linedUp ? (fileStart! > 0 && <> · starts at {formatClock(fileStart!)} of the online video</>) : eventsLoaded && duration > 0 && <> · times not matched yet</>}</>
                 : file.name}
             </span>
             <button onClick={openFile} className="ml-auto shrink-0 font-bold text-red-600 hover:underline">Open another</button>
@@ -904,8 +906,9 @@ const NO_EVENTS: FilmEvent[] = [];
 
 /** Moments that are easy to spot on film. */
 const LINE_UP_TYPES: Record<string, string> = { gameStart: 'Start Clock', gamePause: 'Pause', goal: 'Goal', flag_catch: 'Flag Catch', gameEnd: 'Game End' };
+const momentName = (e: FilmEvent, whistle?: FilmEvent) => (e === whistle ? 'First whistle' : LINE_UP_TYPES[e.type]);
 
-function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, ready, time, onSeek, onStart }: {
+function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, fileLength, ready, time, onSeek, onStart }: {
   videos: FilmVideoOption[];
   fileName?: string;
   selectedId: string | null;
@@ -917,6 +920,7 @@ function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, saved
   /** Where the file starts in the online video; null = not lined up. */
   start: number | null;
   source: StartSource;
+  fileLength: number;
   /** The file's length and the game's events are both in. */
   ready: boolean;
   /** Current time in the file. */
@@ -927,13 +931,18 @@ function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, saved
 }) {
   const [query, setQuery] = useState('');
   const [eventId, setEventId] = useState('');
+  const [timeText, setTimeText] = useState('');
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (q ? videos.filter(v => `${v.label} ${v.sub || ''}`.toLowerCase().includes(q)) : videos).slice(0, 60);
   }, [videos, query]);
   const selected = videos.find(v => v.id === selectedId);
   const moments = events.filter(e => LINE_UP_TYPES[e.type]);
-  const moment = moments.find(e => e.id === eventId) || moments[0];
+  const whistle = moments.find(e => e.type === 'gameStart');
+  const moment = moments.find(e => e.id === eventId) || whistle || moments[0];
+  const typed = parseClock(timeText);
+  const lineUp = (fileTime: number) => { if (moment) { onStart(moment.t - fileTime); setTimeText(''); } };
+  const span = moments.length ? events[events.length - 1].t - (whistle || events[0]).t : 0;
 
   const stepBadge = (n: number) => (
     <span className="flex w-5 h-5 shrink-0 items-center justify-center rounded-full bg-gray-900 text-white text-[10px] font-bold">{n}</span>
@@ -993,28 +1002,29 @@ function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, saved
 
       {fileName && selected && ready && (
         <section data-film="line-up">
-          <h4 className={heading}>{stepBadge(3)} Line up the times</h4>
+          <h4 className={heading}>{stepBadge(3)} Match the times</h4>
           <p className={cn('mb-3 text-xs', start == null ? 'font-semibold text-amber-800' : 'text-gray-600')}>
-            {source === 'unknown' ? 'This file is only part of the game’s video, so line up one moment by hand. The rest follow.'
-              : source === 'whole' ? 'This is the whole video, so the events already match.'
-                : source === 'tag' ? `Lined up from the file name: it starts at ${formatClock(start!)} of the online video.`
-                  : `Lined up by hand: the file starts at ${formatClockTenths(start!)} of the online video.`}
+            {source === 'unknown' ? 'When is the first whistle in this video? Everything else follows from that.'
+              : source === 'whole' ? 'By its length this looks like the whole online video, so the times are matched on that guess. Set the first whistle if they’re off.'
+                : source === 'tag' ? 'Matched from the file name. Set the first whistle if the times are off.'
+                  : `Matched: ${moment ? `${momentName(moment, whistle).toLowerCase()} is at ${formatClockTenths(moment.t - start!)} in this video.` : 'by hand.'}`}
           </p>
+          {fileLength < span - 5 && <p className="mb-3 text-xs text-gray-500">This video is shorter than the game, so some events fall outside it.</p>}
           {moment ? (
             <>
-              <label className="block text-[11px] font-bold text-gray-500">Pause the video on this moment
-                <select value={moment.id} onChange={e => setEventId(e.target.value)} className="mt-0.5 w-full rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-medium text-gray-800">
-                  {moments.map(e => <option key={e.id} value={e.id}>{LINE_UP_TYPES[e.type]} · {formatClock(e.t)}</option>)}
-                </select>
-              </label>
-              <div className="mt-2 flex gap-1.5">
-                <button onClick={() => onStart(moment.t - time)} className="flex-1 rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700">It happens now ({formatClockTenths(time)})</button>
-                {start != null && (
-                  <button onClick={() => onSeek(moment.t - start)} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-100">Check it</button>
-                )}
-              </div>
+              <select value={moment.id} onChange={e => setEventId(e.target.value)} aria-label="Moment to match" className="w-full rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-medium text-gray-800">
+                {moments.map(e => <option key={e.id} value={e.id}>{momentName(e, whistle)} · {formatClock(e.t)} online</option>)}
+              </select>
+              <form className="mt-2 flex gap-1.5" onSubmit={e => { e.preventDefault(); if (typed != null) lineUp(typed); }}>
+                <input value={timeText} onChange={e => setTimeText(e.target.value)} placeholder="Time in this video, like 1:23" aria-label="Time in this video" className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs outline-none focus:border-gray-400" />
+                <button type="submit" disabled={typed == null} className="rounded-lg bg-gray-900 px-4 text-xs font-bold text-white disabled:opacity-40">Set</button>
+              </form>
+              <button onClick={() => lineUp(time)} className="mt-2 w-full rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700">It’s where I paused ({formatClockTenths(time)})</button>
+              {start != null && (
+                <button onClick={() => onSeek(moment.t - start)} className="mt-2 w-full rounded-lg border border-gray-200 bg-gray-50 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-100">Jump to it to check</button>
+              )}
             </>
-          ) : <p className="text-xs text-gray-500">This game has no events to line up with yet.</p>}
+          ) : <p className="text-xs text-gray-500">This game has no events to match yet.</p>}
           {start != null && moment && (
             <>
               <p className="mt-4 mb-1 text-[11px] font-bold text-gray-500">Fine-tune: move every event</p>

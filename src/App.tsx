@@ -10630,7 +10630,7 @@ export default function App() {
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Reviewing Film</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. The video plays from a file on your own computer, so rewinding, frame stepping and seeking are instant. Nothing is uploaded.</p>
-                <p>Open a video, then pick its game in the <strong>Game</strong> panel. If the file is the whole video, the events already match. If it's a clip, pause it on one moment you know, like the first Start Clock, and line it up once. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
+                <p>Open a video, then pick its game in the <strong>Game</strong> panel. Say when the first whistle is in your video, and the event times are converted to match it. That only lasts for your session and never changes the game's events. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
                 <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle and arrow tools for drawing on the picture. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
               </div>
             </div>

@@ -33,7 +33,7 @@ export const SIDE_VIEWS: SideViewDef[] = [
   { key: 'rosters', label: 'Players', blurb: 'Both rosters, with who is on pitch.', pages: ['track', 'watch'] },
   { key: 'momentum', label: 'Momentum', blurb: 'Score over time.', pages: ['track', 'watch'] },
   // Watch-only views.
-  { key: 'film', label: 'Game', blurb: 'Open a video file, pick its game, and line up the times.', pages: ['watch'] },
+  { key: 'film', label: 'Game', blurb: 'Open a video file, pick its game, and match the times.', pages: ['watch'] },
   { key: 'markup', label: 'Markup', blurb: 'Skip, frame step, smooth rewind, and draw on the video.', pages: ['watch'] },
   { key: 'bookmarks', label: 'Bookmarks', blurb: 'Mark moments to come back to, with a note.', pages: ['watch'] },
 ];
