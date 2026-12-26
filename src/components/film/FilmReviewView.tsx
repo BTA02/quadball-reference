@@ -571,7 +571,8 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      // Sliders keep focus after a drag, so the shortcuts have to work from them too.
+      if (t && ((t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range') || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       if (t?.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
       if (e.metaKey || e.altKey) return;
       if (e.ctrlKey) {
@@ -641,8 +642,57 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
   const transportBtn = 'flex flex-col items-center justify-center gap-0.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 text-gray-700 py-2 text-[10px] font-bold disabled:opacity-40';
 
+  // The Markup panel repeats the transport, so one panel can both drive the video and draw on it.
+  const timeReadout = (
+    <span className="min-w-[118px] shrink-0 whitespace-nowrap text-right text-sm font-bold tabular-nums text-gray-700">
+      {playing ? formatClock(time) : formatClockTenths(time)} <span className="text-gray-400 font-medium">/ {formatClock(duration)}</span>
+    </span>
+  );
+  const timeBar = (className: string) => (
+    <input
+      type="range"
+      min={0}
+      max={duration || 0}
+      step={0.01}
+      value={Math.min(time, duration || 0)}
+      disabled={!isOpen}
+      onChange={e => seek(Number(e.target.value))}
+      aria-label="Time in the video"
+      className={cn('accent-red-600', className)}
+    />
+  );
+
   const renderMarkup = () => (
     <div className="absolute inset-0 overflow-y-auto p-4 space-y-5 text-sm">
+      <section data-film="playback">
+        <div className="mb-2 flex items-center gap-2">
+          <button onClick={togglePlay} disabled={!isOpen} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-900 py-2 text-xs font-bold text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
+            {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />} {playing ? 'Pause' : 'Play'}
+          </button>
+          {timeReadout}
+        </div>
+        {timeBar('mb-2 block w-full')}
+        <div className="grid grid-cols-6 gap-1.5">
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-10)} title="Back 10 s"><Rewind className="w-4 h-4" />10s</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-3)} title="Back 3 s (← or J)"><Rewind className="w-4 h-4" />3s</button>
+          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(-1)} title="Back one frame (,)"><StepBack className="w-4 h-4" />frame</button>
+          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(1)} title="Forward one frame (.)"><StepForward className="w-4 h-4" />frame</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(3)} title="Forward 3 s (→ or L)"><FastForward className="w-4 h-4" />3s</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(10)} title="Forward 10 s"><FastForward className="w-4 h-4" />10s</button>
+        </div>
+        <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+          {SPEEDS.map(s => (
+            <button
+              key={s}
+              onClick={() => setRate(s)}
+              className={cn('rounded-lg py-1.5 text-xs font-bold border transition-colors', rate === s ? 'bg-red-600 border-red-600 text-white' : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100')}
+            >
+              {s}×
+            </button>
+          ))}
+        </div>
+      </section>
+
       {onYoutube && (
         <section data-film="file-only" className="rounded-lg border border-amber-300 bg-amber-50 p-3">
           <p className="text-xs font-bold text-amber-900">{canDraw ? 'Some tools don’t work on YouTube videos' : 'Markup doesn’t work on YouTube videos'}</p>
@@ -652,17 +702,23 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           </button>
         </section>
       )}
-      <section>
-        <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Skip</h4>
-        <div className="grid grid-cols-6 gap-1.5">
-          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-10)} title="Back 10 s"><Rewind className="w-4 h-4" />10s</button>
-          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-3)} title="Back 3 s (← or J)"><Rewind className="w-4 h-4" />3s</button>
-          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(-1)} title="Back one frame (,)"><StepBack className="w-4 h-4" />frame</button>
-          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(1)} title="Forward one frame (.)"><StepForward className="w-4 h-4" />frame</button>
-          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(3)} title="Forward 3 s (→ or L)"><FastForward className="w-4 h-4" />3s</button>
-          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(10)} title="Forward 10 s"><FastForward className="w-4 h-4" />10s</button>
+      <fieldset disabled={!canDraw} className={cn(!canDraw && 'opacity-40 [&_*]:cursor-not-allowed')}>
+        <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Draw</h4>
+        <div className="grid grid-cols-3 gap-1.5 mb-3">{toolButtons('lg')}</div>
+        <div className="flex items-center gap-2.5 mb-3">{colorButtons('ring-gray-900')}</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button onClick={undoDrawing} disabled={!shapes.length} className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 py-2 text-xs font-bold text-gray-600 disabled:opacity-40" title="Undo (Z)">
+            <Undo2 className="w-4 h-4" /> Undo
+          </button>
+          <button onClick={clearDrawings} disabled={!shapes.length} className="flex items-center justify-center gap-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 py-2 text-xs font-bold text-red-700 disabled:opacity-40" title="Clear (C)">
+            <Eraser className="w-4 h-4" /> Clear
+          </button>
         </div>
-      </section>
+        <label className="mt-3 flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
+          <input type="checkbox" checked={clearOnPlay || onYoutube} disabled={onYoutube} onChange={e => setClearOnPlay(e.target.checked)} className="accent-red-600" />
+          Clear drawings when the video plays
+        </label>
+      </fieldset>
 
       <section className={cn(onYoutube && 'opacity-50')}>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Shuttle</h4>
@@ -685,39 +741,6 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           <span className={cn(shuttle > 0 && 'text-red-600')}>{shuttle > 0 ? `${shuttleSpeed(shuttle).toFixed(1)}×` : 'forward'} ▶</span>
         </div>
       </section>
-
-      <section>
-        <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Speed</h4>
-        <div className="grid grid-cols-5 gap-1.5">
-          {SPEEDS.map(s => (
-            <button
-              key={s}
-              onClick={() => setRate(s)}
-              className={cn('rounded-lg py-1.5 text-xs font-bold border transition-colors', rate === s ? 'bg-red-600 border-red-600 text-white' : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100')}
-            >
-              {s}×
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <fieldset disabled={!canDraw} className={cn(!canDraw && 'opacity-40 [&_*]:cursor-not-allowed')}>
-        <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Draw</h4>
-        <div className="grid grid-cols-3 gap-1.5 mb-3">{toolButtons('lg')}</div>
-        <div className="flex items-center gap-2.5 mb-3">{colorButtons('ring-gray-900')}</div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button onClick={undoDrawing} disabled={!shapes.length} className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 py-2 text-xs font-bold text-gray-600 disabled:opacity-40" title="Undo (Z)">
-            <Undo2 className="w-4 h-4" /> Undo
-          </button>
-          <button onClick={clearDrawings} disabled={!shapes.length} className="flex items-center justify-center gap-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 py-2 text-xs font-bold text-red-700 disabled:opacity-40" title="Clear (C)">
-            <Eraser className="w-4 h-4" /> Clear
-          </button>
-        </div>
-        <label className="mt-3 flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
-          <input type="checkbox" checked={clearOnPlay || onYoutube} disabled={onYoutube} onChange={e => setClearOnPlay(e.target.checked)} className="accent-red-600" />
-          Clear drawings when the video plays
-        </label>
-      </fieldset>
 
       <section className="text-[11px] text-gray-400 leading-relaxed border-t border-gray-100 pt-3">
         <span className="font-bold text-gray-500">Keys:</span> Space play/pause · ← → 3 s · , . frame · V P O A tools · Z undo · C clear · B bookmark · F fullscreen
@@ -870,9 +893,11 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           )}
         </div>
 
-        {/* ---- Transport, with the linked game's scoreboard right-aligned beside it ---- */}
+        {/* ---- Transport (buttons on the side-panel end, so the mouse travels less), with the linked game's scoreboard right-aligned beside it ---- */}
         <div className="shrink-0 flex flex-wrap items-stretch gap-2">
         <div className="flex-1 basis-[420px] min-w-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
+          {timeBar('flex-1 min-w-0')}
+          {timeReadout}
           <button onClick={togglePlay} disabled={!isOpen} className="p-2 rounded-full bg-gray-900 text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
@@ -882,19 +907,6 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           <button onClick={() => skip(3)} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Forward 3 s (→)">
             <FastForward className="w-4 h-4" />
           </button>
-          <span className="text-sm font-bold tabular-nums text-gray-700 min-w-[118px] shrink-0 whitespace-nowrap">
-            {playing ? formatClock(time) : formatClockTenths(time)} <span className="text-gray-400 font-medium">/ {formatClock(duration)}</span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={duration || 0}
-            step={0.01}
-            value={Math.min(time, duration || 0)}
-            disabled={!isOpen}
-            onChange={e => seek(Number(e.target.value))}
-            className="flex-1 min-w-0 accent-red-600"
-          />
           {rate !== 1 && <span className="text-xs font-bold text-red-600 tabular-nums">{rate}×</span>}
           <button onClick={() => setMuted(m => !m)} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title={muted ? 'Unmute' : 'Mute'}>
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
