@@ -7,10 +7,10 @@ export type FilmMedia = Pick<HTMLVideoElement,
 
 /**
  * Drawing on the paused YouTube picture. YouTube's rules for embedded players say not to put anything
- * in front of the player (developers.google.com/youtube/terms/required-minimum-functionality), so this
- * is the one switch to turn it off. Local files are not affected.
+ * in front of the player (developers.google.com/youtube/terms/required-minimum-functionality), so it's
+ * off. Local files are not affected.
  */
-export const DRAW_ON_YOUTUBE = true;
+export const DRAW_ON_YOUTUBE: boolean = false;
 
 /** Pulls the 11-character YouTube id out of whatever the video doc stores; '' if there isn't one. */
 export function youtubeIdOf(raw: string | undefined): string {

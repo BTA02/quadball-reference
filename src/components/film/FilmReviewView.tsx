@@ -626,7 +626,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
       <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Shuttle</h4>
-        <p className="text-xs text-gray-500 mb-2">{onYoutube ? 'Frame steps and the shuttle only work with a video file.' : 'Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.'}</p>
+        <p className="text-xs text-gray-500 mb-2">{onYoutube ? `${canDraw ? 'Frame steps and the shuttle' : 'Frame steps, the shuttle and drawing'} only work with a video file.` : 'Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.'}</p>
         <input
           type="range"
           min={-100}
@@ -803,7 +803,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
               <p className="text-lg font-bold text-white mb-1">{pickedYoutube ? pickedYoutube.label : 'Open a video from your computer'}</p>
               <p className="text-sm text-gray-400 max-w-md mb-6">
                 {pickedYoutube
-                  ? 'Play the game’s YouTube video, or open your own file of it. A file gives you frame steps and smooth rewinding, and nothing is uploaded.'
+                  ? 'Play the game’s YouTube video, or open your own file of it. A file gives you drawing, frame steps and smooth rewinding, and nothing is uploaded.'
                   : 'It plays straight from your disk, so seeking and rewinding are instant. Nothing is uploaded. Or pick a game in the Game panel to use its YouTube video.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
