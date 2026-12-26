@@ -5,18 +5,18 @@ import { isPristineComplete, sideCompletion, type CompletionGame } from '../lib/
 import { matchupName, teamFullName, teamShortName, type GameParts } from '../lib/names';
 import { GameName } from './ui/GameName';
 
-interface WatchGame extends CompletionGame { id: string; homeTeamId: string; awayTeamId: string; date?: string }
-interface WatchVideo { id: string; gameId: string; youtubeId: string }
-interface WatchTeam { id: string; name: string; nickname?: string }
+interface TrackGame extends CompletionGame { id: string; homeTeamId: string; awayTeamId: string; date?: string }
+interface TrackVideo { id: string; gameId: string; youtubeId: string }
+interface TrackTeam { id: string; name: string; nickname?: string }
 
-export interface WatchFilters { year: string; league: string; division: string; teamId: string }
-export const NO_WATCH_FILTERS: WatchFilters = { year: '', league: '', division: '', teamId: '' };
+export interface TrackFilters { year: string; league: string; division: string; teamId: string }
+export const NO_TRACK_FILTERS: TrackFilters = { year: '', league: '', division: '', teamId: '' };
 
 /** What a game's events say about it. */
 export interface GameProgress { events: number; needPlayer: number }
 
 type SectionKey = 'complete' | 'incomplete' | 'needsId';
-interface Row<V> { game: WatchGame; parts: GameParts; videos: V[]; progress?: GameProgress }
+interface Row<V> { game: TrackGame; parts: GameParts; videos: V[]; progress?: GameProgress }
 
 const SECTIONS: { key: SectionKey; title: string; hint: string; icon: React.ReactNode }[] = [
   { key: 'complete', title: 'Complete', hint: 'Both teams fully tracked', icon: <CircleCheck className="w-4 h-4 text-emerald-600" /> },
@@ -26,17 +26,17 @@ const SECTIONS: { key: SectionKey; title: string; hint: string; icon: React.Reac
 
 const unique = (values: (string | undefined)[]) => [...new Set(values.filter((v): v is string => !!v))];
 
-/** The Watch tab's front page: every game with a video, in three sections, grouped by tournament. */
-export function WatchGames<V extends WatchVideo>({ games, videos, teams, describeGame, progress, progressLoaded, filters, onFiltersChange, onOpen }: {
-  games: WatchGame[];
+/** The Track tab's front page: every game with a video, in three sections, grouped by tournament. */
+export function TrackGames<V extends TrackVideo>({ games, videos, teams, describeGame, progress, progressLoaded, filters, onFiltersChange, onOpen }: {
+  games: TrackGame[];
   videos: V[];
-  teams: WatchTeam[];
+  teams: TrackTeam[];
   describeGame: (g: any) => GameParts;
   progress: Map<string, GameProgress>;
   /** False until events have loaded; until then nothing can be called Needs ID. */
   progressLoaded: boolean;
-  filters: WatchFilters;
-  onFiltersChange: (f: WatchFilters) => void;
+  filters: TrackFilters;
+  onFiltersChange: (f: TrackFilters) => void;
   onOpen: (video: V) => void;
 }) {
   // Phones show one section at a time; wider screens show all three.
@@ -52,7 +52,7 @@ export function WatchGames<V extends WatchVideo>({ games, videos, teams, describ
     }));
   }, [games, videos, describeGame, progress]);
 
-  const passes = (r: Row<V>, skip?: keyof WatchFilters) =>
+  const passes = (r: Row<V>, skip?: keyof TrackFilters) =>
     (skip === 'year' || !filters.year || r.parts.year === filters.year)
     && (skip === 'league' || !filters.league || r.parts.league === filters.league)
     && (skip === 'division' || !filters.division || r.parts.division === filters.division)
@@ -71,7 +71,7 @@ export function WatchGames<V extends WatchVideo>({ games, videos, teams, describ
     return out;
   }, [rows, filters]);
 
-  const select = (key: keyof WatchFilters, label: string, all: string, options: { value: string; label: string }[]) => (
+  const select = (key: keyof TrackFilters, label: string, all: string, options: { value: string; label: string }[]) => (
     <label className="flex flex-col gap-1 min-w-0">
       <span className="text-xs font-semibold text-gray-500">{label}</span>
       <select
@@ -95,7 +95,7 @@ export function WatchGames<V extends WatchVideo>({ games, videos, teams, describ
         {Object.values(filters).some(Boolean) && (
           <button
             type="button"
-            onClick={() => onFiltersChange(NO_WATCH_FILTERS)}
+            onClick={() => onFiltersChange(NO_TRACK_FILTERS)}
             className="px-3 py-2 text-sm font-semibold text-red-600 rounded-lg hover:bg-red-50"
           >
             Clear
@@ -173,8 +173,8 @@ function groupByTournament<V>(rows: Row<V>[]) {
     || a.key.localeCompare(b.key));
 }
 
-function GameRow<V extends WatchVideo>({ row, video, part, section, known, teamById, onOpen }: {
-  row: Row<V>; video: V; part: number; section: SectionKey; known: boolean; teamById: Map<string, WatchTeam>; onOpen: () => void;
+function GameRow<V extends TrackVideo>({ row, video, part, section, known, teamById, onOpen }: {
+  row: Row<V>; video: V; part: number; section: SectionKey; known: boolean; teamById: Map<string, TrackTeam>; onOpen: () => void;
 }) {
   const { game, parts, progress } = row;
   const home = teamById.get(game.homeTeamId);

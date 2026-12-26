@@ -6,7 +6,7 @@ import {
 import { cn } from '../../lib/utils';
 
 /**
- * Event icons for the Watch page's Events stream (and anywhere else an event type needs a glyph).
+ * Event icons for the Track page's Events stream (and anywhere else an event type needs a glyph).
  *
  * Icons are weighted by how much the event matters, so the stream reads at a glance:
  *   major    – changes the score or the game (goal, flag catch, card): a filled coloured disc

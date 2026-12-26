@@ -26,22 +26,22 @@ export const WATCH = {
     {
       image: 'watch-events', title: 'Events', href: '#/tracker',
       body: 'A running log of the game. Tap any event to jump the video there.',
-      alt: 'Watch page with the video panel beside the event log',
+      alt: 'Track page with the video panel beside the event log',
     },
     {
       image: 'watch-players', title: 'Players', href: '#/tracker',
       body: 'Who is on the pitch right now, by position, with their line so far.',
-      alt: 'Watch page with both teams’ on-pitch lineups beside the video panel',
+      alt: 'Track page with both teams’ on-pitch lineups beside the video panel',
     },
     {
       image: 'watch-momentum', title: 'Momentum', href: '#/tracker',
       body: 'The score as a race, with runs, lead changes and dodgeball control.',
-      alt: 'Watch page with a score-over-time chart beside the video panel',
+      alt: 'Track page with a score-over-time chart beside the video panel',
     },
     {
       image: 'watch-multiview', title: 'Side by side', href: '#/tracker',
       body: 'Give panels their own space and see the lineup, chart and log together.',
-      alt: 'Watch page with players, momentum and events panels open at once',
+      alt: 'Track page with players, momentum and events panels open at once',
       wideOnly: true,
     },
   ] as Shot[],
@@ -80,7 +80,7 @@ export const RECORD = {
   shot: {
     image: 'watch-record', title: 'Record', href: '#/tracker',
     body: 'Events wait in a queue until you save them, so you can fix the player or the time first.',
-    alt: 'Watch page with the Record panel open and a goal ready to save',
+    alt: 'Track page with the Record panel open and a goal ready to save',
   } as Shot,
   points: [
     { title: 'Start anywhere', body: 'Tag ten minutes of one game if that is all you have time for. Someone else can pick it up.' },

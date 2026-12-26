@@ -53,7 +53,7 @@ export default function LandingPage() {
         </a>
         <nav className="flex shrink-0 items-center gap-1 sm:gap-2 text-sm font-semibold">
           <a href="#/stats" className="hidden sm:block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900">Stats</a>
-          <a href="#/tracker" className="hidden sm:block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900">Watch</a>
+          <a href="#/tracker" className="hidden sm:block rounded-lg px-3 py-2 text-gray-600 hover:text-gray-900">Track</a>
           <button type="button" onClick={handleSignIn} disabled={signingIn} className="rounded-lg border border-gray-300 px-4 py-2.5 hover:border-gray-900 disabled:opacity-60">
             Sign in
           </button>
@@ -80,7 +80,7 @@ export default function LandingPage() {
 
         <section className="mx-auto max-w-6xl px-5 pt-10 pb-14 sm:px-8 md:pb-20">
           <h2 className="sr-only">{WATCH.title}</h2>
-          <PreviewDeck label="Watch page layouts" shots={WATCH.shots} layout="below" />
+          <PreviewDeck label="Track page layouts" shots={WATCH.shots} layout="below" />
         </section>
 
         <section className="mx-auto max-w-6xl px-5 pb-14 sm:px-8 md:pb-20">
@@ -111,7 +111,7 @@ export default function LandingPage() {
                 <SectionHeading title={RECORD.title} body={RECORD.body} />
               </div>
               <figure className="mx-auto w-full max-w-[320px] md:max-w-none">
-                <a href={RECORD.shot.href} aria-label="Open the Watch page" className="block overflow-hidden rounded-2xl border border-gray-300 bg-white md:rounded-xl md:shadow-[0_24px_60px_-24px_rgba(17,24,39,0.35)]">
+                <a href={RECORD.shot.href} aria-label="Open the Track page" className="block overflow-hidden rounded-2xl border border-gray-300 bg-white md:rounded-xl md:shadow-[0_24px_60px_-24px_rgba(17,24,39,0.35)]">
                   <ShotImage shot={RECORD.shot} phone className="md:hidden" />
                   <ShotImage shot={RECORD.shot} className="hidden md:block" />
                 </a>
@@ -147,7 +147,7 @@ export default function LandingPage() {
       <footer className="bg-gray-900 text-sm text-gray-400">
         <div className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-2 border-t border-gray-800 px-5 py-6 sm:px-8">
           <a href="#/stats" className="py-1 hover:text-white">Stats</a>
-          <a href="#/tracker" className="py-1 hover:text-white">Watch</a>
+          <a href="#/tracker" className="py-1 hover:text-white">Track</a>
           <a href="#/info" className="py-1 hover:text-white">How it works</a>
         </div>
       </footer>
