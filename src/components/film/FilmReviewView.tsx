@@ -15,6 +15,7 @@ import {
   MousePointer2, MoveUpRight, Pause, PenLine, Play, Rewind, Search, StepBack, StepForward, Trash2, Undo2,
   Volume2, VolumeX, Minimize2, PanelRightOpen, Clock, TrendingUp, User,
 } from 'lucide-react';
+import YouTube from 'react-youtube';
 import { db } from '../../lib/firebase';
 import { cn } from '../../lib/utils';
 import {
@@ -22,7 +23,8 @@ import {
   pickVideoWithHandle, readFilmLink, reopenHandle, saveFilmLink, saveLastHandle, filmStart, type FilmLink, type StartSource,
 } from './filmSource';
 import { sideViewsFor, type SideViewKey } from './sideViews';
-import { bookmarkKeyFor, useFilmBookmarks } from './filmBookmarks';
+import { bookmarkKeyFor, bookmarkKeyForVideo, useFilmBookmarks } from './filmBookmarks';
+import { DRAW_ON_YOUTUBE, youtubeIdOf, youtubeMedia, type FilmMedia } from './youtubeMedia';
 
 export interface FilmVideoOption {
   /** Firestore video doc id. */
@@ -148,7 +150,8 @@ export interface FilmPlayerAdapter {
 }
 
 export default function FilmReviewView({ videos, initialVideoId, uid, renderAppSideView, onPlayerLink, renderScoreboard }: Props) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  // The local <video>, or the YouTube embed dressed up as one.
+  const videoRef = useRef<FilmMedia | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -159,6 +162,9 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   const [savedHandle, setSavedHandle] = useState<any>(null);
   const [dragOver, setDragOver] = useState(false);
   const [duration, setDuration] = useState(0);
+  // The game whose own YouTube video is playing, instead of a file.
+  const [youtubeDocId, setYoutubeDocId] = useState<string | null>(null);
+  const [youtubeReady, setYoutubeReady] = useState(false);
   const [link, setLinkState] = useState<FilmLink | null>(null);
   const [pickedId, setPickedId] = useState<string | null>(initialVideoId || null);
   const pickedIdRef = useRef(pickedId);
@@ -168,6 +174,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
 
   const loadFile = useCallback((f: File) => {
+    setYoutubeDocId(null);
     setFile(f);
     setDuration(0);
     setSrc(URL.createObjectURL(f));
@@ -212,23 +219,43 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     if (f) loadFile(f);
   };
 
+  const openYoutube = (id: string) => {
+    videoRef.current = null;
+    setFile(null);
+    setSrc('');
+    setLinkState(null);
+    setDuration(0);
+    setTime(0);
+    setPlaying(false);
+    setShapes([]);
+    setYoutubeReady(false);
+    setPickedId(id);
+    setYoutubeDocId(id);
+  };
+
+  const youtubeVideo = youtubeDocId ? videos.find(v => v.id === youtubeDocId) : undefined;
+  const onYoutube = !!youtubeVideo;
+  /** Something is loaded and can be controlled. */
+  const isOpen = !!src || (onYoutube && youtubeReady);
   const fileTag = file ? parseFilmTag(file.name) : null;
-  const linkedId = link?.videoDocId ?? fileTag?.videoDocId;
+  const linkedId = youtubeDocId ?? link?.videoDocId ?? fileTag?.videoDocId;
   const linkedVideo = linkedId ? videos.find(v => v.id === linkedId) : undefined;
   const { events: filmEvents, loaded: eventsLoaded } = useFilmEvents(linkedVideo);
   const lastEvent = filmEvents.length ? filmEvents[filmEvents.length - 1].t : null;
   const tagStart = fileTag && fileTag.videoDocId === linkedId ? fileTag.clipStart : null;
   // Which start applies depends on the file's length and the game's events, so wait for both.
-  const { start: fileStart, source: startSource } = eventsLoaded && duration
+  // The game's own YouTube video is what the events were recorded on, so it always matches.
+  const { start: fileStart, source: startSource } = onYoutube ? { start: 0, source: 'whole' as StartSource } : eventsLoaded && duration
     ? filmStart(link?.start ?? null, tagStart, duration, lastEvent)
     : { start: null, source: 'unknown' as StartSource };
-  const linedUp = !!linkedVideo && fileStart != null;
+  const linedUp = !!linkedVideo && fileStart != null && (!onYoutube || youtubeReady);
   const setLink = (next: FilmLink | null) => {
     if (!file) return;
     saveFilmLink(file, next);
     setLinkState(next);
   };
   const pickGame = (id: string) => {
+    if (onYoutube && id !== youtubeDocId && youtubeIdOf(videos.find(v => v.id === id)?.youtubeId)) { openYoutube(id); return; }
     setPickedId(id);
     if (file && id !== linkedId) setLink({ videoDocId: id, start: null });
   };
@@ -237,7 +264,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   onPlayerLinkRef.current = onPlayerLink;
   const clipStart = fileStart ?? 0;
   useEffect(() => {
-    if (!src || !linkedVideo || !linedUp) return;
+    if (!isOpen || !linkedVideo || !linedUp) return;
     const adapter: FilmPlayerAdapter = {
       __film: true,
       getCurrentTime: () => (videoRef.current?.currentTime ?? 0) + clipStart,
@@ -249,7 +276,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     };
     onPlayerLinkRef.current?.({ videoDocId: linkedVideo.id, player: adapter });
     return () => onPlayerLinkRef.current?.(null);
-  }, [src, linkedVideo?.id, linedUp, clipStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, src, linkedVideo?.id, linedUp, clipStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Playback state ----------------------------------------------------------
   const [playing, setPlaying] = useState(false);
@@ -262,24 +289,25 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   const seek = useCallback((t: number) => {
     const el = videoRef.current;
     if (!el) return;
-    el.currentTime = Math.min(Math.max(0, t), el.duration || t);
-    setTime(el.currentTime);
+    const to = Math.min(Math.max(0, t), el.duration || t);
+    el.currentTime = to;
+    setTime(to);
   }, []);
   const skip = useCallback((d: number) => { const el = videoRef.current; if (el) seek(el.currentTime + d); }, [seek]);
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
-    if (!el || !src) return;
+    if (!el) return;
     if (el.paused) void el.play(); else el.pause();
-  }, [src]);
+  }, []);
   const step = useCallback((dir: 1 | -1) => {
     const el = videoRef.current;
-    if (!el) return;
+    if (!el || onYoutube) return; // YouTube's player has no frame stepping
     el.pause();
     seek(el.currentTime + dir * FRAME);
-  }, [seek]);
+  }, [seek, onYoutube]);
 
-  useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = rate; }, [rate, src]);
-  useEffect(() => { if (videoRef.current) videoRef.current.muted = muted; }, [muted, src]);
+  useEffect(() => { if (videoRef.current) videoRef.current.playbackRate = rate; }, [rate, src, youtubeReady]);
+  useEffect(() => { if (videoRef.current) videoRef.current.muted = muted; }, [muted, src, youtubeReady]);
 
   // A ~20 Hz readout is smooth enough for the clock and the scrubber, and far cheaper than
   // re-rendering on every animation frame.
@@ -401,6 +429,10 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     if (!tiny) setShapes(prev => [...prev, draft]);
     setDraft(null);
   };
+  const canDraw = !onYoutube || DRAW_ON_YOUTUBE;
+  // Nothing sits over YouTube's player while it plays, so picking up a tool pauses it first.
+  useEffect(() => { if (onYoutube && canDraw && tool !== 'pointer') videoRef.current?.pause(); }, [tool, onYoutube, canDraw]);
+  const showCanvas = !onYoutube || (canDraw && !playing && (tool !== 'pointer' || shapes.length > 0));
   const clearDrawings = useCallback(() => { setShapes([]); setDraft(null); }, []);
   const undoDrawing = useCallback(() => setShapes(prev => prev.slice(0, -1)), []);
 
@@ -417,7 +449,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   }, []);
 
   // --- Bookmarks (private to the person; see filmBookmarks.ts) ----------------------
-  const bookmarkKey = file ? bookmarkKeyFor(file, fileTag) : null;
+  const bookmarkKey = youtubeVideo ? bookmarkKeyForVideo(youtubeVideo.id) : file ? bookmarkKeyFor(file, fileTag) : null;
   const marks = useFilmBookmarks(bookmarkKey, uid ?? null, fileTag ? (fileStart ?? fileTag.clipStart) : 0, linkedVideo?.label || file?.name || '');
   const bookmarks = marks.bookmarks;
   const addBookmarkRef = useRef<() => void>(() => {});
@@ -429,7 +461,11 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   };
   const addBookmark = useCallback(() => addBookmarkRef.current(), []);
 
-  const scoreboard = src && linedUp ? renderScoreboard?.() : null;
+  // Open a few seconds before the first whistle: some of these videos are eight-hour streams.
+  const firstEvent = filmEvents.find(e => e.type === 'gameStart') || filmEvents[0];
+  const youtubeStart = Math.max(0, Math.floor((firstEvent?.t ?? 0) - 3));
+
+  const scoreboard = isOpen && linedUp ? renderScoreboard?.() : null;
 
   // --- Side views -------------------------------------------------------------------
   const views = sideViewsFor('watch');
@@ -453,13 +489,18 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   };
   const regroupView = (k: SideViewKey) => { setOutViews(prev => prev.filter(x => x !== k)); setSideView(k); };
 
+  const pickedVideo = videos.find(v => v.id === pickedId);
+  const pickedYoutube = pickedVideo && youtubeIdOf(pickedVideo.youtubeId) ? pickedVideo : undefined;
+
   const renderSideBody = (k: SideViewKey): React.ReactNode => {
     if (k === 'film') {
       return (
         <FilmGamePanel
           videos={videos}
           fileName={file?.name}
-          selectedId={file ? linkedId ?? null : pickedId}
+          onYoutube={onYoutube}
+          onPlayYoutube={openYoutube}
+          selectedId={file || onYoutube ? linkedId ?? null : pickedId}
           onPick={pickGame}
           onOpenFile={openFile}
           savedHandleName={savedHandle?.name}
@@ -478,10 +519,11 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     if (k === 'markup') return renderMarkup();
     if (k === 'bookmarks') return renderBookmarks();
     // The rest are the Track page's own panels, rendered by App against this file's game.
-    if (!src || !linedUp) {
+    if (!isOpen || !linedUp) {
       return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-500">
-          {!src ? 'Open a video and pick its game to use this panel.'
+          {onYoutube ? 'Loading the YouTube video…'
+            : !src ? 'Open a video and pick its game to use this panel.'
             : !linkedVideo ? 'Pick which game this file is to use this panel.'
               : !eventsLoaded || !duration ? 'Matching the times…'
                 : 'Set the first whistle, and this panel follows the video.'}
@@ -497,7 +539,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     return <Fragment key={k}>{renderAppSideView?.(k) ?? null}</Fragment>;
   };
   // A file that's ready to use opens on its events; one that isn't, or is a guess, stays on the Game panel.
-  useEffect(() => { if (src && linedUp && startSource === 'tag') setSideView(prev => (prev === 'film' ? 'live_events' : prev)); }, [src, linedUp]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (isOpen && linedUp && (onYoutube || startSource === 'tag')) setSideView(prev => (prev === 'film' ? 'live_events' : prev)); }, [isOpen, src, linedUp, youtubeDocId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Keyboard ------------------------------------------------------------------------
   useEffect(() => {
@@ -573,30 +615,30 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
       <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Skip</h4>
         <div className="grid grid-cols-6 gap-1.5">
-          <button className={transportBtn} disabled={!src} onClick={() => skip(-10)} title="Back 10 s"><Rewind className="w-4 h-4" />10s</button>
-          <button className={transportBtn} disabled={!src} onClick={() => skip(-3)} title="Back 3 s (← or J)"><Rewind className="w-4 h-4" />3s</button>
-          <button className={transportBtn} disabled={!src} onClick={() => step(-1)} title="Back one frame (,)"><StepBack className="w-4 h-4" />frame</button>
-          <button className={transportBtn} disabled={!src} onClick={() => step(1)} title="Forward one frame (.)"><StepForward className="w-4 h-4" />frame</button>
-          <button className={transportBtn} disabled={!src} onClick={() => skip(3)} title="Forward 3 s (→ or L)"><FastForward className="w-4 h-4" />3s</button>
-          <button className={transportBtn} disabled={!src} onClick={() => skip(10)} title="Forward 10 s"><FastForward className="w-4 h-4" />10s</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-10)} title="Back 10 s"><Rewind className="w-4 h-4" />10s</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(-3)} title="Back 3 s (← or J)"><Rewind className="w-4 h-4" />3s</button>
+          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(-1)} title="Back one frame (,)"><StepBack className="w-4 h-4" />frame</button>
+          <button className={transportBtn} disabled={!isOpen || onYoutube} onClick={() => step(1)} title="Forward one frame (.)"><StepForward className="w-4 h-4" />frame</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(3)} title="Forward 3 s (→ or L)"><FastForward className="w-4 h-4" />3s</button>
+          <button className={transportBtn} disabled={!isOpen} onClick={() => skip(10)} title="Forward 10 s"><FastForward className="w-4 h-4" />10s</button>
         </div>
       </section>
 
       <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Shuttle</h4>
-        <p className="text-xs text-gray-500 mb-2">Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.</p>
+        <p className="text-xs text-gray-500 mb-2">{onYoutube ? 'Frame steps and the shuttle only work with a video file.' : 'Hold and drag: left rewinds, right plays forward, further is faster. Let go to stop.'}</p>
         <input
           type="range"
           min={-100}
           max={100}
           step={1}
           value={Math.round(shuttle * 100)}
-          disabled={!src}
+          disabled={!isOpen || onYoutube}
           onChange={e => setShuttleValue(Number(e.target.value) / 100)}
           onPointerUp={releaseShuttle}
           onKeyUp={releaseShuttle}
           onBlur={() => { if (shuttleRef.current !== 0) releaseShuttle(); }}
-          className="w-full accent-red-600"
+          className="w-full accent-red-600 disabled:opacity-40"
         />
         <div className="flex justify-between text-[11px] font-bold text-gray-400 tabular-nums">
           <span className={cn(shuttle < 0 && 'text-red-600')}>◀ {shuttle < 0 ? `${shuttleSpeed(shuttle).toFixed(1)}×` : 'rewind'}</span>
@@ -619,7 +661,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         </div>
       </section>
 
-      <section>
+      {canDraw && <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Draw</h4>
         <div className="grid grid-cols-4 gap-1.5 mb-3">{toolButtons('lg')}</div>
         <div className="flex items-center gap-2.5 mb-3">{colorButtons('ring-gray-900')}</div>
@@ -632,10 +674,10 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           </button>
         </div>
         <label className="mt-3 flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
-          <input type="checkbox" checked={clearOnPlay} onChange={e => setClearOnPlay(e.target.checked)} className="accent-red-600" />
+          <input type="checkbox" checked={clearOnPlay || onYoutube} disabled={onYoutube} onChange={e => setClearOnPlay(e.target.checked)} className="accent-red-600" />
           Clear drawings when the video plays
         </label>
-      </section>
+      </section>}
 
       <section className="text-[11px] text-gray-400 leading-relaxed border-t border-gray-100 pt-3">
         <span className="font-bold text-gray-500">Keys:</span> Space play/pause · ← → 3 s · , . frame · V P O A tools · Z undo · C clear · B bookmark · F fullscreen
@@ -648,16 +690,16 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
       <div className="p-3 border-b border-gray-100 shrink-0">
         <button
           onClick={addBookmark}
-          disabled={!src}
+          disabled={!isOpen}
           className="w-full flex items-center justify-center gap-2 rounded-lg bg-red-600 hover:bg-red-700 text-white py-2 text-sm font-bold disabled:opacity-40"
         >
           <Bookmark className="w-4 h-4" /> Bookmark {formatClock(time)} (B)
         </button>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
-        {!src && <p className="text-sm text-gray-400 text-center py-8">Open a video to bookmark moments in it.</p>}
-        {src && marks.loading && <p className="text-sm text-gray-400 text-center py-8">Loading your bookmarks…</p>}
-        {src && !marks.loading && bookmarks.length === 0 && <p className="text-sm text-gray-400 text-center py-8">No bookmarks yet.</p>}
+        {!isOpen && <p className="text-sm text-gray-400 text-center py-8">Open a video to bookmark moments in it.</p>}
+        {isOpen && marks.loading && <p className="text-sm text-gray-400 text-center py-8">Loading your bookmarks…</p>}
+        {isOpen && !marks.loading && bookmarks.length === 0 && <p className="text-sm text-gray-400 text-center py-8">No bookmarks yet.</p>}
         {bookmarks.map(b => (
           <div key={b.id} className="flex items-start gap-2 rounded-lg border border-gray-200 p-2">
             <button onClick={() => seek(b.t)} className="shrink-0 rounded-md bg-gray-900 text-white text-xs font-bold tabular-nums px-2 py-1 hover:bg-red-600" title="Go to this moment">
@@ -675,7 +717,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           </div>
         ))}
       </div>
-      {src && (
+      {isOpen && (
         <div className="shrink-0 border-t border-gray-100 px-3 py-2 text-[11px] text-gray-400 leading-relaxed">
           {marks.error
             ? <span className="text-amber-600">{marks.error}</span>
@@ -698,10 +740,31 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           onDrop={onDrop}
           className={cn('relative flex-1 min-h-0 bg-black rounded-2xl overflow-hidden', isFullscreen && 'rounded-none', dragOver && 'ring-4 ring-red-500')}
         >
-          {src ? (
+          {src || onYoutube ? (
             <>
-              <video
-                ref={videoRef}
+              {youtubeVideo && eventsLoaded && (
+                <YouTube
+                  key={youtubeVideo.id}
+                  videoId={youtubeIdOf(youtubeVideo.youtubeId)}
+                  className="absolute inset-0"
+                  iframeClassName="w-full h-full"
+                  opts={{ width: '100%', height: '100%', playerVars: { autoplay: 0, fs: 0, playsinline: 1, start: youtubeStart } }}
+                  onReady={e => {
+                    videoRef.current = youtubeMedia(e.target, youtubeStart);
+                    setDuration(e.target.getDuration() || 0);
+                    setVideoSize({ w: 16, h: 9 });
+                    setYoutubeReady(true);
+                  }}
+                  onStateChange={e => {
+                    setDuration(e.target.getDuration() || 0);
+                    // Buffering (3) keeps whichever state it interrupted.
+                    if (e.data === 1) { setPlaying(true); clearDrawings(); }
+                    else if (e.data !== 3) setPlaying(false);
+                  }}
+                />
+              )}
+              {src && <video
+                ref={videoRef as React.RefObject<HTMLVideoElement>}
                 src={src}
                 className="absolute inset-0 w-full h-full object-contain"
                 preload="auto"
@@ -714,16 +777,16 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
                   setVideoSize({ w: el.videoWidth, h: el.videoHeight });
                   el.playbackRate = rate;
                 }}
-              />
+              />}
               <canvas
                 ref={canvasRef}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
-                className={cn('absolute inset-0 w-full h-full touch-none', tool === 'pointer' ? 'pointer-events-none' : 'cursor-crosshair')}
+                className={cn('absolute inset-0 w-full h-full touch-none', !showCanvas && 'hidden', tool === 'pointer' ? 'pointer-events-none' : 'cursor-crosshair')}
               />
               {/* In fullscreen the side views are gone, so the drawing tools come along on the picture. */}
-              {isFullscreen && (
+              {isFullscreen && canDraw && !(onYoutube && playing) && (
                 <div className="absolute top-3 left-3 flex items-center gap-1 rounded-xl bg-black/60 backdrop-blur px-2 py-1.5">
                   {toolButtons('sm')}
                   <span className="w-px h-5 bg-white/20 mx-1" />
@@ -737,13 +800,19 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-8 text-gray-300">
               <Clapperboard className="w-12 h-12 mb-4 text-gray-500" />
-              <p className="text-lg font-bold text-white mb-1">Open a video from your computer</p>
+              <p className="text-lg font-bold text-white mb-1">{pickedYoutube ? pickedYoutube.label : 'Open a video from your computer'}</p>
               <p className="text-sm text-gray-400 max-w-md mb-6">
-                It plays straight from your disk, so seeking and rewinding are instant. Nothing is uploaded.
-                Pick its game in the Game panel to follow it with events and players.
+                {pickedYoutube
+                  ? 'Play the game’s YouTube video, or open your own file of it. A file gives you frame steps and smooth rewinding, and nothing is uploaded.'
+                  : 'It plays straight from your disk, so seeking and rewinding are instant. Nothing is uploaded. Or pick a game in the Game panel to use its YouTube video.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <button onClick={openFile} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
+                {pickedYoutube && (
+                  <button onClick={() => openYoutube(pickedYoutube.id)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
+                    <Play className="w-4 h-4" /> Play YouTube video
+                  </button>
+                )}
+                <button onClick={openFile} className={cn('flex items-center gap-2 px-4 py-2 rounded-lg text-white font-bold', pickedYoutube ? 'bg-white/10 hover:bg-white/20' : 'bg-red-600 hover:bg-red-700')}>
                   <FolderOpen className="w-4 h-4" /> Open video file
                 </button>
                 {savedHandle && (
@@ -760,16 +829,16 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         {/* ---- Transport, with the linked game's scoreboard right-aligned beside it ---- */}
         <div className="shrink-0 flex flex-wrap items-stretch gap-2">
         <div className="flex-1 basis-[420px] min-w-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
-          <button onClick={togglePlay} disabled={!src} className="p-2 rounded-full bg-gray-900 text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
+          <button onClick={togglePlay} disabled={!isOpen} className="p-2 rounded-full bg-gray-900 text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
-          <button onClick={() => skip(-3)} disabled={!src} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Back 3 s (←)">
+          <button onClick={() => skip(-3)} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Back 3 s (←)">
             <Rewind className="w-4 h-4" />
           </button>
-          <button onClick={() => skip(3)} disabled={!src} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Forward 3 s (→)">
+          <button onClick={() => skip(3)} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Forward 3 s (→)">
             <FastForward className="w-4 h-4" />
           </button>
-          <span className="text-sm font-bold tabular-nums text-gray-700 w-[118px] shrink-0">
+          <span className="text-sm font-bold tabular-nums text-gray-700 min-w-[118px] shrink-0 whitespace-nowrap">
             {playing ? formatClock(time) : formatClockTenths(time)} <span className="text-gray-400 font-medium">/ {formatClock(duration)}</span>
           </span>
           <input
@@ -778,32 +847,34 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
             max={duration || 0}
             step={0.01}
             value={Math.min(time, duration || 0)}
-            disabled={!src}
+            disabled={!isOpen}
             onChange={e => seek(Number(e.target.value))}
             className="flex-1 min-w-0 accent-red-600"
           />
           {rate !== 1 && <span className="text-xs font-bold text-red-600 tabular-nums">{rate}×</span>}
-          <button onClick={() => setMuted(m => !m)} disabled={!src} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title={muted ? 'Unmute' : 'Mute'}>
+          <button onClick={() => setMuted(m => !m)} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title={muted ? 'Unmute' : 'Mute'}>
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
-          <button onClick={toggleFullscreen} disabled={!src} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Fullscreen (F)">
+          <button onClick={toggleFullscreen} disabled={!isOpen} className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-40" title="Fullscreen (F)">
             {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
           </button>
         </div>
         {scoreboard && <div className="shrink-0 w-full sm:w-[340px] flex items-center">{scoreboard}</div>}
         </div>
-        {file && (
+        {(file || onYoutube) && (
           <div className="shrink-0 flex items-center gap-2 px-2 text-xs text-gray-500 min-w-0">
             <Film className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate" title={file.name}>
-              {linkedVideo
+            <span className="truncate" title={file?.name}>
+              {onYoutube
+                ? <><span className="font-bold text-gray-700">{linkedVideo!.label}</span> · playing from YouTube</>
+                : linkedVideo
                 ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{linedUp ? (fileStart! > 0 && <> · starts at {formatClock(fileStart!)} of the online video</>) : eventsLoaded && duration > 0 && <> · times not matched yet</>}</>
-                : file.name}
+                : file!.name}
             </span>
-            {linkedVideo && eventsLoaded && duration > 0 && (
+            {!onYoutube && linkedVideo && eventsLoaded && duration > 0 && (
               <button onClick={showMatchTimes} className="ml-auto shrink-0 font-bold text-red-600 hover:underline">{linedUp ? 'Adjust first whistle' : 'Set first whistle'}</button>
             )}
-            <button onClick={openFile} className={cn('shrink-0 font-bold text-red-600 hover:underline', linkedVideo ? 'ml-2' : 'ml-auto')}>Open another</button>
+            <button onClick={openFile} className={cn('shrink-0 font-bold text-red-600 hover:underline', linkedVideo && !onYoutube ? 'ml-2' : 'ml-auto')}>{onYoutube ? 'Use a file instead' : 'Open another'}</button>
           </div>
         )}
       </div>
@@ -916,9 +987,12 @@ const NO_EVENTS: FilmEvent[] = [];
 const LINE_UP_TYPES: Record<string, string> = { gameStart: 'Start Clock', gamePause: 'Pause', goal: 'Goal', flag_catch: 'Flag Catch', gameEnd: 'Game End' };
 const momentName = (e: FilmEvent, whistle?: FilmEvent) => (e === whistle ? 'First whistle' : LINE_UP_TYPES[e.type]);
 
-function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, fileLength, ready, time, onSeek, onStart }: {
+function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, fileLength, ready, time, onSeek, onStart }: {
   videos: FilmVideoOption[];
   fileName?: string;
+  /** Playing the picked game's YouTube video rather than a file. */
+  onYoutube: boolean;
+  onPlayYoutube: (id: string) => void;
   selectedId: string | null;
   onPick: (id: string) => void;
   onOpenFile: () => void;
@@ -964,6 +1038,7 @@ function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, saved
     <div className="absolute inset-0 overflow-y-auto p-4 space-y-5 text-sm">
       <section>
         <h4 className={heading}>{stepBadge(1)} Open the video</h4>
+        {!fileName && <p className="mb-2 text-xs text-gray-500">{onYoutube ? 'Playing from YouTube. You can switch to your own file of the game.' : 'Open your own file, or pick a game below to play its YouTube video.'}</p>}
         {fileName && <p className="mb-2 truncate text-xs font-bold text-gray-800" title={fileName}>{fileName}</p>}
         <div className="flex flex-col gap-1.5">
           <button onClick={onOpenFile} className={cn('flex items-center justify-center gap-2 rounded-lg py-2 font-bold', fileName ? 'border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'bg-red-600 text-white hover:bg-red-700')}>
@@ -996,6 +1071,11 @@ function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, saved
               {selected.sub && <div className="text-[11px] text-gray-600 truncate" title={selected.sub}>{selected.sub}</div>}
             </div>
           </div>
+        )}
+        {selected && !onYoutube && youtubeIdOf(selected.youtubeId) && (
+          <button onClick={() => onPlayYoutube(selected.id)} className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg border border-gray-200 bg-gray-50 py-2 font-bold text-gray-700 hover:bg-gray-100">
+            <Play className="w-4 h-4" /> Play its YouTube video
+          </button>
         )}
         <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
           {matches.filter(v => v.id !== selectedId).map(v => (

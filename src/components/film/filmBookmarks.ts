@@ -17,8 +17,10 @@ export interface FilmBookmark { id: string; t: number; note: string }
 /** Stored shape: t is source time (YouTube time for a tagged file, file time otherwise). */
 interface StoredDoc { items: FilmBookmark[]; label?: string }
 
+export const bookmarkKeyForVideo = (videoDocId: string) => `v_${videoDocId.replace(/[^\w-]/g, '_')}`;
+
 export function bookmarkKeyFor(file: File, tag: { videoDocId: string } | null): string {
-  if (tag) return `v_${tag.videoDocId.replace(/[^\w-]/g, '_')}`;
+  if (tag) return bookmarkKeyForVideo(tag.videoDocId);
   return `f_${file.name.replace(/[^\w.-]/g, '_').slice(0, 120)}_${file.size}`;
 }
 
