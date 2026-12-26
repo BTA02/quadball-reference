@@ -58,12 +58,17 @@ interface Props {
 // Points are stored as fractions of the video picture (not the stage), so a circle stays on
 // the player it was drawn around when the window or the fullscreen state changes size.
 type Pt = [number, number];
-type Tool = 'pointer' | 'pen' | 'circle' | 'arrow';
+type Letter = 'Q' | 'B';
+type Tool = 'pointer' | 'pen' | 'circle' | 'arrow' | Letter;
 type Shape =
   | { kind: 'pen'; color: string; pts: Pt[] }
-  | { kind: 'circle' | 'arrow'; color: string; a: Pt; b: Pt };
+  | { kind: 'circle' | 'arrow'; color: string; a: Pt; b: Pt }
+  /** A letter in a circle, centred on `at`. */
+  | { kind: 'letter'; letter: Letter; color: string; at: Pt };
 
-const COLORS = ['#ef4444', '#facc15', '#ffffff', '#22d3ee'];
+const BLACK = '#000000';
+const RED = '#ef4444';
+const COLORS: [name: string, hex: string][] = [['Green', '#22c55e'], ['White', '#ffffff'], ['Black', BLACK], ['Yellow', '#facc15'], ['Red', RED]];
 const FRAME = 1 / 30;
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 // Fixed widths per side view, like the Track page, so the tab group can take its widest member's width.
@@ -89,8 +94,8 @@ function drawShape(ctx: CanvasRenderingContext2D, s: Shape, r: Rect) {
   ctx.lineWidth = lw;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // A dark halo keeps white and yellow readable on grass and on bright kits.
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  // A halo keeps every colour readable on grass and on kits: dark, except around black.
+  ctx.shadowColor = s.color === BLACK ? 'rgba(255,255,255,0.8)' : 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = lw * 1.5;
   ctx.beginPath();
   if (s.kind === 'pen') {
@@ -99,6 +104,18 @@ function drawShape(ctx: CanvasRenderingContext2D, s: Shape, r: Rect) {
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    return;
+  }
+  if (s.kind === 'letter') {
+    const [x, y] = px(s.at);
+    const radius = Math.max(14, r.w / 50);
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = `bold ${radius * 1.3}px sans-serif`;
+    ctx.textAlign = 'center';
+    // Centred on the capital's own height; 'middle' leaves room for descenders and sits high.
+    const m = ctx.measureText('B');
+    ctx.fillText(s.letter, x, y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
     return;
   }
   const [ax, ay] = px(s.a);
@@ -376,7 +393,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
   // --- Drawing -------------------------------------------------------------------
   const [tool, setTool] = useState<Tool>('pointer');
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState(RED);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [draft, setDraft] = useState<Shape | null>(null);
   const [clearOnPlay, setClearOnPlay] = useState(true);
@@ -416,16 +433,18 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     // Coaches draw on a still frame; pausing here saves a click every time.
     videoRef.current?.pause();
     const p = toPt(e);
-    setDraft(tool === 'pen' ? { kind: 'pen', color, pts: [p] } : { kind: tool, color, a: p, b: p });
+    setDraft(tool === 'pen' ? { kind: 'pen', color, pts: [p] }
+      : tool === 'Q' || tool === 'B' ? { kind: 'letter', letter: tool, color, at: p }
+        : { kind: tool, color, a: p, b: p });
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!draft) return;
     const p = toPt(e);
-    setDraft(d => (!d ? d : d.kind === 'pen' ? { ...d, pts: [...d.pts, p] } : { ...d, b: p }));
+    setDraft(d => (!d ? d : d.kind === 'pen' ? { ...d, pts: [...d.pts, p] } : d.kind === 'letter' ? { ...d, at: p } : { ...d, b: p }));
   };
   const onPointerUp = () => {
     if (!draft) return;
-    const tiny = draft.kind !== 'pen' && Math.hypot(draft.b[0] - draft.a[0], draft.b[1] - draft.a[1]) < 0.005;
+    const tiny = (draft.kind === 'circle' || draft.kind === 'arrow') && Math.hypot(draft.b[0] - draft.a[0], draft.b[1] - draft.a[1]) < 0.005;
     if (!tiny) setShapes(prev => [...prev, draft]);
     setDraft(null);
   };
@@ -572,18 +591,23 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   }, [togglePlay, skip, step, clearDrawings, undoDrawing, toggleFullscreen, addBookmark]);
 
   // --- Pieces ------------------------------------------------------------------------
+  const letterIcon = (l: Letter) => (
+    <span className="flex w-4 h-4 items-center justify-center rounded-full border-[1.5px] border-current text-[9px] font-bold leading-none">{l}</span>
+  );
   const toolButtons = (size: 'sm' | 'lg') => {
-    const tools: { k: Tool; icon: React.ReactNode; label: string; key: string }[] = [
+    const tools: { k: Tool; icon: React.ReactNode; label: string; key?: string }[] = [
       { k: 'pointer', icon: <MousePointer2 className="w-4 h-4" />, label: 'Pointer', key: 'V' },
       { k: 'pen', icon: <PenLine className="w-4 h-4" />, label: 'Pen', key: 'P' },
       { k: 'circle', icon: <Circle className="w-4 h-4" />, label: 'Circle', key: 'O' },
       { k: 'arrow', icon: <MoveUpRight className="w-4 h-4" />, label: 'Arrow', key: 'A' },
+      { k: 'Q', icon: letterIcon('Q'), label: 'Q' },
+      { k: 'B', icon: letterIcon('B'), label: 'B' },
     ];
     return tools.map(t => (
       <button
         key={t.k}
         onClick={() => setTool(t.k)}
-        title={`${t.label} (${t.key})`}
+        title={t.key ? `${t.label} (${t.key})` : `Place a ${t.label}`}
         className={cn(
           'flex items-center justify-center gap-1.5 rounded-lg font-bold transition-colors',
           size === 'lg' ? 'px-2 py-2 text-xs' : 'p-1.5',
@@ -593,17 +617,17 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         )}
       >
         {t.icon}
-        {size === 'lg' && <span>{t.label}</span>}
+        {size === 'lg' && <span>{t.k === 'Q' || t.k === 'B' ? 'Place' : t.label}</span>}
       </button>
     ));
   };
 
-  const colorButtons = (ring: string) => COLORS.map(c => (
+  const colorButtons = (ring: string) => COLORS.map(([name, c]) => (
     <button
       key={c}
       onClick={() => setColor(c)}
-      title="Colour"
-      className={cn('w-6 h-6 rounded-full border border-black/20 transition-transform', color === c ? `ring-2 ring-offset-1 ${ring} scale-110` : 'hover:scale-110')}
+      title={name}
+      className={cn('w-6 h-6 rounded-full border border-gray-400/60 transition-transform', color === c ? `ring-2 ring-offset-1 ${ring} scale-110` : 'hover:scale-110')}
       style={{ background: c }}
     />
   ));
@@ -663,7 +687,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
       {canDraw && <section>
         <h4 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">Draw</h4>
-        <div className="grid grid-cols-4 gap-1.5 mb-3">{toolButtons('lg')}</div>
+        <div className="grid grid-cols-3 gap-1.5 mb-3">{toolButtons('lg')}</div>
         <div className="flex items-center gap-2.5 mb-3">{colorButtons('ring-gray-900')}</div>
         <div className="grid grid-cols-2 gap-1.5">
           <button onClick={undoDrawing} disabled={!shapes.length} className="flex items-center justify-center gap-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 py-2 text-xs font-bold text-gray-600 disabled:opacity-40" title="Undo (Z)">

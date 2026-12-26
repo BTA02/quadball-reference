@@ -10635,7 +10635,7 @@ export default function App() {
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. It plays the game's YouTube video, or a file on your own computer. A file makes rewinding, frame stepping and seeking instant, and nothing is uploaded.</p>
                 <p>Pick a game in the <strong>Game</strong> panel to play its YouTube video, which already matches the game's events. For a file, open it, pick its game, and say when the first whistle is in your video, and the event times are converted to match it. That only lasts for your session and never changes the game's events. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
-                <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle and arrow tools for drawing on the picture. Drawing, frame steps and the shuttle need a file. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
+                <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle, arrow and Q and B marker tools for drawing on the picture. Drawing, frame steps and the shuttle need a file. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
               </div>
             </div>
 
