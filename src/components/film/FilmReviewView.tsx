@@ -446,6 +446,11 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   const activeView: SideViewKey | undefined = groupedViews.some(v => v.key === sideView) ? sideView : groupedViews[0]?.key;
   const groupWidth = groupedViews.length ? Math.max(...groupedViews.map(v => SIDE_WIDTH[v.key] ?? 360)) : 0;
   const breakOutView = (k: SideViewKey) => setOutViews(prev => (prev.includes(k) ? prev : [...prev, k]));
+  /** Opens the Game panel at its last step. The video keeps its place, so the times can be redone at any point. */
+  const showMatchTimes = () => {
+    setSideView('film');
+    requestAnimationFrame(() => document.querySelector('[data-film="line-up"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
   const regroupView = (k: SideViewKey) => { setOutViews(prev => prev.filter(x => x !== k)); setSideView(k); };
 
   const renderSideBody = (k: SideViewKey): React.ReactNode => {
@@ -481,7 +486,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
               : !eventsLoaded || !duration ? 'Matching the times…'
                 : 'Set the first whistle, and this panel follows the video.'}
           {src && !(linkedVideo && (!eventsLoaded || !duration)) && (
-            <button onClick={() => setSideView('film')} className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-600">
+            <button onClick={showMatchTimes} className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-600">
               {linkedVideo ? 'Match the times' : 'Pick the game'}
             </button>
           )}
@@ -795,7 +800,10 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
                 ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{linedUp ? (fileStart! > 0 && <> · starts at {formatClock(fileStart!)} of the online video</>) : eventsLoaded && duration > 0 && <> · times not matched yet</>}</>
                 : file.name}
             </span>
-            <button onClick={openFile} className="ml-auto shrink-0 font-bold text-red-600 hover:underline">Open another</button>
+            {linkedVideo && eventsLoaded && duration > 0 && (
+              <button onClick={showMatchTimes} className="ml-auto shrink-0 font-bold text-red-600 hover:underline">{linedUp ? 'Adjust first whistle' : 'Set first whistle'}</button>
+            )}
+            <button onClick={openFile} className={cn('shrink-0 font-bold text-red-600 hover:underline', linkedVideo ? 'ml-2' : 'ml-auto')}>Open another</button>
           </div>
         )}
       </div>
