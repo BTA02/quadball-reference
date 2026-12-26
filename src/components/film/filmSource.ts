@@ -38,7 +38,8 @@ export function parseFilmTag(fileName: string): { videoDocId: string; clipStart:
   return m ? { videoDocId: m[1], clipStart: Number(m[2]) } : null;
 }
 
-/** What someone set for one file, kept for this browser session. `start` stays null until the times are lined up. */
+/** What someone set for one file, kept for this browser session. `start` stays null until
+ * the times are lined up. An empty `videoDocId` means they chose to go without a game. */
 export interface FilmLink { videoDocId: string; start: number | null }
 
 const linkKey = (f: File) => `qr_film_link:${f.name}_${f.size}`;

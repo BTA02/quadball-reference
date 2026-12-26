@@ -13,7 +13,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import {
   Bookmark, Check, Circle, Clapperboard, Eraser, FastForward, Film, FolderOpen, Maximize, Minimize,
   MousePointer2, MoveUpRight, Pause, PenLine, Play, Rewind, Search, StepBack, StepForward, Trash2, Undo2,
-  Volume2, VolumeX, Minimize2, PanelRightOpen, Clock, TrendingUp, User,
+  Volume2, VolumeX, Minimize2, PanelRightOpen, Clock, TrendingUp, User, X,
 } from 'lucide-react';
 import YouTube from 'react-youtube';
 import { db } from '../../lib/firebase';
@@ -277,6 +277,12 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     if (file && id !== linkedId) setLink({ videoDocId: id, start: null });
   };
 
+  /** Film study with no game. The empty link also overrides a game named in the filename. */
+  const clearGame = () => {
+    setPickedId(null);
+    if (file) setLink({ videoDocId: '', start: null });
+  };
+
   const onPlayerLinkRef = useRef(onPlayerLink);
   onPlayerLinkRef.current = onPlayerLink;
   const clipStart = fileStart ?? 0;
@@ -521,6 +527,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           onPlayYoutube={openYoutube}
           selectedId={file || onYoutube ? linkedId ?? null : pickedId}
           onPick={pickGame}
+          onClear={clearGame}
           onOpenFile={openFile}
           savedHandleName={savedHandle?.name}
           onReopen={reopen}
@@ -543,7 +550,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-500">
           {onYoutube ? 'Loading the YouTube video…'
             : !src ? 'Open a video and pick its game to use this panel.'
-            : !linkedVideo ? 'Pick which game this file is to use this panel.'
+            : !linkedVideo ? 'This panel needs a game. Everything else works without one.'
               : !eventsLoaded || !duration ? 'Matching the times…'
                 : 'Set the first whistle, and this panel follows the video.'}
           {src && !(linkedVideo && (!eventsLoaded || !duration)) && (
@@ -1024,7 +1031,7 @@ const NO_EVENTS: FilmEvent[] = [];
 const LINE_UP_TYPES: Record<string, string> = { gameStart: 'Start Clock', gamePause: 'Pause', goal: 'Goal', flag_catch: 'Flag Catch', gameEnd: 'Game End' };
 const momentName = (e: FilmEvent, whistle?: FilmEvent) => (e === whistle ? 'First whistle' : LINE_UP_TYPES[e.type]);
 
-function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, fileLength, ready, time, onSeek, onStart }: {
+function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId, onPick, onClear, onOpenFile, savedHandleName, onReopen, events, start, source, fileLength, ready, time, onSeek, onStart }: {
   videos: FilmVideoOption[];
   fileName?: string;
   /** Playing the picked game's YouTube video rather than a file. */
@@ -1032,6 +1039,8 @@ function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId,
   onPlayYoutube: (id: string) => void;
   selectedId: string | null;
   onPick: (id: string) => void;
+  /** Go without a game. */
+  onClear: () => void;
   onOpenFile: () => void;
   savedHandleName?: string;
   onReopen: () => void;
@@ -1090,7 +1099,8 @@ function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId,
       </section>
 
       <section>
-        <h4 className={heading}>{stepBadge(2)} Pick its game</h4>
+        <h4 className={heading}>{stepBadge(2)} Pick its game <span className="font-medium normal-case tracking-normal text-gray-400">optional</span></h4>
+        <p className="mb-2 text-xs text-gray-500">Adds the game’s events, score, players and momentum. {onYoutube ? '' : 'Playback, markup and bookmarks work on a file without it.'}</p>
         <div className="relative mb-2">
           <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
@@ -1107,6 +1117,11 @@ function FilmGamePanel({ videos, fileName, onYoutube, onPlayYoutube, selectedId,
               <div className="text-xs font-bold truncate text-red-700">{selected.label}</div>
               {selected.sub && <div className="text-[11px] text-gray-600 truncate" title={selected.sub}>{selected.sub}</div>}
             </div>
+            {!onYoutube && (
+              <button onClick={onClear} className="ml-auto shrink-0 rounded p-0.5 text-red-700 hover:bg-red-100" title="Go without a game" aria-label="Go without a game">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
         {selected && !onYoutube && youtubeIdOf(selected.youtubeId) && (
