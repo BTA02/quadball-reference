@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { gameFullName, teamFullName, type GameParts } from '../lib/names';
 import { collection, collectionGroup, getDocs, query, where, limit } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { RefreshCw, MessageSquareWarning, Inbox, PlayCircle, Activity, ChevronDown, ChevronUp } from 'lucide-react';
@@ -19,12 +20,12 @@ interface GameEvent {
 interface SuggestionDoc { gameId: string; status?: string; createdAt?: any; [k: string]: any; }
 interface Team { id: string; name: string; nickname?: string; [k: string]: any; }
 interface Game { id: string; homeTeamId: string; awayTeamId: string; date?: string; tag?: string; seasonId?: string; [k: string]: any; }
-interface Season { id: string; name?: string; year?: string; division?: string; [k: string]: any; }
 
 interface RecentEventsViewProps {
   games: Game[];
   teams: Team[];
-  seasons?: Season[];
+  /** The parts of a game's name (lib/names.ts). */
+  describeGame: (g: any) => GameParts;
   onOpenGame: (gameId: string) => void;
 }
 
@@ -70,7 +71,7 @@ function formatAgo(then: number, now: number): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-export default function RecentEventsView({ games, teams, seasons = [], onOpenGame }: RecentEventsViewProps) {
+export default function RecentEventsView({ games, teams, describeGame, onOpenGame }: RecentEventsViewProps) {
   const [expanded, setExpanded] = useState(false);
   const [events, setEvents] = useState<(GameEvent & { _gameId: string })[]>([]);
   const [openSuggestions, setOpenSuggestions] = useState<SuggestionDoc[]>([]);
@@ -159,19 +160,15 @@ export default function RecentEventsView({ games, teams, seasons = [], onOpenGam
 
   const totalNewStats = useMemo(() => activity.reduce((sum, a) => sum + a.newStats, 0), [activity]);
 
-  const describeGame = (gameId: string) => {
+  const gameHeading = (gameId: string) => {
     const game = games.find(g => g.id === gameId);
     if (!game) return { title: gameId, subtitle: 'Game not found in the games registry' };
 
     const homeTeam = teams.find(t => t.id === game.homeTeamId);
     const awayTeam = teams.find(t => t.id === game.awayTeamId);
-    const title = `${homeTeam?.name || 'Unknown Home'} vs ${awayTeam?.name || 'Unknown Away'}`;
+    const title = `${teamFullName(homeTeam)} vs. ${teamFullName(awayTeam)}`;
 
-    const season = seasons.find(s => s.id === game.seasonId);
-    const seasonLabel = season
-      ? [season.name, season.division, season.year].filter(Boolean).join(' ')
-      : '';
-    const subtitle = [game.date, seasonLabel, game.tag].filter(Boolean).join(' · ') || gameId;
+    const subtitle = [gameFullName(describeGame(game)), game.date].filter(Boolean).join(' · ') || gameId;
 
     return { title, subtitle };
   };
@@ -260,7 +257,7 @@ export default function RecentEventsView({ games, teams, seasons = [], onOpenGam
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {activity.map(row => {
-                    const { title, subtitle } = describeGame(row.gameId);
+                    const { title, subtitle } = gameHeading(row.gameId);
                     return (
                       <tr key={row.gameId} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-6 py-4">

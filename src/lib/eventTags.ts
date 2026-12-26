@@ -14,7 +14,7 @@
 //   shot (no tag)    -> shot, untagged (null): shown with no pill, counted only in the M total
 // Read events through these helpers rather than looking at `type` / `specificEventType` raw.
 
-import { isTempPlayerId } from './tempPlayers';
+import { needsPlayer } from './tempPlayers';
 
 export type GoalTag = 'shot' | 'dunk';
 export type ShotTag = 'shot' | 'drive';
@@ -139,6 +139,9 @@ export function addToSplit(split: ShotTypeSplit, e: TaggableLike): void {
   }
 }
 
+/** needsUpdate's answer when a player is what's missing; the feed draws that as an alert. */
+export const NEEDS_PLAYER = 'Needs player';
+
 /**
  * Why a recorded event still needs work, or null when it looks complete. Drives the author-only
  * "Needs updates" filter in the game's event feed. Covers:
@@ -150,14 +153,12 @@ export function addToSplit(split: ShotTypeSplit, e: TaggableLike): void {
 export function needsUpdate(e: TaggableLike & { playerId?: string | null; position?: string | null }): string | null {
   const raw = (e.type || '').toLowerCase();
   const { type, specificEventType } = toTagged(e);
+  if (needsPlayer(e)) return NEEDS_PLAYER;
   if (type === 'goal' || type === 'shot') {
     const name = type === 'goal' ? 'goal' : 'miss';
-    if (!e.playerId) return `No player on this ${name}`;
     if (!specificEventType) return `Untagged ${name}`;
     return null;
   }
-  if (raw === 'sub_in' && !e.playerId) return 'No player on this sub in';
-  if (raw === 'sub_in' && isTempPlayerId(e.playerId)) return 'Temp player';
   if (raw === 'sub_in' && !e.position) return 'Sub in with no position';
   return null;
 }

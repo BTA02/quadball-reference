@@ -9,6 +9,8 @@
  * Every stat is computed with temps included (teammates and team totals need them), then the
  * stat pages leave their rows out, the same way opted-out players are handled.
  */
+import { isValidPlayerId } from './statsComputations';
+
 export interface TempPlayer {
   id: string;
   teamId: string;
@@ -61,3 +63,10 @@ export function tempPlayersInEvents(events: PlayerRefs[]) {
   }
   return [...ids].map(id => ({ id, firstName: 'Temp', lastName: tempPlayerName(id).slice(5) }));
 }
+
+/** Event types that happened to, or were done by, one player. */
+const PLAYER_EVENT_TYPES = new Set(['goal', 'assist', 'shot', 'attempt', 'miss_ko', 'turnover', 'card', 'sub_in', 'sub_out', 'flag_catch']);
+
+/** Still needs a real player: nobody attached, an old import's placeholder, or a temp. */
+export const needsPlayer = (e: PlayerRefs & { type?: string | null }) =>
+  PLAYER_EVENT_TYPES.has(e.type || '') && (!isValidPlayerId(e.playerId) || isTempPlayerId(e.playerId));

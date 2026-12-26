@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, MessageSquarePlus, Ban, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { teamShortName } from '../lib/names';
 import { EventType, GameEvent, PositionType } from '../App';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, toTagged } from '../lib/eventTags';
 import { TagPill } from './ui/TagPill';
@@ -175,7 +176,7 @@ export default function SuggestEditForm({ mode, targetEvent, homeTeam, awayTeam,
                 <label className={labelClass}>Team</label>
                 <select value={teamId} onChange={e => setTeamId(e.target.value)} className={inputClass}>
                   <option value="">—</option>
-                  {teams.map(t => <option key={t.id} value={t.id}>{t.nickname || t.name}</option>)}
+                  {teams.map(t => <option key={t.id} value={t.id}>{teamShortName(t)}</option>)}
                 </select>
               </div>
               <div className="space-y-1">

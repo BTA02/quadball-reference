@@ -53,6 +53,7 @@ interface Game {
 export function getScoreboardName(team: any): string {
   if (!team || !team.name) return 'Team';
   if (team.scoreboard_name) return team.scoreboard_name;
+  if (team.nickname) return team.nickname;
   
   const rawName = team.name.trim();
   if (rawName.length <= 15) return rawName;
@@ -84,7 +85,7 @@ function isPlaceholderId(pid: string): boolean {
   return PLACEHOLDER_ID_LOWER.has(pid.trim().toLowerCase());
 }
 
-function isValidPlayerId(pid: string | undefined | null): boolean {
+export function isValidPlayerId(pid: string | undefined | null): boolean {
   if (!pid) return false;
   const trimmed = pid.trim();
   return trimmed.length > 0 && !isPlaceholderId(trimmed);

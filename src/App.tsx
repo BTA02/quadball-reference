@@ -146,11 +146,14 @@ import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, t
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
 import { TempPlayerDialog } from './components/TempPlayerDialog';
-import { isTempPlayerId, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
+import { isTempPlayerId, needsPlayer, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
 import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
-import { needsUpdate } from './lib/eventTags';
+import { NEEDS_PLAYER, needsUpdate } from './lib/eventTags';
+import { bySeason, gameFullName, gameParts, leagueDivisionName, matchupName, playerFullName, playerShortName, seasonName, teamFullName, teamShortName, tournamentOptions, type GameParts } from './lib/names';
+import { NeedsPlayerAlert } from './components/ui/NeedsPlayerAlert';
+import { NO_WATCH_FILTERS, WatchGames, type GameProgress, type WatchFilters } from './components/WatchGames';
 // --- Types ---
 
 export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'gameStart' | 'gamePause' | 'gameEnd' | 'foul' | 'card' | 'sub_in' | 'sub_out' | 'control_change' | 'turnover' | 'flag_released' | 'flag_catch' | 'control_start' | 'quadball_start';
@@ -225,31 +228,6 @@ interface Season {
   createdAt: any;
   league?: string;
   tournamentId?: string;
-}
-
-/** Format a season for display: "<league> <division?> <year>"
- *  e.g. "MLQ 2024", "USQ Club 2022", "IQA 2023"
- *  Falls back to season.name if league info is unavailable. */
-function getSeasonDisplayName(
-  season: Season,
-  leagues: League[]
-): string {
-  const league = season.leagueId ? leagues.find(l => l.id === season.leagueId) : null;
-  const parts: string[] = [];
-  
-  if (league) {
-    // Abbreviate: keep short words (≤3 chars like "US") intact, take first letter of longer words
-    // "US Quadball" → "USQ", "Major League Quadball" → "MLQ", "IQA" stays "IQA"
-    const words = league.name.split(/\s+/);
-    const abbrev = words.length > 1
-      ? words.map(w => w.length <= 3 ? w.toUpperCase() : w[0]?.toUpperCase()).join('')
-      : league.name;
-    parts.push(abbrev);
-  }
-  if (season.division) parts.push(season.division);
-  if (season.year) parts.push(season.year);
-  
-  return parts.length > 0 ? parts.join(' ') : (season.name || season.id);
 }
 
 interface Roster {
@@ -1092,14 +1070,12 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
   };
 
   const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || id || '?';
-  const tournament = tournaments?.find((t: any) => t.id === g.tournamentId);
-  const season = seasons.find((s: any) => s.id === g.seasonId);
-  const where = tournament ? tournament.name : season ? getSeasonDisplayName(season, leagues) : 'No season or tournament';
+  const fullName = gameFullName(gameParts(g, { seasons, tournaments: tournaments || [], leagues: leagues || [] })) || 'No season or tournament';
 
   return (
     <RowShell
-      title={`${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}`}
-      subtitle={[g.date, where, g.tag].filter(Boolean).join(' · ')}
+      title={`${teamName(g.homeTeamId)} vs. ${teamName(g.awayTeamId)}`}
+      subtitle={[fullName, g.date].filter(Boolean).join(' · ')}
       id={g.id}
       badges={
         <>
@@ -1133,7 +1109,7 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
       <Field label="Tournament">
         <select value={tournamentId} onChange={e => handleTournamentChange(e.target.value)} className={fieldClass(tournamentId !== (g.tournamentId || ''))}>
           <option value="">None</option>
-          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+          {tournamentOptions(tournaments || [], seasons, leagues || []).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
         </select>
       </Field>
       {!tournamentId && (
@@ -1141,7 +1117,7 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
           <Field label="Season">
             <select value={seasonId} onChange={e => setSeasonId(e.target.value)} className={fieldClass(seasonId !== (g.seasonId || ''))}>
               <option value="">None</option>
-              {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+              {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
             </select>
           </Field>
           <Field label="League">
@@ -1165,8 +1141,9 @@ function GameEditRow({ game: g, seasons, teams, videos, leagues, tournaments, on
   );
 }
 
-function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, canDelete = false, canEditManagers = false, onBeforeWrite }: {
+function TeamEditRow({ team: t, leagues, onDeleteTeam, onRefreshData, canEdit = true, canDelete = false, canEditManagers = false, onBeforeWrite }: {
   team: Team;
+  leagues: League[];
   onDeleteTeam: (id: string) => void;
   onRefreshData?: () => void;
   canEdit?: boolean;
@@ -1229,7 +1206,7 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, can
   return (
     <RowShell
       title={t.name}
-      subtitle={[t.nickname && `"${t.nickname}"`, (t as any).league, t.division].filter(Boolean).join(' · ') || 'No league or division set'}
+      subtitle={[t.nickname && `"${t.nickname}"`, leagueDivisionName(leagues.find((l: any) => l.id === t.leagueId)?.name || (t as any).league, t.division)].filter(Boolean).join(' · ') || 'No league or division set'}
       id={t.id}
       badges={<span className="flex items-center gap-0.5">{swatch(base.colorPrimaryDark, 'Primary dark')}{swatch(base.colorAccent, 'Accent')}{swatch(base.colorPrimaryLight, 'Primary light')}</span>}
       editing={editing}
@@ -1272,7 +1249,7 @@ function TeamEditRow({ team: t, onDeleteTeam, onRefreshData, canEdit = true, can
   );
 }
 
-function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDeleteSeason, canEdit = true, canDelete = false }: any) {
+function SeasonEditRow({ season: s, seasons, leagues, tournaments, onEditSeason, onDeleteSeason, canEdit = true, canDelete = false }: any) {
   const [editing, setEditing] = useState(false);
   const [tournamentId, setTournamentId] = useState(s.tournamentId || '');
   const [year, setYear] = useState(s.year || '');
@@ -1302,12 +1279,11 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
   };
 
   const leagueName = leagues.find((l: any) => l.id === s.leagueId)?.name;
-  const champ = tournaments?.find((t: any) => t.id === s.tournamentId);
 
   return (
     <RowShell
-      title={getSeasonDisplayName(s, leagues)}
-      subtitle={[leagueName, s.division, s.year, champ && `Championship: ${champ.name}`].filter(Boolean).join(' · ')}
+      title={seasonName(s, leagues)}
+      subtitle={[s.year, leagueName, s.division].filter(Boolean).join(' · ')}
       id={s.id}
       editing={editing}
       onEdit={() => setEditing(true)}
@@ -1337,7 +1313,7 @@ function SeasonEditRow({ season: s, leagues, tournaments, onEditSeason, onDelete
       <Field label="Championship tournament">
         <select value={tournamentId} onChange={e => setTournamentId(e.target.value)} className={fieldClass(tournamentId !== (s.tournamentId || ''))}>
           <option value="">None</option>
-          {tournaments?.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+          {tournamentOptions(tournaments || [], seasons, leagues || []).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
         </select>
       </Field>
     </RowShell>
@@ -1364,7 +1340,7 @@ function TournamentEditRow({ tournament: t, seasons, leagues, onEditTournament, 
   return (
     <RowShell
       title={t.name}
-      subtitle={[season ? getSeasonDisplayName(season, leagues) : 'No season', t.startDate && (t.endDate && t.endDate !== t.startDate ? `${t.startDate} to ${t.endDate}` : t.startDate), t.location].filter(Boolean).join(' · ')}
+      subtitle={[season ? seasonName(season, leagues) : 'No season', t.startDate && (t.endDate && t.endDate !== t.startDate ? `${t.startDate} to ${t.endDate}` : t.startDate), t.location].filter(Boolean).join(' · ')}
       id={t.id}
       editing={editing}
       onEdit={() => setEditing(true)}
@@ -1403,7 +1379,7 @@ function TournamentFields({ form, set, changed = () => false, seasons, leagues }
       <Field label="Season *">
         <select required value={form.seasonId} onChange={set('seasonId')} className={fieldClass(changed('seasonId'))}>
           <option value="">Select a season...</option>
-          {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+          {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
         </select>
       </Field>
       <Field label="Location">
@@ -1506,7 +1482,7 @@ function PlayerEditRow({
     const r = rosters.find((ro: any) => ro.id === rp.rosterId);
     const t = teams.find((tm: any) => tm.id === r?.teamId);
     const s = seasons.find((se: any) => se.id === r?.seasonId);
-    return t && s ? `${t.name} (${getSeasonDisplayName(s, leaguesProp)})` : null;
+    return t && s ? `${t.name} (${seasonName(s, leaguesProp)})` : null;
   }).filter(Boolean) as string[];
   const shownName = [p.preferredName || p.firstName, p.lastName].filter(Boolean).join(' ');
   const aka = [p.preferredName && p.preferredName !== p.firstName && `legal first name ${p.firstName}`, p.nickname && `"${p.nickname}"`].filter(Boolean).join(', ');
@@ -1563,13 +1539,13 @@ function PlayerEditRow({
   );
 }
 
-function VideoRow({ video: v, games, teams, canDelete, onDeleteVideo }: { video: any; games: any[]; teams: any[]; canDelete: boolean; onDeleteVideo: (id: string) => void }) {
+function VideoRow({ video: v, games, teams, describeGame, canDelete, onDeleteVideo }: { video: any; games: any[]; teams: any[]; describeGame: (g: any) => GameParts; canDelete: boolean; onDeleteVideo: (id: string) => void }) {
   const g = games.find((x: any) => x.id === v.gameId);
   const teamName = (id: string) => teams.find((t: any) => t.id === id)?.name || '?';
   return (
     <RowShell
-      title={v.title || v.youtubeId || v.id}
-      subtitle={[g ? `${teamName(g.homeTeamId)} vs ${teamName(g.awayTeamId)}` : `Game ${v.gameId || 'none'}`, v.youtubeId && `YouTube ${v.youtubeId}`].filter(Boolean).join(' · ')}
+      title={g ? `${teamName(g.homeTeamId)} vs. ${teamName(g.awayTeamId)}` : v.title || v.youtubeId || v.id}
+      subtitle={[g ? gameFullName(describeGame(g)) : `Game ${v.gameId || 'none'}`, v.youtubeId && `YouTube ${v.youtubeId}`].filter(Boolean).join(' · ')}
       id={v.id}
       canEdit={false}
       canDelete={canDelete}
@@ -1653,7 +1629,7 @@ function UnifiedRosterEditor({
     return rosters.filter((r: any) => {
       const team = teams.find((t: any) => t.id === r.teamId);
       const season = seasons.find((s: any) => s.id === r.seasonId);
-      return [team?.name, team?.division, team?.league, season ? getSeasonDisplayName(season, leaguesProp) : '']
+      return [team?.name, team?.division, team?.league, season ? seasonName(season, leaguesProp) : '']
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -1681,7 +1657,7 @@ function UnifiedRosterEditor({
     [selectedRoster, rosters, seasons],
   );
   const previousSeason = previousRoster && seasons.find((s: any) => s.id === previousRoster.seasonId);
-  const previousSeasonName = previousSeason ? getSeasonDisplayName(previousSeason, leaguesProp) : '';
+  const previousSeasonName = previousSeason ? seasonName(previousSeason, leaguesProp) : '';
 
   const handleCopyPrevious = async () => {
     if (!selectedRoster || !previousRoster || isCopying) return;
@@ -1852,7 +1828,7 @@ function UnifiedRosterEditor({
               <Field label="Season *" className="md:col-span-2 lg:col-span-3">
                 <select required className={fieldClass()} value={seasonSelection} onChange={e => setSeasonSelection(e.target.value)}>
                   <option value="">Select...</option>
-                  {seasons.map((s: any) => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leaguesProp)}</option>)}
+                  {[...seasons].sort(bySeason(leaguesProp)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leaguesProp)}</option>)}
                 </select>
               </Field>
             </AddPanel>
@@ -1864,12 +1840,12 @@ function UnifiedRosterEditor({
               <RowShell
                 key={r.id}
                 title={team?.name || 'Unknown team'}
-                subtitle={season ? getSeasonDisplayName(season, leaguesProp) : 'Unknown season'}
+                subtitle={season ? seasonName(season, leaguesProp) : 'Unknown season'}
                 onClick={() => setSelectedRosterId(r.id)}
                 selected={selectedRosterId === r.id}
                 canEdit={false}
                 canDelete={!!onDeleteRoster}
-                onDelete={() => { if (confirm(`Delete the ${team?.name || ''} ${season ? getSeasonDisplayName(season, leaguesProp) : ''} roster?`)) onDeleteRoster(r.id); }}
+                onDelete={() => { if (confirm(`Delete the ${team?.name || ''} ${season ? seasonName(season, leaguesProp) : ''} roster?`)) onDeleteRoster(r.id); }}
               />
             );
           })}
@@ -3016,7 +2992,7 @@ function ManagementView({
                       onChange={e => setSelectedSeasonId(e.target.value)}
                     >
                       <option value="">-- Select Target Season --</option>
-                      {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+                      {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
                     </select>
                   </div>
                   <div className={`border-2 border-dashed border-gray-200 rounded-2xl p-12 text-center transition-all group ${selectedSeasonId ? 'hover:border-emerald-500/50' : 'opacity-50 cursor-not-allowed'}`}>
@@ -4806,7 +4782,7 @@ function ManagementView({
           />
         ) : activeTab === 'activity' ? (
           <div className="lg:col-span-3 space-y-8">
-            <RecentEventsView games={games} teams={teams} seasons={seasons} onOpenGame={onOpenGame} />
+            <RecentEventsView games={games} teams={teams} describeGame={g => gameParts(g, { seasons, tournaments, leagues })} onOpenGame={onOpenGame} />
             <LeaderboardView events={events} moderatorUids={moderatorUids} onMakeModerator={allowed('role.grant') ? onAddRole : undefined} />
           </div>
         ) : activeTab === 'games' ? (() => {
@@ -4855,13 +4831,13 @@ function ManagementView({
                     <Field label="Tournament">
                       <select value={newVideoData.tournamentId || ''} onChange={e => setNewVideoData({ ...newVideoData, tournamentId: e.target.value })} className={fieldClass()}>
                         <option value="">None</option>
-                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.year ? `${t.year} ` : ''}{t.name}{t.division ? ` (${t.division})` : ''}</option>)}
+                        {tournamentOptions(tournaments, seasons, leagues).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </Field>
                     <Field label="Season">
                       <select value={newVideoData.seasonId || ''} onChange={e => setNewVideoData({ ...newVideoData, seasonId: e.target.value })} className={fieldClass()}>
                         <option value="">None</option>
-                        {seasons.map(s => <option key={s.id} value={s.id}>{getSeasonDisplayName(s, leagues)}</option>)}
+                        {[...seasons].sort(bySeason(leagues)).map((s: any) => <option key={s.id} value={s.id}>{seasonName(s, leagues)}</option>)}
                       </select>
                     </Field>
                     <Field label="League">
@@ -4963,6 +4939,7 @@ function ManagementView({
                 )}
                 {list.map(t => (
                   <TeamEditRow
+                    leagues={leagues}
                     key={t.id}
                     team={t}
                     onDeleteTeam={onDeleteTeam}
@@ -4978,10 +4955,10 @@ function ManagementView({
             </div>
           );
         })() : activeTab === 'tournaments' ? (() => {
-          const seasonName = (id?: string) => { const s = seasons.find(x => x.id === id); return s ? getSeasonDisplayName(s, leagues) : ''; };
+          const nameOfSeason = (id?: string) => seasonName(seasons.find(x => x.id === id), leagues, '');
           const list = [...tournaments]
             .sort((a: any, b: any) => (b.startDate || '').localeCompare(a.startDate || '') || (a.name || '').localeCompare(b.name || ''))
-            .filter((t: any) => matches('tournaments', t.name, t.location, seasonName(t.seasonId)));
+            .filter((t: any) => matches('tournaments', t.name, t.location, nameOfSeason(t.seasonId)));
           return (
             <div className="lg:col-span-3">
               <SectionCard
@@ -5140,8 +5117,8 @@ function ManagementView({
           );
         })() : activeTab === 'seasons' ? (() => {
           const list = [...seasons]
-            .sort((a, b) => String(b.year || '').localeCompare(String(a.year || '')) || getSeasonDisplayName(a, leagues).localeCompare(getSeasonDisplayName(b, leagues)))
-            .filter(s => matches('seasons', getSeasonDisplayName(s, leagues), s.year, s.division));
+            .sort(bySeason(leagues))
+            .filter(s => matches('seasons', seasonName(s, leagues), s.year, s.division));
           const divisions = leagues.find(l => l.id === newSeasonLeague)?.divisions;
           return (
             <div className="lg:col-span-3">
@@ -5183,13 +5160,14 @@ function ManagementView({
                     <Field label="Championship tournament">
                       <select value={newSeasonTournamentId} onChange={e => setNewSeasonTournamentId(e.target.value)} className={fieldClass()}>
                         <option value="">None</option>
-                        {tournaments.map((t: any) => <option key={t.id} value={t.id}>{t.division ? `(${t.division}) ` : ''}{t.name}</option>)}
+                        {tournamentOptions(tournaments, seasons, leagues).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </Field>
                   </AddPanel>
                 )}
                 {list.map(s => (
                   <SeasonEditRow
+                    seasons={seasons}
                     key={s.id}
                     season={s}
                     leagues={leagues}
@@ -5215,7 +5193,7 @@ function ManagementView({
                 search={searchFor('videos')} onSearch={setSearchFor('videos')} searchPlaceholder="Search by title, YouTube ID or game ID. Videos are added with their game."
               >
                 {list.map(v => (
-                  <VideoRow key={v.id} video={v} games={games} teams={teams} canDelete={allowed('video.delete')} onDeleteVideo={onDeleteVideo} />
+                  <VideoRow key={v.id} video={v} games={games} teams={teams} describeGame={g => gameParts(g, { seasons, tournaments, leagues })} canDelete={allowed('video.delete')} onDeleteVideo={onDeleteVideo} />
                 ))}
                 {list.length === 0 && <EmptyRow>{videos.length ? 'No videos match.' : 'No videos yet.'}</EmptyRow>}
               </SectionCard>
@@ -5434,17 +5412,6 @@ const byRosterName = (a: { playerId: string; player?: Player }, b: { playerId: s
   || (a.player?.lastName || '').localeCompare(b.player?.lastName || '')
   || (a.player?.firstName || '').localeCompare(b.player?.firstName || '');
 
-const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
-  if (!p) return 'Unknown';
-  if (!p.firstName) return p.lastName || 'Unknown';
-
-  const sameInitial = rosterPool.filter(rp => rp.player && rp.player.lastName === p.lastName && rp.player.firstName.charAt(0) === p.firstName.charAt(0));
-  if (sameInitial.length > 1) {
-    if (p.firstName.length >= 2) return `${p.firstName.substring(0, 2)}. ${p.lastName}`;
-    return `${p.firstName}. ${p.lastName}`; // fallback
-  }
-  return `${p.firstName.charAt(0)}. ${p.lastName}`;
-};
 
 function LeaderboardView({ events, moderatorUids = [], onMakeModerator }: {
   events: any[];
@@ -5965,14 +5932,7 @@ export default function App() {
   const [commandPaletteQuery, setCommandPaletteQuery] = useState('');
   const [commandPaletteSelectedIndex, setCommandPaletteSelectedIndex] = useState(0);
   const [pins, setPins] = usePersistentList<Pin>(currentVideo ? `qr_pins:${currentVideo.id}` : null);
-  const [watchLeagueId, setWatchLeagueId] = useState<string>('all');
-  const [watchDivision, setWatchDivision] = useState<string>('all');
-  const [trackerYearId, setTrackerYearId] = useState<string>('all');
-  const [trackerTeamId, setTrackerTeamId] = useState<string>('all');
-  const [trackerOpponentId, setTrackerOpponentId] = useState<string>('all');
-  const [trackerGameId, setTrackerGameId] = useState<string>('');
-  const [verifiedYearId, setVerifiedYearId] = useState<string>('all');
-  const [verifiedTeamId, setVerifiedTeamId] = useState<string>('all');
+  const [watchFilters, setWatchFilters] = useState<WatchFilters>(NO_WATCH_FILTERS);
 
   // Resolve which data to use for stats: demo data takes priority
 
@@ -6020,7 +5980,7 @@ export default function App() {
         if (!yearMatch) return true;
         return parseInt(yearMatch[0], 10) > 2020;
       })
-      .sort((a,b) => (b.description || b.name).localeCompare(a.description || a.name));
+      .sort(bySeason(leagues));
   }, [demoData, seasons]);
   // No initialization needed — default '' means "All Seasons", which is correct
   // since dashboardGames already filters out legacy seasons via legacySeasonIds.
@@ -6048,7 +6008,7 @@ export default function App() {
   const tournamentYearOf = (t: Tournament): string | null => seasonYearOf(t.seasonId) || t.year || null;
 
   // The Stats filters' tournament list, with each tournament's year set to its season's year so
-  // the Year chips and the Tournament list agree.
+  // the Season chips and the Tournament list agree.
   const statsFilterTournaments = useMemo(
     () => tournaments.map(t => ({ ...t, year: tournamentYearOf(t) || undefined })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -6072,6 +6032,12 @@ export default function App() {
   const statsGames = useMemo(() => {
     return statsGamesRaw.filter(g => !legacySeasonIds.has(g.seasonId));
   }, [statsGamesRaw, legacySeasonIds]);
+
+  /** The parts of a game's name (lib/names.ts), for every page that writes one out. */
+  const describeGame = useCallback(
+    (g: Game): GameParts => gameParts(g, { seasons: demoData ? demoData.seasons : seasons, tournaments, leagues }),
+    [demoData, seasons, tournaments, leagues],
+  );
 
   // Every authored event is valid — there is no verification gate any more. Accuracy is
   // settled by voting, and a downvoted event gets corrected rather than hidden. What data
@@ -6231,8 +6197,11 @@ export default function App() {
   useEffect(() => {
     if (!currentVideo) return;
 
-    const unsubscribe = onSnapshot(doc(db, 'gameEvents', currentVideo.gameId), (docSnap) => {
+    const { gameId } = currentVideo;
+    let latest: GameEvent[] | null = null;
+    const unsubscribe = onSnapshot(doc(db, 'gameEvents', gameId), (docSnap) => {
       const gameEvs = (docSnap.data()?.events || []) as GameEvent[];
+      latest = gameEvs;
       const newEvents = gameEvs
         .filter(e => e.videoId === currentVideo.id)
         .sort((a, b) => a.videoTime - b.videoTime);
@@ -6242,7 +6211,14 @@ export default function App() {
       handleFirestoreError(error, OperationType.LIST, `gameEvents/${currentVideo.gameId}`);
     });
 
-    return () => { unsubscribe(); setTempPlayers([]); setTempDialog(null); };
+    return () => {
+      unsubscribe();
+      setTempPlayers([]);
+      setTempDialog(null);
+      // The all-games list is loaded once, so hand it what was recorded here before leaving.
+      const recorded = latest;
+      if (recorded) setAllEvents(prev => [...prev.filter(e => e.gameId !== gameId), ...recorded]);
+    };
   }, [currentVideo]);
 
   // Suggestions Listener — scoped to the current game, since a suggestion is a proposal
@@ -6369,10 +6345,11 @@ export default function App() {
   // 'manage' is here for the Activity section's leaderboard, which is built from the same registry.
   const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'review', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'manage'];
   useEffect(() => {
-    if (EVENT_BACKED_VIEWS.includes(view)) {
+    // The Watch tab's front page sorts games by what their events still need.
+    if (EVENT_BACKED_VIEWS.includes(view) || (view === 'tracker' && !currentVideo)) {
       loadAllEvents();
     }
-  }, [view, loadAllEvents]);
+  }, [view, currentVideo, loadAllEvents]);
 
   const currentGame = useMemo(() => {
     if (!currentVideo) return null;
@@ -6399,6 +6376,15 @@ export default function App() {
   ];
   const homeRosterPlayers = useMemo(() => withTemps(homeRealRoster, currentGame?.homeTeamId), [homeRealRoster, tempPlayers, currentGame]);
   const awayRosterPlayers = useMemo(() => withTemps(awayRealRoster, currentGame?.awayTeamId), [awayRealRoster, tempPlayers, currentGame]);
+
+  /** "A. Axtell 2", or "Temp A 17", for anyone in the open game. */
+  const livePlayerName = (id: string): string | undefined => {
+    const pool = [homeRosterPlayers, awayRosterPlayers].find(r => r.some(rp => rp.playerId === id));
+    const rp = pool?.find(x => x.playerId === id);
+    if (isTempPlayerId(id)) return [tempPlayerName(id), rp?.number].filter(Boolean).join(' ');
+    const p = allPlayers.find(pl => pl.id === id);
+    return p && playerShortName(p, rp?.number, pool);
+  };
 
   // --- Guided tutorials -----------------------------------------------------
   // Steps and copy live in src/lib/tutorial/trackerSteps.tsx and createSteps.tsx.
@@ -6856,18 +6842,16 @@ export default function App() {
         );
       })
       .map(g => {
-        const homeTeam = statsTeams.find(t => t.id === g.homeTeamId);
-        const awayTeam = statsTeams.find(t => t.id === g.awayTeamId);
         return {
           type: 'game' as const,
           id: g.id,
-          title: `${homeTeam?.name || 'Home'} vs ${awayTeam?.name || 'Away'}`,
-          subtitle: `${g.date || ''} ${g.division ? '• ' + g.division : ''} ${g.tag ? '• ' + g.tag : ''}`,
+          title: matchupName(statsTeams.find(t => t.id === g.homeTeamId), statsTeams.find(t => t.id === g.awayTeamId)),
+          subtitle: gameFullName(describeGame(g)),
         };
       });
 
     return [...matchedPlayers, ...matchedTeams, ...matchedGames].slice(0, 10);
-  }, [commandPaletteQuery, statsPlayers, statsTeams, statsGames, hiddenStatsPlayerIds]);
+  }, [commandPaletteQuery, statsPlayers, statsTeams, statsGames, hiddenStatsPlayerIds, describeGame]);
 
   const handleSelectCommandPaletteItem = (item: { type: 'player' | 'team' | 'game'; id: string }) => {
     setIsCommandPaletteOpen(false);
@@ -7010,7 +6994,7 @@ export default function App() {
     const temp = tempPlayers.find(t => t.id === tempId);
     const name = tempPlayerName(tempId);
     const real = allPlayers.find(p => p.id === realId);
-    const realName = real ? `${real.firstName} ${real.lastName}` : 'the player';
+    const realName = real ? playerFullName(real) : 'the player';
     try {
       const { moved, left } = await moveEvents(gameId, tempId, realId, null);
       const all = new Set([...alreadyMoved, ...moved]);
@@ -7974,7 +7958,7 @@ export default function App() {
   const handleDeleteSeason = async (id: string) => {
     if (!requirePermission('season.delete')) return;
     const season = seasons.find(s => s.id === id);
-    const label = season ? `${getSeasonDisplayName(season, leagues)} (${id})` : id;
+    const label = season ? `${seasonName(season, leagues)} (${id})` : id;
     try {
       // Refuse while games or tournaments still point here: deleting would orphan their stats.
       const gameCount = games.filter(g => (g as any).seasonId === id).length;
@@ -8564,214 +8548,17 @@ export default function App() {
 
   const enrichedEvents = useMemo(() => enrichEventsWithGameTime(events), [events]);
 
-  const trackingYears = useMemo(() => {
-    const ySet = new Set<string>();
-    const gamesWithVideos = new Set(statsVideos.map(v => v.gameId));
-
-    statsGames.forEach(g => {
-      if (!gamesWithVideos.has(g.id)) return; // Exclude games without videos
-
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (s && s.name) ySet.add(s.name);
-      else if (g.seasonId) ySet.add(g.seasonId);
-    });
-    return Array.from(ySet).sort((a, b) => b.localeCompare(a));
-  }, [statsGames, statsSeasons, statsVideos, watchLeagueId, watchDivision]);
-
-  const watchLeagues = useMemo(() => {
-    const lSet = new Set<string>();
-    statsSeasons.forEach(s => {
-      const lid = s.leagueId || s.league;
-      if (lid) lSet.add(lid);
-    });
-    return Array.from(lSet).sort();
-  }, [statsSeasons]);
-
-  const watchDivisions = useMemo(() => {
-    if (watchLeagueId === 'all') return [];
-    const dSet = new Set<string>();
-    statsSeasons.forEach(s => {
-      const lid = s.leagueId || s.league;
-      if (lid === watchLeagueId && s.division) {
-        dSet.add(s.division);
-      }
-    });
-    return Array.from(dSet).sort();
-  }, [statsSeasons, watchLeagueId]);
-  const trackingTeams = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return;
-      }
-      tSet.add(g.homeTeamId);
-      tSet.add(g.awayTeamId);
-    });
-    return Array.from(tSet)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, trackerYearId, watchLeagueId, watchDivision]);
-
-  const trackingOpponents = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (watchLeagueId !== 'all') {
-        if (!s) return;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return;
-      }
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return;
-      }
-      if (trackerTeamId !== 'all') {
-        if (g.homeTeamId !== trackerTeamId && g.awayTeamId !== trackerTeamId) return;
-        tSet.add(g.homeTeamId === trackerTeamId ? g.awayTeamId : g.homeTeamId);
-      } else {
-        tSet.add(g.homeTeamId);
-        tSet.add(g.awayTeamId);
-      }
-    });
-    return Array.from(tSet)
-      .filter(tid => tid !== trackerTeamId)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, trackerYearId, trackerTeamId, watchLeagueId, watchDivision]);
-
-  const trackingFilteredGames = useMemo(() => {
-    return statsGames.filter(g => {
-      // Anything short of pristine (both sides 'complete', subs included) belongs here —
-      // that's the only bar the "Completed Games" list holds to.
-      if (isPristineComplete(g)) return false;
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      if (trackerYearId !== 'all') {
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== trackerYearId) return false;
-      }
-      if (watchLeagueId !== 'all') {
-        if (!s) return false;
-        const lid = s.leagueId || s.league;
-        if (lid !== watchLeagueId) return false;
-        if (watchDivision !== 'all' && s.division !== watchDivision) return false;
-      }
-      if (trackerTeamId !== 'all') {
-        if (g.homeTeamId !== trackerTeamId && g.awayTeamId !== trackerTeamId) return false;
-      }
-      if (trackerOpponentId !== 'all') {
-        if (g.homeTeamId !== trackerOpponentId && g.awayTeamId !== trackerOpponentId) return false;
-      }
-      return true;
-    }).map(g => {
-      const hTeam = statsTeams.find(t => t.id === g.homeTeamId);
-      const aTeam = statsTeams.find(t => t.id === g.awayTeamId);
-      const hName = hTeam?.nickname || hTeam?.name || g.homeTeamId;
-      const aName = aTeam?.nickname || aTeam?.name || g.awayTeamId;
-      
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      const tId = g.tournamentId || s?.tournamentId;
-      const tournament = tournaments.find(t => t.id === tId);
-      const tournamentName = tournament ? tournament.name : null;
-      let subTitle = '';
-      if (tournamentName && g.tag) subTitle = `${tournamentName} - ${g.tag}`;
-      else if (tournamentName) subTitle = tournamentName;
-      else if (g.tag) subTitle = g.tag;
-
-      return { ...g, displayName: `${hName} vs ${aName}`, subTitle };
-    }).sort((a, b) => {
-      if (a.date && b.date) {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      }
-      if (a.date) return -1;
-      if (b.date) return 1;
-      const tA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt instanceof Date ? a.createdAt.getTime() : 0);
-      const tB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt instanceof Date ? b.createdAt.getTime() : 0);
-      return tB - tA;
-    });
-  }, [statsGames, statsSeasons, statsTeams, tournaments, trackerYearId, trackerTeamId, trackerOpponentId, watchLeagueId, watchDivision]);
-
-  const verifiedTeams = useMemo(() => {
-    const tSet = new Set<string>();
-    statsGames.forEach(g => {
-      // "Completed Games" is pristine games only (both sides 'complete', subs included);
-      // anything short of that stays in Watch and Contribute (trackingFilteredGames).
-      if (!isPristineComplete(g)) return;
-      if (verifiedYearId !== 'all') {
-        const s = statsSeasons.find(sea => sea.id === g.seasonId);
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== verifiedYearId) return;
-      }
-      tSet.add(g.homeTeamId);
-      tSet.add(g.awayTeamId);
-    });
-    return Array.from(tSet)
-      .map(tid => statsTeams.find(t => t.id === tid))
-      .filter((t): t is Team => !!t)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  }, [statsGames, statsSeasons, statsTeams, verifiedYearId]);
-
-  const verifiedFilteredGames = useMemo(() => {
-    return statsGames.filter(g => {
-      if (!isPristineComplete(g)) return false;
-      if (verifiedYearId !== 'all') {
-        const s = statsSeasons.find(sea => sea.id === g.seasonId);
-        const yearStr = (s && s.name) ? s.name : g.seasonId;
-        if (yearStr !== verifiedYearId) return false;
-      }
-      if (verifiedTeamId !== 'all') {
-        if (g.homeTeamId !== verifiedTeamId && g.awayTeamId !== verifiedTeamId) return false;
-      }
-      return true;
-    }).map(g => {
-      const hTeam = statsTeams.find(t => t.id === g.homeTeamId);
-      const aTeam = statsTeams.find(t => t.id === g.awayTeamId);
-      const hName = hTeam?.nickname || hTeam?.name || g.homeTeamId;
-      const aName = aTeam?.nickname || aTeam?.name || g.awayTeamId;
-      
-      const s = statsSeasons.find(sea => sea.id === g.seasonId);
-      const tId = g.tournamentId || s?.tournamentId;
-      const tournament = tournaments.find(t => t.id === tId);
-      const tournamentName = tournament ? tournament.name : null;
-      let subTitle = '';
-      if (tournamentName && g.tag) subTitle = `${tournamentName} - ${g.tag}`;
-      else if (tournamentName) subTitle = tournamentName;
-      else if (g.tag) subTitle = g.tag;
-
-      return { ...g, displayName: `${hName} vs ${aName}`, subTitle };
-    }).sort((a, b) => {
-      if (a.date && b.date) {
-        return new Date(b.date).getTime() - new Date(a.date).getTime();
-      }
-      if (a.date) return -1;
-      if (b.date) return 1;
-      const tA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt instanceof Date ? a.createdAt.getTime() : 0);
-      const tB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt instanceof Date ? b.createdAt.getTime() : 0);
-      return tB - tA;
-    });
-  }, [statsGames, statsSeasons, statsTeams, tournaments, verifiedYearId, verifiedTeamId]);
-
-  const trackerActiveVideos = useMemo(() => {
-    if (!trackerGameId && trackingFilteredGames.length === 0) return [];
-    const targetId = trackerGameId || trackingFilteredGames[0]?.id;
-    return statsVideos.filter(v => v.gameId === targetId);
-  }, [statsVideos, trackerGameId, trackingFilteredGames]);
+  // How far along each game is, for the Watch page's sections.
+  const gameProgress = useMemo(() => {
+    const m = new Map<string, GameProgress>();
+    for (const e of statsEvents) {
+      const p = m.get(e.gameId) || { events: 0, needPlayer: 0 };
+      p.events++;
+      if (needsPlayer(e)) p.needPlayer++;
+      m.set(e.gameId, p);
+    }
+    return m;
+  }, [statsEvents]);
 
   const activeTrackingEvents = useMemo(() => {
     if (!currentVideo) return [];
@@ -8866,8 +8653,8 @@ export default function App() {
                         const winCond = computeWinCondition(pastEvents, currentGame.homeTeamId, currentGame.awayTeamId);
                         const homeTeamObj = teams.find(t => t.id === currentGame.homeTeamId);
                         const awayTeamObj = teams.find(t => t.id === currentGame.awayTeamId);
-                        const homeName = homeTeamObj?.nickname || homeTeamObj?.name || 'Home';
-                        const awayName = awayTeamObj?.nickname || awayTeamObj?.name || 'Away';
+                        const homeName = teamShortName(homeTeamObj, 'Home');
+                        const awayName = teamShortName(awayTeamObj, 'Away');
                         const homeColor = avoidWhite(homeTeamObj?.colorPrimaryDark || homeTeamObj?.colorPrimary || '#dc2626');
                         const awayColor = avoidWhite(awayTeamObj?.colorPrimaryLight || awayTeamObj?.colorLight || '#2563eb');
                         const currentDodgeballTeamId = getControlTeamAtTime(computeControlPeriods(pastEvents), currentTime);
@@ -8921,7 +8708,7 @@ export default function App() {
                               <p className="text-xs font-mono font-bold text-gray-800 bg-gray-100 px-2 py-0.5 rounded shadow-inner leading-none">{formatTime(gameTime)}</p>
                               {winCond.winner ? (
                                 <p className="text-[8px] font-bold text-yellow-600 uppercase tracking-widest mt-1 truncate">
-                                  Winner: {teams.find(t => t.id === winCond.winner)?.nickname || teams.find(t => t.id === winCond.winner)?.name || winCond.winner}
+                                  Winner: {teamShortName(teams.find(t => t.id === winCond.winner), winCond.winner)}
                                 </p>
                               ) : winCond.targetSet ? (
                                 <div className="flex items-center gap-1 mt-1 text-[8px] font-bold uppercase tracking-widest text-yellow-600">
@@ -9050,7 +8837,7 @@ export default function App() {
                                   voterId={voterId}
                                   canModerate={canModerate}
                                   compact
-                                  playerName={(id) => { if (isTempPlayerId(id)) return tempPlayerName(id); const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                  playerName={livePlayerName}
                                   teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                   onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                   onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -9090,7 +8877,7 @@ export default function App() {
                                         style={{ color: teamColor }}
                                         title={teamObj?.name || (side === 'home' ? 'Home' : 'Away')}
                                       >
-                                        {teamObj?.nickname || teamObj?.name || (side === 'home' ? 'Home' : 'Away')}
+                                        {teamShortName(teamObj, side === 'home' ? 'Home' : 'Away')}
                                       </span>
                                       <div className="ml-auto flex items-center gap-1">
                                         {current !== 'none' && <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" />}
@@ -9216,42 +9003,28 @@ export default function App() {
                                   <p className="font-mono text-[9px] text-gray-400 w-12 text-center">({formatTime(evt.videoTime)})</p>
                                 </div>
                                 <div className="flex flex-col justify-center gap-0.5 ml-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <p className={cn('text-sm capitalize', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                    <p className={cn('text-sm capitalize whitespace-nowrap', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
                                       {label}
                                     </p>
                                     {(() => { const tag = eventTag(evt); return tag ? <TagPill tag={tag} size="xs" /> : null; })()}
+                                    {needsPlayer(evt) && (
+                                      <NeedsPlayerAlert
+                                        onClick={!(canModerate || (canRecordEvents && evt.userId === user?.uid && evt.status !== 'verified')) ? undefined
+                                          : isTempPlayerId(evt.playerId) && tempPlayers.some(t => t.id === evt.playerId) ? () => setTempDialog({ tempId: evt.playerId })
+                                            : () => handleEditRecordedEvent(evt.id)}
+                                      />
+                                    )}
                                     {eventsFilterSet === 'needs_updates' && effectiveRole !== 'user' && (() => {
                                       const why = needsUpdate(evt);
-                                      return why ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
+                                      return why && why !== NEEDS_PLAYER ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
                                     })()}
                                   </div>
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
                                       {evt.playerId ? (() => {
-                                        if (isTempPlayerId(evt.playerId)) {
-                                          const temp = tempPlayers.find(t => t.id === evt.playerId);
-                                          return (
-                                            <button
-                                              disabled={!canRecordEvents || !temp}
-                                              onClick={() => setTempDialog({ tempId: evt.playerId })}
-                                              className="font-bold tracking-tight italic enabled:underline decoration-dashed underline-offset-2"
-                                              style={{ color: evt.teamId === currentGame?.homeTeamId ? feedHomeColor : evt.teamId === currentGame?.awayTeamId ? feedAwayColor : '#374151' }}
-                                              title={canRecordEvents ? 'Set the number, or say who this is' : undefined}
-                                            >
-                                              {tempPlayerName(evt.playerId)}{temp?.number ? ` #${temp.number}` : ''}
-                                            </button>
-                                          );
-                                        }
-                                        const p = allPlayers.find(pl => pl.id === evt.playerId);
-                                        return p ? (
-                                          <span
-                                            className="font-bold tracking-tight"
-                                            style={evt.teamId === currentGame?.homeTeamId ? { color: feedHomeColor } : evt.teamId === currentGame?.awayTeamId ? { color: feedAwayColor } : { color: '#374151' }}
-                                          >
-                                            {p.firstName.charAt(0)}. {p.lastName}
-                                          </span>
-                                        ) : 'Player';
+                                        const color = evt.teamId === currentGame?.homeTeamId ? feedHomeColor : evt.teamId === currentGame?.awayTeamId ? feedAwayColor : '#374151';
+                                        return <span className={cn('font-bold tracking-tight', isTempPlayerId(evt.playerId) && 'italic')} style={{ color }}>{livePlayerName(evt.playerId) || 'Unknown player'}</span>;
                                       })() : (() => {
                                         const t = teams.find(tm => tm.id === evt.teamId);
                                         return t ? (
@@ -9270,7 +9043,7 @@ export default function App() {
                               <div className="flex items-center gap-2">
                                 <button
                                   onClick={() => player?.seekTo(evt.videoTime)}
-                                  className="text-[10px] font-mono bg-gray-100 hover:bg-red-600 px-2 py-1 rounded transition-colors"
+                                  className="text-[10px] font-mono bg-gray-100 hover:bg-red-600 px-2 py-1 rounded whitespace-nowrap transition-colors"
                                 >
                                   Seek {formatTime(evt.videoTime)}
                                 </button>
@@ -9380,7 +9153,7 @@ export default function App() {
                                         suggestion={sugg}
                                         voterId={voterId}
                                         canModerate={canModerate}
-                                        playerName={(id) => { if (isTempPlayerId(id)) return tempPlayerName(id); const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                        playerName={livePlayerName}
                                         teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                         onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                         onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -9531,7 +9304,7 @@ export default function App() {
     const list = pool.filter(keep).sort(byRosterName);
     const toOption = (rp: RosterPlayer & { player: Player }): PlayerPickerOption => {
       const position = activePlayerPositions.get(rp.playerId) || null;
-      return { id: rp.playerId, number: rp.number, temp: isTempPlayerId(rp.playerId), name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
+      return { id: rp.playerId, number: rp.number, temp: isTempPlayerId(rp.playerId), name: playerShortName(rp.player, null, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
     };
     const posOrder: Record<string, number> = { chaser: 1, keeper: 2, beater: 3, seeker: 4 };
     const onPitch = pool.filter(rp => keep(rp) && activePlayerPositions.has(rp.playerId))
@@ -10020,7 +9793,7 @@ export default function App() {
                       const swapCols = sidesSwapped && twoCol ? '[direction:rtl] [&>*]:[direction:ltr]' : '';
                       const sideTeamLabel = (side: 'home' | 'away') => {
                         const t = teams.find(tm => tm.id === (side === 'home' ? currentGame?.homeTeamId : currentGame?.awayTeamId));
-                        return t?.nickname || t?.name || (side === 'home' ? 'Home' : 'Away');
+                        return teamShortName(t, side === 'home' ? 'Home' : 'Away');
                       };
                       const pastEvents = activeTrackingEvents.filter(e => e.videoTime <= currentTime);
                       const liveStats = new Map<string, { g: number, a: number, plus: number, minus: number }>();
@@ -10267,8 +10040,8 @@ export default function App() {
                                           )}
                                         >
                                           <div className="overflow-hidden">
-                                            <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
-                                              {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                            <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
+                                              {playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                               {rp.number?.trim() && <span className={cn("ml-1 font-semibold", selectedPlayerId === rp.playerId ? "text-slate-500" : "text-gray-400")}>{rp.number.trim()}</span>}
                                               {tempEditButton(rp.playerId)}
                                             </span>
@@ -10362,8 +10135,8 @@ export default function App() {
                                     }}
                                     className={cn("flex flex-col px-1.5 py-1 bg-gray-50/50 rounded border border-gray-200 shadow-sm w-full overflow-hidden opacity-60 hover:bg-gray-100/50 transition-colors", isAuthToRecord ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
                                   >
-                                    <span className="text-[10px] font-bold truncate text-gray-500" title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
-                                      {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
+                                    <span className="text-[10px] font-bold truncate text-gray-500" title={playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
+                                      {playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                       {rp.number?.trim() && <span className="ml-1 font-semibold text-gray-400">{rp.number.trim()}</span>}
                                       {tempEditButton(rp.playerId)}
                                     </span>
@@ -10457,7 +10230,7 @@ export default function App() {
   const watchPanelMeta = (k: WatchPanelKey): { label: string; icon: React.ReactNode } => {
     const teamLabel = (id: string | undefined) => {
       const t = teams.find(tm => tm.id === id);
-      return t?.nickname || t?.name || '';
+      return teamShortName(t, '');
     };
     // shrink-0 on every icon here: each one sits as a direct child of a flex row
     // that also holds a truncating label, and without it a tight row shrinks the
@@ -10519,7 +10292,7 @@ export default function App() {
             teamColor={isHome ? avoidWhite(team?.colorPrimaryDark || team?.colorPrimary || '#dc2626') : avoidWhite(team?.colorPrimaryLight || team?.colorLight || '#2563eb')}
             number={temp?.number || ''}
             eventCount={eventCount}
-            roster={[...roster].sort(byRosterName).map(rp => ({ id: rp.playerId, label: `${rp.player.firstName || ''} ${rp.player.lastName || ''}${rp.number?.trim() ? ` #${rp.number.trim()}` : ''}`.trim() }))}
+            roster={[...roster].sort(byRosterName).map(rp => ({ id: rp.playerId, label: playerShortName(rp.player, rp.number, roster) }))}
             onClose={close}
             onSaveNumber={async number => {
               close();
@@ -11001,7 +10774,7 @@ export default function App() {
           />
         ) : view === 'review' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
-            <GameCastView players={statsPlayers} events={statsEvents} teams={statsTeams} games={statsGames} />
+            <GameCastView players={statsPlayers} events={statsEvents} teams={statsTeams} games={statsGames} describeGame={describeGame} />
           </div>
         ) : view === 'stats' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
@@ -11191,6 +10964,7 @@ export default function App() {
         ) : view === 'playerProfile' && activePlayerId ? (
           <PlayerProfileView
             players={statsPlayers} events={dashboardEvents} games={dashboardGames} seasons={statsSeasons} teams={statsTeams} leagues={leagues}
+            describeGame={describeGame}
             activePlayerId={activePlayerId}
             initialSeasonId={statsSelectedYears.length === 1 ? statsSelectedYears[0] : ''}
             onBack={popProfile}
@@ -11211,6 +10985,7 @@ export default function App() {
         ) : view === 'teamProfile' && activeTeamId ? (
           <TeamProfileView
             players={statsPlayers} events={dashboardEvents} games={dashboardGames} seasons={statsSeasons} teams={statsTeams} leagues={leagues}
+            describeGame={describeGame}
             activeTeamId={activeTeamId}
             onBack={popProfile}
             onPlayerSelect={handlePlayerProfileClick}
@@ -11219,6 +10994,7 @@ export default function App() {
         ) : view === 'gameProfile' && activeGameId ? (
           <GameBoxScoreView
             players={statsPlayers} events={statsEvents} games={statsGames} seasons={statsSeasons} teams={statsTeams} videos={videos}
+            describeGame={describeGame}
             activeGameId={activeGameId}
             onBack={popProfile}
             onPlayerSelect={handlePlayerProfileClick}
@@ -11239,216 +11015,17 @@ export default function App() {
             onBack={() => setView('stats')}
           />
         ) : !currentVideo ? (
-          <div className="mx-auto mt-8 px-6 pb-16">
-
-            <div className="flex flex-col xl:flex-row gap-6 w-full items-start">
-
-              {/* Completed Games List */}
-              <div className="xl:w-[450px] xl:min-w-[450px] w-full bg-white border border-amber-200/60 rounded-2xl shadow-sm overflow-hidden p-6 flex flex-col">
-                <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-amber-500" /> Completed Games</h3>
-                <div className="grid grid-cols-1 gap-3 mb-4 shrink-0 bg-amber-50/30 p-3 rounded-xl border border-amber-100">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Season</span>
-                    <select
-                      value={verifiedYearId}
-                      onChange={e => { setVerifiedYearId(e.target.value); setVerifiedTeamId('all'); }}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-500 font-medium"
-                    >
-                      <option value="all">All Seasons</option>
-                      {trackingYears.map(y => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5 block">Team</span>
-                    <select
-                      value={verifiedTeamId}
-                      onChange={e => setVerifiedTeamId(e.target.value)}
-                      className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-amber-500 font-medium"
-                    >
-                      <option value="all">All Teams</option>
-                      {verifiedTeams.map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="space-y-1.5 flex-1 min-h-[200px] max-h-[400px] overflow-y-auto custom-scrollbar pr-1 pb-4">
-                  {verifiedFilteredGames.map(g => {
-                    const acts = statsVideos.filter(v => v.gameId === g.id);
-                    if (acts.length === 0) return null;
-                    return acts.map((vid, idx) => (
-                      <button
-                        key={`verified_${g.id}_${vid.id}_${idx}`}
-                        onClick={() => setCurrentVideo(vid)}
-                        className="w-full py-2 px-3 border rounded-lg flex items-center gap-2.5 transition-all text-left hover:bg-amber-50 bg-amber-50/20 border-amber-200/50 hover:border-amber-300"
-                      >
-                        <div className="w-12 h-8 bg-black rounded overflow-hidden flex-shrink-0 border border-amber-200/50">
-                          <img src={`https://img.youtube.com/vi/${vid.youtubeId}/mqdefault.jpg`} alt="" className="w-full h-full object-cover opacity-90" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-bold text-xs leading-snug text-gray-900">{g.displayName}</p>
-                          {g.subTitle && <p className="text-[9px] font-normal truncate mt-0.5 text-amber-700/60">{g.subTitle}</p>}
-                          <div className="flex items-center gap-2 mt-0.5 text-[10px] font-medium text-amber-600/80">
-                            <span className="flex items-center gap-1">
-                              <ShieldCheck className="w-2.5 h-2.5" /> Complete
-                            </span>
-                            <span className="flex items-center gap-1 opacity-80">
-                              <Clock className="w-2.5 h-2.5" />
-                              {g.date ? new Date(g.date + "T12:00:00").toLocaleDateString() : '-'}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    ));
-                  })}
-                  {verifiedFilteredGames.length === 0 && (
-                    <div className="text-center py-12 border-2 border-dashed border-amber-200 rounded-xl bg-amber-50/30 flex flex-col justify-center items-center">
-                      <ShieldCheck className="w-8 h-8 text-amber-200 mb-2" />
-                      <p className="text-amber-500 font-medium text-sm">No completed games yet.</p>
-                      <p className="text-[10px] text-amber-400 mt-1">Mark games as complete to see them here.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Unified Video List */}
-              <div className="xl:flex-1 w-full bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden p-6 flex flex-col">
-                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-3"><Play className="w-5 h-5 text-gray-400" /> Watch and Contribute</h3>
-
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 shrink-0 bg-gray-50/50 p-4 rounded-xl border border-gray-100">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">League</span>
-                    <select
-                      value={watchLeagueId}
-                      onChange={e => { setWatchLeagueId(e.target.value); setWatchDivision('all'); setTrackerYearId('all'); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Leagues</option>
-                      {watchLeagues.map(l => (
-                        <option key={l} value={l}>{leagues.find(lg => lg.id === l)?.name || l}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Division</span>
-                    <select
-                      value={watchDivision}
-                      onChange={e => { setWatchDivision(e.target.value); setTrackerYearId('all'); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium disabled:opacity-50"
-                      disabled={watchLeagueId === 'all'}
-                    >
-                      <option value="all">All Divisions</option>
-                      {watchDivisions.map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Season</span>
-                    <select
-                      value={trackerYearId}
-                      onChange={e => { setTrackerYearId(e.target.value); setTrackerTeamId('all'); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Seasons</option>
-                      {trackingYears.map(y => (
-                        <option key={y} value={y}>{y}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2 block">Team</span>
-                    <select
-                      value={trackerTeamId}
-                      onChange={e => { setTrackerTeamId(e.target.value); setTrackerOpponentId('all'); setTrackerGameId(''); }}
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-red-500 font-medium"
-                    >
-                      <option value="all">All Teams</option>
-                      {trackingTeams.map(t => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 flex-1 min-h-[300px] max-h-[400px] overflow-y-auto custom-scrollbar pr-2 pb-4">
-                  {trackingFilteredGames.map(g => {
-                    const acts = statsVideos.filter(v => v.gameId === g.id);
-                    if (acts.length === 0) return null;
-
-                    // Pristine games (both sides 'complete') live in the Completed Games list,
-                    // so anything reaching this list is either half-done ("Partial") or fully
-                    // tracked but missing subs on at least one side ("Missing Subs").
-                    const someComplete = isPartiallyComplete(g);
-                    const bothComplete = isFullyComplete(g);
-                    const completeSides = (['home', 'away'] as const)
-                      .filter(side => sideCompletion(g, side) !== 'none')
-                      .map(side => {
-                        const t = statsTeams.find(tm => tm.id === (side === 'home' ? g.homeTeamId : g.awayTeamId));
-                        return t?.nickname || t?.name || side;
-                      });
-                    const statusLabel = bothComplete ? 'Missing Subs' : 'Partial';
-                    const isVerified = someComplete;
-                    return acts.map((vid, idx) => (
-                      <button
-                        key={`${g.id}_${vid.id}_${idx}`}
-                        onClick={() => setCurrentVideo(vid)}
-                        className={cn(
-                          "w-full py-2 px-3 border rounded-lg flex items-center gap-3 transition-all text-left hover:bg-gray-100",
-                          isVerified
-                            ? "bg-amber-50/20 border-amber-200/50 hover:border-amber-300 hover:bg-amber-100/30"
-                            : "bg-white border-transparent hover:border-gray-300"
-                        )}
-                      >
-                        <div className={cn("w-14 h-10 bg-black rounded overflow-hidden flex-shrink-0 border", isVerified ? "border-amber-200/50" : "border-gray-200")}>
-                          <img src={`https://img.youtube.com/vi/${vid.youtubeId}/mqdefault.jpg`} alt="" className="w-full h-full object-cover opacity-90 transition-opacity" referrerPolicy="no-referrer" />
-                        </div>
-                        <div className="flex-1 min-w-0 flex items-center justify-between">
-                          <div className="min-w-0 pr-4">
-                            <p className={cn("font-bold text-sm leading-snug transition-colors", isVerified ? "text-gray-900" : "text-gray-800")}>{g.displayName}</p>
-                            {g.subTitle && <p className={cn("text-[10px] font-normal truncate mt-0.5", isVerified ? "text-amber-700/60" : "text-gray-500")}>{g.subTitle}</p>}
-                            <div className="flex items-center gap-2 mt-0.5">
-                              <p className={cn("text-[11px] flex items-center gap-1 font-medium", isVerified ? "text-amber-600/80" : "text-gray-500")}>
-                                <Clock className="w-3 h-3" />
-                                {g.date ? new Date(g.date + "T12:00:00").toLocaleDateString() : '-'}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            {someComplete && (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
-                                  bothComplete ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
-                                )}
-                                title={bothComplete ? 'Both teams complete, subs missing on at least one side' : `Complete: ${completeSides.join(', ')}`}
-                              >
-                                <ShieldCheck className="w-3 h-3" />
-                                {statusLabel}
-                              </span>
-                            )}
-                            <ChevronRight className={cn("w-4 h-4", isVerified ? "text-amber-300" : "text-gray-300")} />
-                          </div>
-                        </div>
-                      </button>
-                    ));
-                  })}
-
-                  {trackingFilteredGames.length === 0 && (
-                    <div className="text-center py-20 border-2 border-dashed border-gray-200 rounded-xl bg-gray-50 flex flex-col justify-center items-center">
-                      <Database className="w-10 h-10 text-gray-300 mb-3" />
-                      <p className="text-gray-500 font-medium">No videos match your selected filters.</p>
-                      <button onClick={() => { setWatchLeagueId('all'); setTrackerYearId('all'); setTrackerTeamId('all'); }} className="mt-3 text-sm text-red-600 font-bold hover:underline">Clear Filters</button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
+          <WatchGames
+            games={statsGames}
+            videos={statsVideos}
+            teams={statsTeams}
+            describeGame={describeGame}
+            progress={gameProgress}
+            progressLoaded={eventsLoaded || !!demoData}
+            filters={watchFilters}
+            onFiltersChange={setWatchFilters}
+            onOpen={v => setCurrentVideo(v)}
+          />
         ) : (
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 overflow-y-auto lg:overflow-y-hidden lg:overflow-x-auto">
 

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, X, Plus, ChevronDown } from 'lucide-react';
+import { gameTags, leagueDivisionName, leagueShortName, type GameParts } from '../lib/names';
 
 export interface StatsFiltersProps {
   // All multi-select chip filters
@@ -152,17 +153,17 @@ export default function StatsFilters({
   leagues.forEach(l => {
     if (l.divisions && l.divisions.length > 0) {
       l.divisions.forEach(d => {
-        leagueOptions.push({ value: `${l.id}|${d}`, label: `${l.name} (${d})` });
+        leagueOptions.push({ value: `${l.id}|${d}`, label: leagueDivisionName(l.name, d) });
       });
     } else {
-      leagueOptions.push({ value: `${l.id}|`, label: l.name });
+      leagueOptions.push({ value: `${l.id}|`, label: leagueDivisionName(l.name) });
     }
   });
 
   const teamOptions = teams.map(t => ({ value: t.id, label: t.name }));
   const yearOptions = availableYears.map(y => ({ value: y, label: y }));
   
-  // Tournament label: "<division>? <name> <year>"
+  // Written like a game's name, minus what the other chips already say.
   const tournamentOptions = tournaments
     .filter(t => {
       if (leagueDivisions.length > 0) {
@@ -174,17 +175,26 @@ export default function StatsFilters({
       return true;
     })
     .map(t => {
-      const parts: string[] = [];
-      if (t.division) parts.push(t.division);
-      parts.push(t.name);
-      if (t.year) parts.push(t.year);
-      return { value: t.id, label: parts.join(' ') };
-    });
+      const name = leagues.find(l => l.id === t.leagueId)?.name;
+      const parts = { year: t.year || undefined, league: name && leagueShortName(name), division: t.division || undefined, tournament: t.name };
+      const omit: (keyof GameParts)[] = [...(years.length === 1 ? ['year' as const] : []), ...(leagueDivisions.length === 1 ? ['league' as const, 'division' as const] : [])];
+      return { value: t.id, label: [...gameTags(parts, omit).map(x => `[${x}]`), t.name].join(' '), year: t.year || '' };
+    })
+    .sort((a, b) => b.year.localeCompare(a.year) || a.label.localeCompare(b.label));
 
   return (
     <div className="flex flex-col gap-2">
       {/* Main filter row */}
       <div className="flex items-center gap-2 flex-wrap">
+        {/* Year — multi-select chips */}
+        <ChipFilter
+          label="Season"
+          selectedValues={years}
+          options={yearOptions}
+          onChange={vals => onYearChange?.(vals)}
+          chipColor="bg-amber-50 text-amber-700 border-amber-200"
+        />
+
         {/* League — multi-select chips */}
         <ChipFilter
           label="League"
@@ -194,19 +204,10 @@ export default function StatsFilters({
           chipColor="bg-rose-50 text-rose-700 border-rose-200"
         />
 
-        {/* Year — multi-select chips */}
-        <ChipFilter
-          label="Year"
-          selectedValues={years}
-          options={yearOptions}
-          onChange={vals => onYearChange?.(vals)}
-          chipColor="bg-amber-50 text-amber-700 border-amber-200"
-        />
-
         {/* Tournament — multi-select chips */}
         {tournamentOptions.length > 0 && (
           <ChipFilter
-            label="Event"
+            label="Tournament"
             selectedValues={tournamentIds}
             options={tournamentOptions}
             onChange={vals => onTournamentChange?.(vals)}

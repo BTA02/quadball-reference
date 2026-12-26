@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { gameFullName, matchupName, type GameParts } from '../lib/names';
 import { discoverGameTeams, buildPlayerTeamMap } from '../lib/statsComputations';
 import {
   Trophy, User, Target, Play, Pause, AlertCircle, LogOut, LogIn, CheckCircle2, Flag, Zap, ChevronUp, ChevronDown
@@ -47,7 +48,7 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function GameCastView({ players, events, teams, games, overrideGameId }: { players: Player[], events: GameEvent[], teams: Team[], games: Game[], overrideGameId?: string }) {
+export default function GameCastView({ players, events, teams, games, describeGame, overrideGameId }: { players: Player[], events: GameEvent[], teams: Team[], games: Game[], describeGame: (g: any) => GameParts, overrideGameId?: string }) {
   const [selectedGameId, setSelectedGameId] = useState<string>(overrideGameId || (games.length > 0 ? games[0].id : ''));
   const [selectedYear, setSelectedYear] = useState<string>('all');
   const [expandedPossessions, setExpandedPossessions] = useState<Set<string>>(new Set());
@@ -135,37 +136,28 @@ export default function GameCastView({ players, events, teams, games, overrideGa
   };
 
   const gamesWithNames = useMemo(() => {
-    const counts = new Map<string, number>();
-    return games.map(g => {
-      const homeName = getTeamName(g.homeTeamId);
-      const awayName = getTeamName(g.awayTeamId);
-      // Sort names alphabetically so "A vs B" gets the same counter as "B vs A" if desired?
-      // Actually standard matchKey is fine.
-      const matchKey = [g.homeTeamId, g.awayTeamId].sort().join('_vs_');
-      const count = (counts.get(matchKey) || 0) + 1;
-      counts.set(matchKey, count);
-      return {
-        ...g,
-        displayName: `${homeName} vs ${awayName} #${count}`
-      };
-    });
-  }, [games, teamMap]);
+    return games.map(g => ({
+      ...g,
+      displayName: [matchupName(teamMap.get(g.homeTeamId), teamMap.get(g.awayTeamId)), gameFullName(describeGame(g))].filter(Boolean).join(', '),
+    }));
+  }, [games, teamMap, describeGame]);
 
   const years = useMemo(() => {
     const y = new Set<string>();
     games.forEach(g => {
-      if (g.seasonId && g.seasonId !== 'unknown_season') y.add(g.seasonId);
+      const year = describeGame(g).year;
+      if (year) y.add(year);
     });
     return Array.from(y).sort((a,b) => b.localeCompare(a));
-  }, [games]);
+  }, [games, describeGame]);
 
   const filteredGames = useMemo(() => {
     let filtered = gamesWithNames;
     if (selectedYear !== 'all') {
-      filtered = filtered.filter(g => g.seasonId === selectedYear);
+      filtered = filtered.filter(g => describeGame(g).year === selectedYear);
     }
     return filtered;
-  }, [gamesWithNames, selectedYear]);
+  }, [gamesWithNames, selectedYear, describeGame]);
 
   // Handle selected game ID resets when filtering
   React.useEffect(() => {
@@ -242,13 +234,13 @@ export default function GameCastView({ players, events, teams, games, overrideGa
         <div className="bg-white border rounded-xl shadow-sm overflow-hidden">
           <div className="p-4 border-b bg-gray-50 flex flex-col sm:flex-row items-start sm:items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-gray-700">Year:</span>
+              <span className="text-sm font-medium text-gray-700">Season:</span>
               <select
                 value={selectedYear}
                 onChange={e => setSelectedYear(e.target.value)}
                 className="block w-32 rounded-md border-gray-300 shadow-sm focus:border-red-500 focus:ring-red-500 sm:text-sm"
               >
-                <option value="all">All Years</option>
+                <option value="all">All seasons</option>
                 {years.map(y => (
                   <option key={y} value={y}>{y}</option>
                 ))}
