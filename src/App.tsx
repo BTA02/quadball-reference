@@ -6380,13 +6380,13 @@ export default function App() {
   const homeRosterPlayers = useMemo(() => withTemps(homeRealRoster, currentGame?.homeTeamId), [homeRealRoster, tempPlayers, currentGame]);
   const awayRosterPlayers = useMemo(() => withTemps(awayRealRoster, currentGame?.awayTeamId), [awayRealRoster, tempPlayers, currentGame]);
 
-  /** "A. Axtell 2", or "Temp A 17", for anyone in the open game. */
+  /** How the Events panel names a player: "A. Axtell", no number. Temps keep theirs ("Temp A 17"), as it tells them apart. */
   const livePlayerName = (id: string): string | undefined => {
     const pool = [homeRosterPlayers, awayRosterPlayers].find(r => r.some(rp => rp.playerId === id));
     const rp = pool?.find(x => x.playerId === id);
     if (isTempPlayerId(id)) return [tempPlayerName(id), rp?.number].filter(Boolean).join(' ');
     const p = allPlayers.find(pl => pl.id === id);
-    return p && playerShortName(p, rp?.number, pool);
+    return p && playerShortName(p, null, pool);
   };
 
   // --- Guided tutorials -----------------------------------------------------
