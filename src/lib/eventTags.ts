@@ -14,6 +14,8 @@
 //   shot (no tag)    -> shot, untagged (null): shown with no pill, counted only in the M total
 // Read events through these helpers rather than looking at `type` / `specificEventType` raw.
 
+import { isTempPlayerId } from './tempPlayers';
+
 export type GoalTag = 'shot' | 'dunk';
 export type ShotTag = 'shot' | 'drive';
 export type EventTag = GoalTag | ShotTag;
@@ -155,6 +157,7 @@ export function needsUpdate(e: TaggableLike & { playerId?: string | null; positi
     return null;
   }
   if (raw === 'sub_in' && !e.playerId) return 'No player on this sub in';
+  if (raw === 'sub_in' && isTempPlayerId(e.playerId)) return 'Temp player';
   if (raw === 'sub_in' && !e.position) return 'Sub in with no position';
   return null;
 }

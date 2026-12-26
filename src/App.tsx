@@ -145,6 +145,8 @@ import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
+import { TempPlayerDialog } from './components/TempPlayerDialog';
+import { isTempPlayerId, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
 import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
@@ -319,6 +321,8 @@ export interface DraftEvent {
   // Editing a goal or sub out: its linked event (the goal's assist, the sub out's sub in), which
   // the edit updates too.
   editingLinkedId?: string | null;
+  // Editing a temp player into a real one moves all of the temp's events; true limits it to this one.
+  keepTemp?: boolean;
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -5424,6 +5428,12 @@ function StatsView({ players, events, teams, games }: { players: Player[]; event
 }
 
 
+/** Roster order: by last name, temp players last. */
+const byRosterName = (a: { playerId: string; player?: Player }, b: { playerId: string; player?: Player }) =>
+  Number(isTempPlayerId(a.playerId)) - Number(isTempPlayerId(b.playerId))
+  || (a.player?.lastName || '').localeCompare(b.player?.lastName || '')
+  || (a.player?.firstName || '').localeCompare(b.player?.firstName || '');
+
 const getPlayerShortName = (p: Player | undefined | null, rosterPool: { player?: Player }[]) => {
   if (!p) return 'Unknown';
   if (!p.firstName) return p.lastName || 'Unknown';
@@ -5661,8 +5671,8 @@ export default function App() {
   const [seasons, setSeasons] = useState<Season[]>([]);
 
   // Roster Data for current video
-  const [homeRosterPlayers, setHomeRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
-  const [awayRosterPlayers, setAwayRosterPlayers] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
+  const [homeRealRoster, setHomeRealRoster] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
+  const [awayRealRoster, setAwayRealRoster] = useState<(RosterPlayer & { player: Player; teamId?: string })[]>([]);
   const [manualActivePlayerIds, setManualActivePlayerIds] = useState<Set<string>>(new Set());
 
   const [player, setPlayer] = useState<any>(null);
@@ -5688,6 +5698,9 @@ export default function App() {
   const [activePlayerId, setActivePlayerId] = useState<string | null>(initialRoute.playerId);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(initialRoute.teamId);
   const [activeGameId, setActiveGameId] = useState<string | null>(initialRoute.gameId);
+  const [tempPlayers, setTempPlayers] = useState<TempPlayer[]>([]);
+  // The temp player popup: adding one (then handing its id to whoever asked), or editing one.
+  const [tempDialog, setTempDialog] = useState<{ teamId: string; onAdded?: (id: string) => void } | { tempId: string } | null>(null);
   const [playerJerseyNumbers, setPlayerJerseyNumbers] = useState<string[]>([]);
 
   // Load jersey numbers for the active player from all roster entries
@@ -5962,16 +5975,23 @@ export default function App() {
   const [verifiedTeamId, setVerifiedTeamId] = useState<string>('all');
 
   // Resolve which data to use for stats: demo data takes priority
-  const statsPlayers = demoData ? demoData.players : allPlayers;
 
   // Opted-out players are dropped from the public leaderboards, profiles and search — never
   // from the stats themselves, which stay computed exactly as before. Nobody is hidden from
   // an admin, and "View As" downgrades apply the filter, so the effect is checkable in place.
-  const hiddenStatsPlayerIds = useMemo(
-    () => (isAdmin ? new Set<string>() : new Set(hiddenPlayerIds)),
-    [isAdmin, hiddenPlayerIds]
-  );
+  //
+  // Temp players work the same way, for everyone including admins: counted in every stat, no
+  // row of their own.
   const statsEventsRaw = demoData ? demoData.events : allEvents;
+  const statsTempPlayers = useMemo(() => tempPlayersInEvents(statsEventsRaw) as Player[], [statsEventsRaw]);
+  const statsPlayers = useMemo(
+    () => [...(demoData ? demoData.players : allPlayers), ...statsTempPlayers],
+    [demoData, allPlayers, statsTempPlayers]
+  );
+  const hiddenStatsPlayerIds = useMemo(
+    () => new Set([...(isAdmin ? [] : hiddenPlayerIds), ...statsTempPlayers.map(p => p.id)]),
+    [isAdmin, hiddenPlayerIds, statsTempPlayers]
+  );
   const statsGamesRaw = useMemo(() => {
     const rawGames = demoData ? demoData.games : games;
     return rawGames.map(g => {
@@ -6217,11 +6237,12 @@ export default function App() {
         .filter(e => e.videoId === currentVideo.id)
         .sort((a, b) => a.videoTime - b.videoTime);
       setEvents(newEvents);
+      setTempPlayers((docSnap.data()?.tempPlayers || []) as TempPlayer[]);
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, `gameEvents/${currentVideo.gameId}`);
     });
 
-    return () => unsubscribe();
+    return () => { unsubscribe(); setTempPlayers([]); setTempDialog(null); };
   }, [currentVideo]);
 
   // Suggestions Listener — scoped to the current game, since a suggestion is a proposal
@@ -6366,6 +6387,18 @@ export default function App() {
       createdAt: new Date(),
     } as any;
   }, [currentVideo, games]);
+
+  // Temp players sit at the end of their team's roster, so every picker, the Players panel and
+  // the live stats treat them like anyone else.
+  const withTemps = (roster: typeof homeRealRoster, teamId?: string): typeof homeRealRoster => [
+    ...roster,
+    ...tempPlayers.filter(t => t.teamId === teamId).sort((a, b) => a.label.localeCompare(b.label)).map(t => ({
+      id: t.id, rosterId: '', playerId: t.id, number: t.number, createdAt: null, teamId: t.teamId,
+      player: { id: t.id, firstName: '', lastName: tempPlayerName(t.id), createdAt: null } as Player,
+    })),
+  ];
+  const homeRosterPlayers = useMemo(() => withTemps(homeRealRoster, currentGame?.homeTeamId), [homeRealRoster, tempPlayers, currentGame]);
+  const awayRosterPlayers = useMemo(() => withTemps(awayRealRoster, currentGame?.awayTeamId), [awayRealRoster, tempPlayers, currentGame]);
 
   // --- Guided tutorials -----------------------------------------------------
   // Steps and copy live in src/lib/tutorial/trackerSteps.tsx and createSteps.tsx.
@@ -6525,8 +6558,8 @@ export default function App() {
     let unsubAway: any;
 
     const setup = async () => {
-      unsubHome = await fetchRoster(currentGame.homeTeamId, currentGame.seasonId, setHomeRosterPlayers);
-      unsubAway = await fetchRoster(currentGame.awayTeamId, currentGame.seasonId, setAwayRosterPlayers);
+      unsubHome = await fetchRoster(currentGame.homeTeamId, currentGame.seasonId, setHomeRealRoster);
+      unsubAway = await fetchRoster(currentGame.awayTeamId, currentGame.seasonId, setAwayRealRoster);
     };
 
     setup();
@@ -6898,6 +6931,133 @@ export default function App() {
       tx.update(ref, { events: change((snap.data().events || []) as GameEvent[]) });
     });
 
+  // --- Temp players (lib/tempPlayers.ts) ---
+  const handleAddTempPlayer = async (teamId: string, number: string): Promise<string | null> => {
+    if (!currentVideo || !user) return null;
+    const temp = newTempPlayer(tempPlayers, teamId, number);
+    try {
+      // The empty union makes sure a brand new doc has an events array: the rules compare
+      // against it on the next write.
+      await setDoc(doc(db, 'gameEvents', currentVideo.gameId), { events: arrayUnion(), tempPlayers: arrayUnion(temp) }, { merge: true });
+      return temp.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'tempPlayers');
+      return null;
+    }
+  };
+
+  const handleUpdateTempNumber = async (tempId: string, number: string) => {
+    if (!currentVideo) return;
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'gameEvents', currentVideo.gameId);
+        const temps = ((await tx.get(ref)).data()?.tempPlayers || []) as TempPlayer[];
+        tx.update(ref, { tempPlayers: temps.map(t => (t.id === tempId ? { ...t, number } : t)) });
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'tempPlayers');
+    }
+  };
+
+  /** Drops a temp nobody recorded anything for. */
+  const handleRemoveTempPlayer = async (tempId: string) => {
+    if (!currentVideo) return;
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'gameEvents', currentVideo.gameId);
+        const data = (await tx.get(ref)).data();
+        if (((data?.events || []) as GameEvent[]).some(e => refersTo(e, tempId))) throw new Error(`${tempPlayerName(tempId)} has recorded events.`);
+        tx.update(ref, { tempPlayers: ((data?.tempPlayers || []) as TempPlayer[]).filter(t => t.id !== tempId) });
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'tempPlayers');
+    }
+  };
+
+  /**
+   * Points the listed events (every one of `from`'s when null) at another player, and reports
+   * which ones moved. The rules let an author change only their own events, one per write, so
+   * without moderator rights this goes event by event and leaves other people's alone.
+   */
+  const moveEvents = async (gameId: string, from: string, to: string, ids: Set<string> | null) => {
+    const ref = doc(db, 'gameEvents', gameId);
+    const mine = (e: GameEvent) => canModerate || (e.userId === user?.uid && e.status !== 'verified');
+    const moved: string[] = [];
+    let left = 0;
+    for (;;) {
+      const batch = await runTransaction(db, async tx => {
+        const evs = ((await tx.get(ref)).data()?.events || []) as GameEvent[];
+        const hits = evs.filter(e => refersTo(e, from) && (!ids || ids.has(e.id)));
+        const movable = hits.filter(mine);
+        const now = new Set((canModerate ? movable : movable.slice(0, 1)).map(e => e.id));
+        if (now.size) tx.update(ref, { events: evs.map(e => (now.has(e.id) ? reassignPlayer(e, from, to) : e)) });
+        return { ids: [...now], left: hits.length - now.size, more: movable.length > now.size };
+      });
+      moved.push(...batch.ids);
+      left = batch.left;
+      if (!batch.more) return { moved, left };
+    }
+  };
+
+  /**
+   * Names a temp player: all of their events in the game go to the real player and the temp is
+   * gone. `alreadyMoved` are events an edit has just moved, so Undo covers those too.
+   */
+  const handleResolveTempPlayer = async (tempId: string, realId: string, alreadyMoved: string[] = []) => {
+    if (!currentVideo || !user) return;
+    const { gameId } = currentVideo;
+    const ref = doc(db, 'gameEvents', gameId);
+    const temp = tempPlayers.find(t => t.id === tempId);
+    const name = tempPlayerName(tempId);
+    const real = allPlayers.find(p => p.id === realId);
+    const realName = real ? `${real.firstName} ${real.lastName}` : 'the player';
+    try {
+      const { moved, left } = await moveEvents(gameId, tempId, realId, null);
+      const all = new Set([...alreadyMoved, ...moved]);
+      // Pending drafts still pointing at the temp follow along.
+      setDraftEvents(prev => prev.map(d => ({
+        ...reassignPlayer(d, tempId, realId),
+        assistedByPlayerId: d.assistedByPlayerId === tempId ? realId : d.assistedByPlayerId,
+        swapPlayerId: d.swapPlayerId === tempId ? realId : d.swapPlayerId,
+      })));
+      if (left) {
+        toast.warning(`${left} of ${name}'s events were recorded by someone else, so ${name} stays until a moderator moves them.`);
+        return;
+      }
+      await runTransaction(db, async tx => {
+        const temps = ((await tx.get(ref)).data()?.tempPlayers || []) as TempPlayer[];
+        tx.update(ref, { tempPlayers: temps.filter(t => t.id !== tempId) });
+      });
+      toast.success(`${name} is now ${realName} (${all.size} event${all.size === 1 ? '' : 's'})`, {
+        duration: 6000,
+        action: temp && {
+          label: 'Undo',
+          onClick: async () => {
+            try {
+              await setDoc(ref, { tempPlayers: arrayUnion(temp) }, { merge: true });
+              await moveEvents(gameId, realId, tempId, all);
+            } catch (error) {
+              handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
+            }
+          },
+        },
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
+    }
+  };
+
+  /** The temp player an edit is replacing with a real one, if it is doing that. */
+  const tempSwapInDraft = (draft: DraftEvent): { tempId: string; realId: string } | null => {
+    if (!draft.editingEventId) return null;
+    const linkedPick = draft.type === 'goal' ? draft.assistedByPlayerId : draft.type === 'sub_out' ? draft.subPlayerId : null;
+    for (const [id, pick] of [[draft.editingEventId, draft.playerId], [draft.editingLinkedId, linkedPick]]) {
+      const was = id ? events.find(e => e.id === id)?.playerId : null;
+      if (isTempPlayerId(was) && pick && !isTempPlayerId(pick)) return { tempId: was, realId: pick };
+    }
+    return null;
+  };
+
   const handleDeleteRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
     const exactDbEvent = events.find(e => e.id === eventId);
@@ -7054,6 +7214,10 @@ export default function App() {
   const handleSaveEdit = async (draft: DraftEvent) => {
     if (!currentVideo || !draft.type || !draft.editingEventId) return;
     const { gameId } = currentVideo;
+    const tempSwap = draft.keepTemp ? null : tempSwapInDraft(draft);
+    const editedTempIds = tempSwap
+      ? events.filter(e => (e.id === draft.editingEventId || e.id === draft.editingLinkedId) && refersTo(e, tempSwap.tempId)).map(e => e.id)
+      : [];
     try {
       // The linked event the draft loaded (a goal's assist, a sub out's sub in) changes in the
       // same write: it follows the edited event's time and team and takes the newly picked
@@ -7095,7 +7259,7 @@ export default function App() {
           });
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
-      toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
+      if (!tempSwap) toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
       // Extras picked during the edit are new events in their own right. An event whose linked
       // assist / sub in was updated above gets nothing new; one that had none gets it here.
       if (draft.type === 'goal' && draft.assistedByPlayerId && !linkedFound) {
@@ -7105,6 +7269,7 @@ export default function App() {
         const position = (draft.playerId && activePlayerPositions.get(draft.playerId)) || 'chaser';
         await handleAddEvent('sub_in', draft.subPlayerId, undefined, draft.editingEventId, draft.teamId || null, position, draft.videoTime, draft.gameTime);
       }
+      if (tempSwap) await handleResolveTempPlayer(tempSwap.tempId, tempSwap.realId, editedTempIds);
     } catch (error) {
       // The draft is still in the queue, so nothing is lost.
       handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${gameId}`);
@@ -8885,7 +9050,7 @@ export default function App() {
                                   voterId={voterId}
                                   canModerate={canModerate}
                                   compact
-                                  playerName={(id) => { const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                  playerName={(id) => { if (isTempPlayerId(id)) return tempPlayerName(id); const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
                                   teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                   onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                   onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -9064,6 +9229,20 @@ export default function App() {
                                   {(evt.playerId || evt.teamId) && (
                                     <div className="text-xs">
                                       {evt.playerId ? (() => {
+                                        if (isTempPlayerId(evt.playerId)) {
+                                          const temp = tempPlayers.find(t => t.id === evt.playerId);
+                                          return (
+                                            <button
+                                              disabled={!canRecordEvents || !temp}
+                                              onClick={() => setTempDialog({ tempId: evt.playerId })}
+                                              className="font-bold tracking-tight italic enabled:underline decoration-dashed underline-offset-2"
+                                              style={{ color: evt.teamId === currentGame?.homeTeamId ? feedHomeColor : evt.teamId === currentGame?.awayTeamId ? feedAwayColor : '#374151' }}
+                                              title={canRecordEvents ? 'Set the number, or say who this is' : undefined}
+                                            >
+                                              {tempPlayerName(evt.playerId)}{temp?.number ? ` #${temp.number}` : ''}
+                                            </button>
+                                          );
+                                        }
                                         const p = allPlayers.find(pl => pl.id === evt.playerId);
                                         return p ? (
                                           <span
@@ -9201,7 +9380,7 @@ export default function App() {
                                         suggestion={sugg}
                                         voterId={voterId}
                                         canModerate={canModerate}
-                                        playerName={(id) => { const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
+                                        playerName={(id) => { if (isTempPlayerId(id)) return tempPlayerName(id); const p = allPlayers.find(pl => pl.id === id); return p ? `${p.firstName.charAt(0)}. ${p.lastName}` : undefined; }}
                                         teamName={(id) => teams.find(tm => tm.id === id)?.name}
                                         onVote={(isUp) => currentVideo && handleVoteOnSuggestion(currentVideo.gameId, sugg, isUp)}
                                         onAccept={() => currentVideo && handleAcceptSuggestion(currentVideo.gameId, sugg)}
@@ -9349,11 +9528,10 @@ export default function App() {
     keep: (rp: RosterPlayer & { player: Player }) => boolean,
     showPos: boolean,
   ): PlayerPickerOption[][] => {
-    const list = pool.filter(keep).sort((a, b) =>
-      (a.player?.lastName || '').localeCompare(b.player?.lastName || '') || (a.player?.firstName || '').localeCompare(b.player?.firstName || ''));
+    const list = pool.filter(keep).sort(byRosterName);
     const toOption = (rp: RosterPlayer & { player: Player }): PlayerPickerOption => {
       const position = activePlayerPositions.get(rp.playerId) || null;
-      return { id: rp.playerId, number: rp.number, name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
+      return { id: rp.playerId, number: rp.number, temp: isTempPlayerId(rp.playerId), name: getPlayerShortName(rp.player, pool), pos: showPos && position ? position.charAt(0).toUpperCase() : null, position };
     };
     const posOrder: Record<string, number> = { chaser: 1, keeper: 2, beater: 3, seeker: 4 };
     const onPitch = pool.filter(rp => keep(rp) && activePlayerPositions.has(rp.playerId))
@@ -9603,6 +9781,17 @@ export default function App() {
                                       </button>
                                     );
                                   };
+                                  const pickPlayer = (newPlr: string | null) => {
+                                    setDraftEvents(prev => prev.map(d => {
+                                      if (d.id !== draft.id) return d;
+                                      const updatedDraft = { ...d, playerId: newPlr };
+                                      // Position is whatever it was already set to (defaulting to chaser the
+                                      // first time), never guessed from the newly-picked player's history —
+                                      // changing who's subbing in shouldn't silently change the position too.
+                                      if (newPlr && d.type === 'sub_in' && !updatedDraft.position) updatedDraft.position = 'chaser';
+                                      return updatedDraft;
+                                    }));
+                                  };
                                   return (
                                     <div className="flex flex-col gap-2 w-full">
                                     <div className="flex items-center gap-2">
@@ -9629,17 +9818,8 @@ export default function App() {
                                           if (draft.type === 'sub_out') return activePlayerPositions.has(rp.playerId);
                                           return true;
                                         }, draft.type !== 'sub_in')}
-                                        onChange={(newPlr) => {
-                                          setDraftEvents(prev => prev.map(d => {
-                                            if (d.id !== draft.id) return d;
-                                            const updatedDraft = { ...d, playerId: newPlr };
-                                            // Position is whatever it was already set to (defaulting to chaser the
-                                            // first time), never guessed from the newly-picked player's history —
-                                            // changing who's subbing in shouldn't silently change the position too.
-                                            if (newPlr && d.type === 'sub_in' && !updatedDraft.position) updatedDraft.position = 'chaser';
-                                            return updatedDraft;
-                                          }));
-                                        }}
+                                        onAddTemp={draft.type === 'sub_out' ? undefined : () => setTempDialog({ teamId: draft.teamId!, onAdded: pickPlayer })}
+                                        onChange={pickPlayer}
                                       />
                                     </div>}
                                     </div>
@@ -9671,6 +9851,7 @@ export default function App() {
                                         emptyLabel="Nobody"
                                         disabled={!draft.teamId}
                                         groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId && (rp.playerId === draft.subPlayerId || !activePlayerPositions.has(rp.playerId)), false) : []}
+                                        onAddTemp={() => setTempDialog({ teamId: draft.teamId!, onAdded: id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id } : d)) })}
                                         onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, subPlayerId: id || '' } : d))}
                                       />
                                       </div>
@@ -9749,11 +9930,29 @@ export default function App() {
                                         emptyLabel="No assist"
                                         disabled={!draft.teamId}
                                         groups={draft.teamId ? pickerGroups(draft.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers, rp => rp.playerId !== draft.playerId, true) : []}
+                                        onAddTemp={() => setTempDialog({ teamId: draft.teamId!, onAdded: id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d)) })}
                                         onChange={id => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, assistedByPlayerId: id } : d))}
                                       />
                                       </div>
                                     )}
 
+                                {/* Swapping a temp for a real player moves the rest of the temp's events too. */}
+                                {(() => {
+                                  const swap = tempSwapInDraft(draft);
+                                  const count = swap ? events.filter(e => refersTo(e, swap.tempId)).length : 0;
+                                  if (!swap || count < 2) return null;
+                                  return (
+                                    <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={!draft.keepTemp}
+                                        onChange={e => setDraftEvents(prev => prev.map(d => d.id === draft.id ? { ...d, keepTemp: !e.target.checked } : d))}
+                                        className="w-4 h-4 accent-emerald-600 shrink-0"
+                                      />
+                                      Move all {count} {tempPlayerName(swap.tempId)} events to this player
+                                    </label>
+                                  );
+                                })()}
                               </div>
 
                               <div className="flex gap-2 w-full mt-1">
@@ -9964,6 +10163,20 @@ export default function App() {
                       }
 
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
+                      const tempEditButton = (playerId: string) => isAuthToRecord && isTempPlayerId(playerId) && (
+                        <button
+                          onClick={e => { e.stopPropagation(); setTempDialog({ tempId: playerId }); }}
+                          className="ml-1 align-middle text-gray-400 hover:text-blue-500"
+                          title="Set the number, or say who this is"
+                          aria-label={`Edit ${tempPlayerName(playerId)}`}
+                        ><Edit2 className="w-3 h-3" /></button>
+                      );
+                      const addTempButton = (teamId?: string) => teamId ? (
+                        <button
+                          onClick={() => setTempDialog({ teamId })}
+                          className="py-1 text-[10px] font-semibold text-gray-400 hover:text-gray-700 rounded border border-dashed border-gray-200 hover:border-gray-400"
+                        >+ Temp player</button>
+                      ) : <div />;
                       return (
                         <div className="flex flex-col gap-4 w-full max-w-full">
                           <div className={cn("grid gap-2 border-b border-gray-200 pb-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
@@ -9981,13 +10194,13 @@ export default function App() {
 
                           <div className="flex flex-col gap-3">
                             {['chaser', 'keeper', 'beater', 'seeker'].map(pos => {
-                              const homePlrs = homeRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              const awayPlrs = awayRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              const homePlrs = homeRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort(byRosterName);
+                              const awayPlrs = awayRosterPlayers.filter(rp => activePlayerPositions.has(rp.playerId) && activePlayerPositions.get(rp.playerId) === pos).sort(byRosterName);
 
                               if ((!showHome || homePlrs.length === 0) && (!showAway || awayPlrs.length === 0)) return null;
 
-                              homePlrs.sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              awayPlrs.sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              homePlrs.sort(byRosterName);
+                              awayPlrs.sort(byRosterName);
 
                               const maxRows = Math.max(showHome ? homePlrs.length : 0, showAway ? awayPlrs.length : 0);
 
@@ -10057,6 +10270,7 @@ export default function App() {
                                             <span className={cn("text-[11px] font-bold truncate block leading-tight", selectedPlayerId === rp.playerId ? "text-slate-200" : "text-gray-800")} title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                               {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                               {rp.number?.trim() && <span className={cn("ml-1 font-semibold", selectedPlayerId === rp.playerId ? "text-slate-500" : "text-gray-400")}>{rp.number.trim()}</span>}
+                                              {tempEditButton(rp.playerId)}
                                             </span>
                                           </div>
                                           <div className={cn("flex items-center gap-1 mt-0.5 text-[9px] font-mono justify-between overflow-hidden", selectedPlayerId === rp.playerId ? "text-slate-400" : "text-gray-500")}>
@@ -10127,8 +10341,8 @@ export default function App() {
                             })}
                             {/* Bench Section */}
                             {(() => {
-                              const homeBench = homeRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
-                              const awayBench = awayRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort((a, b) => (a.player?.lastName || '').localeCompare(b.player?.lastName || ''));
+                              const homeBench = homeRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort(byRosterName);
+                              const awayBench = awayRosterPlayers.filter(rp => !activePlayerPositions.has(rp.playerId)).sort(byRosterName);
 
                               if ((!showHome || homeBench.length === 0) && (!showAway || awayBench.length === 0)) return null;
 
@@ -10151,6 +10365,7 @@ export default function App() {
                                     <span className="text-[10px] font-bold truncate text-gray-500" title={getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                       {getPlayerShortName(rp.player, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
                                       {rp.number?.trim() && <span className="ml-1 font-semibold text-gray-400">{rp.number.trim()}</span>}
+                                      {tempEditButton(rp.playerId)}
                                     </span>
                                     <div className="flex items-center gap-1.5 mt-0.5 text-[8px] font-mono text-gray-400 justify-between">
                                       <div className="flex items-center gap-1.5">
@@ -10189,6 +10404,12 @@ export default function App() {
                                       {showAway && renderBenchPlayer(awayBench[i])}
                                     </div>
                                   ))}
+                                  {isAuthToRecord && (
+                                    <div className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
+                                      {showHome && addTempButton(currentGame?.homeTeamId)}
+                                      {showAway && addTempButton(currentGame?.awayTeamId)}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })()}
@@ -10279,6 +10500,38 @@ export default function App() {
           }}
         />
       )}
+      {tempDialog && (() => {
+        const temp = 'tempId' in tempDialog ? tempPlayers.find(t => t.id === tempDialog.tempId) : null;
+        if ('tempId' in tempDialog && !temp) return null;
+        const teamId = temp ? temp.teamId : (tempDialog as { teamId: string }).teamId;
+        const isHome = teamId === currentGame?.homeTeamId;
+        const team = teams.find(t => t.id === teamId);
+        const roster = isHome ? homeRealRoster : awayRealRoster;
+        const eventCount = temp ? events.filter(e => refersTo(e, temp.id)).length : 0;
+        const inDraft = !!temp && draftEvents.some(d => refersTo(d, temp.id) || d.assistedByPlayerId === temp.id || d.swapPlayerId === temp.id);
+        const close = () => setTempDialog(null);
+        return (
+          <TempPlayerDialog
+            key={temp?.id || `add-${teamId}`}
+            mode={temp ? 'edit' : 'add'}
+            name={temp ? tempPlayerName(temp.id) : `Temp ${nextTempLabel(tempPlayers, teamId)}`}
+            teamName={team?.name || (isHome ? 'Home' : 'Away')}
+            teamColor={isHome ? avoidWhite(team?.colorPrimaryDark || team?.colorPrimary || '#dc2626') : avoidWhite(team?.colorPrimaryLight || team?.colorLight || '#2563eb')}
+            number={temp?.number || ''}
+            eventCount={eventCount}
+            roster={[...roster].sort(byRosterName).map(rp => ({ id: rp.playerId, label: `${rp.player.firstName || ''} ${rp.player.lastName || ''}${rp.number?.trim() ? ` #${rp.number.trim()}` : ''}`.trim() }))}
+            onClose={close}
+            onSaveNumber={async number => {
+              close();
+              if (temp) { await handleUpdateTempNumber(temp.id, number); return; }
+              const id = await handleAddTempPlayer(teamId, number);
+              if (id && 'onAdded' in tempDialog) tempDialog.onAdded?.(id);
+            }}
+            onResolve={temp ? realId => { close(); void handleResolveTempPlayer(temp.id, realId); } : undefined}
+            onRemove={temp && !eventCount && !inDraft ? () => { close(); void handleRemoveTempPlayer(temp.id); } : undefined}
+          />
+        );
+      })()}
       {/* Header */}
       <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", (view === 'tracker' && currentVideo) ? "shrink-0" : "sticky top-0")}>
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -10756,7 +11009,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-[10px] font-mono text-gray-400">
               <span className={demoData ? 'text-amber-500' : 'text-green-500'}>● {demoData ? 'Demo CSV' : 'Firestore'}</span>
               <span>{dashboardEvents.length.toLocaleString()} events</span>
-              <span>{statsPlayers.length} players</span>
+              <span>{statsPlayers.length - statsTempPlayers.length} players</span>
               <span>{statsGames.length} games</span>
               <span>{statsTeams.length} teams</span>
               <span>{statsSeasons.length} seasons</span>

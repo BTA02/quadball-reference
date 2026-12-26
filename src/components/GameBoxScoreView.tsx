@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { emptySplit, addToSplit, formatMadeTaken, type ShotTypeSplit } from '../lib/eventTags';
+import { isTempPlayerId } from '../lib/tempPlayers';
 import { computeAdvancedStats, computeBeaterPairStats, computeBeaterSoloStats, computeGameClockIntervals, getGameSecondsInWindow } from '../lib/statsComputations';
 
 interface Player { id: string; firstName: string; lastName: string; preferredName?: string; nickname?: string; [k: string]: any; }
@@ -51,13 +52,15 @@ export default function GameBoxScoreView({
     const beaterSolosMap = new Map(bSolos.map(b => [b.playerId, b.totalMinutes]));
 
     // Filter active Quaffle players (hide pure beaters who logged 0 actual offensive numbers)
+    // Temp players count toward everyone else's numbers but get no row.
     const activeStats = stats.filter(s => {
+      if (isTempPlayerId(s.playerId)) return false;
       const isBeater = beaterSolosMap.has(s.playerId) && (beaterSolosMap.get(s.playerId) || 0) >= s.minutesPlayed * 0.8;
       if (isBeater && s.goals === 0 && s.assists === 0 && s.shots === 0) return false;
       return s.minutesPlayed > 0 || s.goals > 0 || s.assists > 0 || s.shots > 0;
     });
     
-    const activePairs = pairs.filter(p => p.totalMinutes > 0);
+    const activePairs = pairs.filter(p => p.totalMinutes > 0 && !isTempPlayerId(p.player1Id) && !isTempPlayerId(p.player2Id));
 
     // Tag split per player, straight from this game's events (legacy attempts read as missed
     // drives), see lib/eventTags.ts. Dunk goals and missed drives are kept apart. Untagged goals,

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { isTempPlayerId } from '../lib/tempPlayers';
 import { ChevronLeft } from 'lucide-react';
 import { 
   computeExtendedStats, computeTeamQuadballStats, computeBeaterSoloStats, 
@@ -411,7 +412,8 @@ export default function PlayerProfileView({
   const dodgePairStats = useMemo(() => {
     if (positionTab !== 'dodgeball' || activeGames.length === 0) return [];
     const stats = computeBeaterPairStats(activeEvents, players, activeGames, baseFilters);
-    const pairs = stats.filter(p => p.player1Id === activePlayerId || p.player2Id === activePlayerId);
+    // A temp partner's minutes still count in this player's own totals; the pair just gets no row.
+    const pairs = stats.filter(p => (p.player1Id === activePlayerId || p.player2Id === activePlayerId) && !isTempPlayerId(p.player1Id) && !isTempPlayerId(p.player2Id));
     return sortBy(pairs, pairSortKey, pairSortDir);
   }, [activeEvents, players, activeGames, activePlayerId, positionTab, pairSortKey, pairSortDir, baseFilters]);
 

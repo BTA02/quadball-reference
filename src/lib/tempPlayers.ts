@@ -1,0 +1,63 @@
+/**
+ * Temp players: stand-ins for someone the recorder can't name yet ("Temp A", "Temp B").
+ *
+ * They belong to one game, not to the players collection or a roster. The game's
+ * gameEvents doc keeps the list in `tempPlayers`, and events point at a temp through the same
+ * playerId field as anyone else, so subs, the clock and +/- treat them like a real player.
+ * The label is part of the id, so an event read on its own can still be named.
+ *
+ * Every stat is computed with temps included (teammates and team totals need them), then the
+ * stat pages leave their rows out, the same way opted-out players are handled.
+ */
+export interface TempPlayer {
+  id: string;
+  teamId: string;
+  label: string; // A, B, C...
+  number: string;
+}
+
+const PREFIX = 'temp:';
+
+export const isTempPlayerId = (id?: string | null): id is string => !!id && id.startsWith(PREFIX);
+
+/** "Temp A", from the id alone. */
+export const tempPlayerName = (id: string) => `Temp ${id.split(':')[1] || '?'}`;
+
+/** The next free letter on this team; a letter is reused once its temp has been resolved. */
+export function nextTempLabel(temps: TempPlayer[], teamId: string): string {
+  const used = new Set(temps.filter(t => t.teamId === teamId).map(t => t.label));
+  for (let i = 0; ; i++) {
+    const letter = String.fromCharCode(65 + (i % 26));
+    const label = i < 26 ? letter : `${letter}${Math.floor(i / 26) + 1}`;
+    if (!used.has(label)) return label;
+  }
+}
+
+export const newTempPlayer = (temps: TempPlayer[], teamId: string, number: string): TempPlayer => {
+  const label = nextTempLabel(temps, teamId);
+  return { id: `${PREFIX}${label}:${crypto.randomUUID()}`, teamId, label, number: number.trim() };
+};
+
+interface PlayerRefs { playerId?: string | null; subPlayerId?: string | null }
+
+export const refersTo = (e: PlayerRefs, id: string) => e.playerId === id || e.subPlayerId === id;
+
+/** The same event with every reference to `from` pointing at `to`. */
+export function reassignPlayer<T extends PlayerRefs>(e: T, from: string, to: string): T {
+  if (!refersTo(e, from)) return e;
+  return {
+    ...e,
+    ...(e.playerId === from ? { playerId: to } : {}),
+    ...(e.subPlayerId === from ? { subPlayerId: to } : {}),
+  };
+}
+
+/** One player record per temp seen in these events, so the stat functions count them. */
+export function tempPlayersInEvents(events: PlayerRefs[]) {
+  const ids = new Set<string>();
+  for (const e of events) {
+    if (isTempPlayerId(e.playerId)) ids.add(e.playerId);
+    if (isTempPlayerId(e.subPlayerId)) ids.add(e.subPlayerId);
+  }
+  return [...ids].map(id => ({ id, firstName: 'Temp', lastName: tempPlayerName(id).slice(5) }));
+}
