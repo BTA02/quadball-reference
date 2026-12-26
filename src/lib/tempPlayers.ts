@@ -64,9 +64,9 @@ export function tempPlayersInEvents(events: PlayerRefs[]) {
   return [...ids].map(id => ({ id, firstName: 'Temp', lastName: tempPlayerName(id).slice(5) }));
 }
 
-/** Event types that happened to, or were done by, one player. */
-const PLAYER_EVENT_TYPES = new Set(['goal', 'assist', 'shot', 'attempt', 'miss_ko', 'turnover', 'card', 'sub_in', 'sub_out', 'flag_catch']);
+/** Event types that are unfinished without a player. Turnovers aren't here: a team can own one. */
+const NEEDS_PLAYER_TYPES = new Set(['goal', 'assist', 'shot', 'attempt', 'miss_ko', 'card', 'sub_in', 'sub_out', 'flag_catch']);
 
-/** Still needs a real player: nobody attached, an old import's placeholder, or a temp. */
+/** Still needs a real player: it's on a temp, or it has nobody (or an old import's placeholder) and can't go without. */
 export const needsPlayer = (e: PlayerRefs & { type?: string | null }) =>
-  PLAYER_EVENT_TYPES.has(e.type || '') && (!isValidPlayerId(e.playerId) || isTempPlayerId(e.playerId));
+  isTempPlayerId(e.playerId) || (NEEDS_PLAYER_TYPES.has(e.type || '') && !isValidPlayerId(e.playerId));
