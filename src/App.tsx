@@ -9949,6 +9949,8 @@ export default function App() {
                       }
 
                       const isAuthToRecord = !!(user && (canModerate || (currentVideo as any)?.authorId === user.uid));
+                      // Recording stays on Track: a local file's times may be slightly off.
+                      const canRecordHere = isAuthToRecord && view !== 'watch';
                       const tempEditButton = (playerId: string) => isAuthToRecord && isTempPlayerId(playerId) && (
                         <button
                           onClick={e => { e.stopPropagation(); setTempDialog({ tempId: playerId }); }}
@@ -9999,7 +10001,7 @@ export default function App() {
                                   onDrop={e => {
                                     e.preventDefault();
                                     e.currentTarget.style.backgroundColor = 'transparent';
-                                    if (!isAuthToRecord) return;
+                                    if (!canRecordHere) return;
                                     try {
                                       const data = JSON.parse(e.dataTransfer.getData('text/plain'));
                                       if (data.playerId && data.teamId) {
@@ -10026,13 +10028,13 @@ export default function App() {
                                       const sTime = seekerTime.get(rp.playerId) || 0;
                                       return (
                                         <div
-                                          draggable={isAuthToRecord}
+                                          draggable={canRecordHere}
                                           onDragStart={(e) => {
-                                            if (!isAuthToRecord) { e.preventDefault(); return; }
+                                            if (!canRecordHere) { e.preventDefault(); return; }
                                             e.dataTransfer.setData('text/plain', JSON.stringify({ playerId: rp.playerId, teamId: rp.teamId, source: isBench ? 'bench' : 'active' }))
                                           }}
                                           onClick={() => {
-                                            if (!isAuthToRecord) return;
+                                            if (!canRecordHere) return;
                                             if (!isBench) {
                                               if (selectedPlayerId === rp.playerId) {
                                                 setSelectedPlayerId(null);
@@ -10045,8 +10047,8 @@ export default function App() {
                                           className={cn(
                                             "flex flex-col px-1.5 py-1 rounded border shadow-sm w-full transition-all relative z-0",
                                             !isBench
-                                              ? (isAuthToRecord ? "cursor-pointer active:scale-95 cursor-grab active:cursor-grabbing" : "cursor-default")
-                                              : cn("opacity-60 grayscale-[0.3]", isAuthToRecord ? "cursor-grab active:cursor-grabbing" : "cursor-default"),
+                                              ? (canRecordHere ? "cursor-pointer active:scale-95 cursor-grab active:cursor-grabbing" : "cursor-default")
+                                              : cn("opacity-60 grayscale-[0.3]", canRecordHere ? "cursor-grab active:cursor-grabbing" : "cursor-default"),
                                             selectedPlayerId === rp.playerId
                                               ? "bg-slate-900 border-slate-700 shadow-xl"
                                               : "bg-white/80 border-gray-200 hover:border-gray-400"
@@ -10141,12 +10143,12 @@ export default function App() {
 
                                 return (
                                   <div
-                                    draggable={isAuthToRecord}
+                                    draggable={canRecordHere}
                                     onDragStart={(e) => {
-                                      if (!isAuthToRecord) { e.preventDefault(); return; }
+                                      if (!canRecordHere) { e.preventDefault(); return; }
                                       e.dataTransfer.setData('text/plain', JSON.stringify({ playerId: rp.playerId, teamId: rp.teamId, source: 'bench' }))
                                     }}
-                                    className={cn("flex flex-col px-1.5 py-1 bg-gray-50/50 rounded border border-gray-200 shadow-sm w-full overflow-hidden opacity-60 hover:bg-gray-100/50 transition-colors", isAuthToRecord ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
+                                    className={cn("flex flex-col px-1.5 py-1 bg-gray-50/50 rounded border border-gray-200 shadow-sm w-full overflow-hidden opacity-60 hover:bg-gray-100/50 transition-colors", canRecordHere ? "cursor-grab active:cursor-grabbing" : "cursor-default")}
                                   >
                                     <span className="text-[10px] font-bold truncate text-gray-500" title={playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}>
                                       {playerShortName(rp.player, null, rp.teamId === currentGame?.homeTeamId ? homeRosterPlayers : awayRosterPlayers)}
@@ -10172,7 +10174,7 @@ export default function App() {
                                   onDrop={e => {
                                     e.preventDefault();
                                     e.currentTarget.style.backgroundColor = 'transparent';
-                                    if (!isAuthToRecord) return;
+                                    if (!canRecordHere) return;
                                     try {
                                       const data = JSON.parse(e.dataTransfer.getData('text/plain'));
                                       if (data.playerId && data.teamId && data.source === 'active') {
@@ -10182,7 +10184,7 @@ export default function App() {
                                   }}
                                 >
                                   <div className="text-[9px] uppercase font-bold text-gray-400 text-center tracking-widest bg-gray-100 py-0.5 rounded shadow-inner mb-1 pointer-events-none">
-                                    Bench — drag here to sub out
+                                    {canRecordHere ? 'Bench — drag here to sub out' : 'Bench'}
                                   </div>
                                   {Array.from({ length: maxBenchRows }).map((_, i) => (
                                     <div key={i} className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
@@ -10190,7 +10192,7 @@ export default function App() {
                                       {showAway && renderBenchPlayer(awayBench[i])}
                                     </div>
                                   ))}
-                                  {isAuthToRecord && (
+                                  {canRecordHere && (
                                     <div className={cn("grid gap-2", twoCol ? "grid-cols-2" : "grid-cols-1", swapCols)}>
                                       {showHome && addTempButton(currentGame?.homeTeamId)}
                                       {showAway && addTempButton(currentGame?.awayTeamId)}
@@ -10232,7 +10234,7 @@ export default function App() {
   );
 
   // --- Watch (film review) page ----------------------------------------------------
-  // A downloaded file names its game, so the Watch page hands App a player adapter over the local
+  // Once a local file is lined up with its game, the Watch page hands App a player adapter over the local
   // video. With it, currentVideo/player drive the Events panel and scoreboard exactly as on Track.
   const handleFilmPlayerLink = useCallback((link: { videoDocId: string; player: any } | null) => {
     if (!link) {
@@ -10571,7 +10573,7 @@ export default function App() {
             initialVideoId={currentVideo?.id}
             uid={user && !user.isAnonymous ? user.uid : null}
             onPlayerLink={handleFilmPlayerLink}
-            renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : null)}
+            renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : k === 'rosters' ? renderRostersBody(['home', 'away']) : k === 'momentum' ? renderMomentumBody() : null)}
             renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
           />
         ) : view === 'info' ? (
@@ -10628,7 +10630,7 @@ export default function App() {
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Reviewing Film</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
                 <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. The video plays from a file on your own computer, so rewinding, frame stepping and seeking are instant. Nothing is uploaded.</p>
-                <p>To get a game's video, pick it in the <strong>Film</strong> panel. It fills in the clip times from the game's recorded clock events and gives you a yt-dlp command to paste into a terminal. Then open the downloaded file.</p>
+                <p>Open a video, then pick its game in the <strong>Game</strong> panel. If the file is the whole video, the events already match. If it's a clip, pause it on one moment you know, like the first Start Clock, and line it up once. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
                 <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle and arrow tools for drawing on the picture. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
               </div>
             </div>

@@ -2,8 +2,8 @@
 //
 // Built for a coach sharing their screen (Discord, Zoom) with the team. The video is a file on
 // the coach's own disk played in a native <video>, so seeking, frame steps and rewinding are
-// instant in a way a YouTube embed never is. Getting the file is the Film side view's job: it
-// builds a yt-dlp command for the picked game, clipped to that game's recorded start and end.
+// instant in a way a YouTube embed never is. The Game side view ties the file to a game and lines
+// its times up with the game's events (see filmSource.ts).
 //
 // Layout mirrors the Track page: the video flexes on the left, one fixed-width side view group on
 // the right. Which side views exist here comes from sideViews.ts.
@@ -11,15 +11,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import {
-  Bookmark, Check, Circle, Clapperboard, Copy, Eraser, FastForward, Film, FolderOpen, Maximize, Minimize,
+  Bookmark, Check, Circle, Clapperboard, Eraser, FastForward, Film, FolderOpen, Maximize, Minimize,
   MousePointer2, MoveUpRight, Pause, PenLine, Play, Rewind, Search, StepBack, StepForward, Trash2, Undo2,
-  Volume2, VolumeX, Minimize2, PanelRightOpen, Clock,
+  Volume2, VolumeX, Minimize2, PanelRightOpen, Clock, TrendingUp, User,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { cn } from '../../lib/utils';
 import {
-  canPickWithHandle, formatClock, formatClockTenths, loadLastHandle, parseClock, parseFilmTag,
-  pickVideoWithHandle, reopenHandle, saveLastHandle, youtubeIdOf, ytDlpCommand, type FilmQuality,
+  canPickWithHandle, formatClock, formatClockTenths, loadLastHandle, parseFilmTag,
+  pickVideoWithHandle, readFilmLink, reopenHandle, saveFilmLink, saveLastHandle, filmStart, type FilmLink, type StartSource,
 } from './filmSource';
 import { sideViewsFor, type SideViewKey } from './sideViews';
 import { bookmarkKeyFor, useFilmBookmarks } from './filmBookmarks';
@@ -38,11 +38,11 @@ export interface FilmVideoOption {
 interface Props {
   videos: FilmVideoOption[];
   /**
-   * Renders a Track-page side view (Events) for the linked game. App owns that state; it gets the
+   * Renders a Track-page side view (Events, Players, Momentum) for the linked game. App owns that state; it gets the
    * local video through onPlayerLink, which speaks YouTube-player and YouTube time.
    */
   renderAppSideView?: (key: SideViewKey) => React.ReactNode;
-  /** Called with the linked game's video id and a player adapter while a tagged file is open; null when not. */
+  /** Called with the linked game's video id and a player adapter while a lined-up file is open; null when not. */
   onPlayerLink?: (link: { videoDocId: string; player: FilmPlayerAdapter } | null) => void;
   /** The Track page's scoreboard, compact, for the linked game. */
   renderScoreboard?: () => React.ReactNode;
@@ -65,7 +65,7 @@ const COLORS = ['#ef4444', '#facc15', '#ffffff', '#22d3ee'];
 const FRAME = 1 / 30;
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 // Fixed widths per side view, like the Track page, so the tab group can take its widest member's width.
-const SIDE_WIDTH: Partial<Record<SideViewKey, number>> = { film: 400, markup: 372, bookmarks: 340, live_events: 356 };
+const SIDE_WIDTH: Partial<Record<SideViewKey, number>> = { film: 400, markup: 372, bookmarks: 340, live_events: 356, rosters: 320, momentum: 340 };
 const OUT_VIEWS_KEY = 'qr_watch_out_views';
 
 interface Rect { x: number; y: number; w: number; h: number }
@@ -124,6 +124,8 @@ function sideViewIcon(k: SideViewKey): React.ReactNode {
   if (k === 'markup') return <PenLine className="w-3.5 h-3.5 shrink-0" />;
   if (k === 'bookmarks') return <Bookmark className="w-3.5 h-3.5 shrink-0" />;
   if (k === 'live_events') return <Clock className="w-3.5 h-3.5 shrink-0" />;
+  if (k === 'rosters') return <User className="w-3.5 h-3.5 shrink-0" />;
+  if (k === 'momentum') return <TrendingUp className="w-3.5 h-3.5 shrink-0" />;
   return null;
 }
 
@@ -134,7 +136,7 @@ const shuttleSpeed = (v: number) => (v === 0 ? 0 : 0.1 * Math.pow(40, Math.abs(v
 
 /**
  * The handful of YouTube IFrame player methods App calls, backed by the local <video>. Times are
- * YouTube-video times: the file's tagged clip start is added on the way out and taken off on the way in.
+ * YouTube-video times: the file's start is added on the way out and taken off on the way in.
  */
 export interface FilmPlayerAdapter {
   __film: true;
@@ -156,13 +158,23 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   const [src, setSrc] = useState<string>('');
   const [savedHandle, setSavedHandle] = useState<any>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [link, setLinkState] = useState<FilmLink | null>(null);
+  const [pickedId, setPickedId] = useState<string | null>(initialVideoId || null);
+  const pickedIdRef = useRef(pickedId);
+  pickedIdRef.current = pickedId;
 
   useEffect(() => { loadLastHandle().then(setSavedHandle); }, []);
   useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
 
   const loadFile = useCallback((f: File) => {
     setFile(f);
+    setDuration(0);
     setSrc(URL.createObjectURL(f));
+    // A game picked before opening an untagged file is that file's game.
+    const saved = readFilmLink(f);
+    const picked = pickedIdRef.current;
+    setLinkState(saved || (!parseFilmTag(f.name) && picked ? { videoDocId: picked, start: null } : null));
   }, []);
 
   const openFile = async () => {
@@ -201,13 +213,31 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   };
 
   const fileTag = file ? parseFilmTag(file.name) : null;
-  const linkedVideo = fileTag ? videos.find(v => v.id === fileTag.videoDocId) : undefined;
+  const linkedId = link?.videoDocId ?? fileTag?.videoDocId;
+  const linkedVideo = linkedId ? videos.find(v => v.id === linkedId) : undefined;
+  const { events: filmEvents, loaded: eventsLoaded } = useFilmEvents(linkedVideo);
+  const lastEvent = filmEvents.length ? filmEvents[filmEvents.length - 1].t : null;
+  const tagStart = fileTag && fileTag.videoDocId === linkedId ? fileTag.clipStart : null;
+  // Which start applies depends on the file's length and the game's events, so wait for both.
+  const { start: fileStart, source: startSource } = eventsLoaded && duration
+    ? filmStart(link?.start ?? null, tagStart, duration, lastEvent)
+    : { start: null, source: 'unknown' as StartSource };
+  const linedUp = !!linkedVideo && fileStart != null;
+  const setLink = (next: FilmLink | null) => {
+    if (!file) return;
+    saveFilmLink(file, next);
+    setLinkState(next);
+  };
+  const pickGame = (id: string) => {
+    setPickedId(id);
+    if (file && id !== linkedId) setLink({ videoDocId: id, start: null });
+  };
 
   const onPlayerLinkRef = useRef(onPlayerLink);
   onPlayerLinkRef.current = onPlayerLink;
-  const clipStart = fileTag?.clipStart ?? 0;
+  const clipStart = fileStart ?? 0;
   useEffect(() => {
-    if (!src || !linkedVideo) return;
+    if (!src || !linkedVideo || !linedUp) return;
     const adapter: FilmPlayerAdapter = {
       __film: true,
       getCurrentTime: () => (videoRef.current?.currentTime ?? 0) + clipStart,
@@ -219,12 +249,11 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     };
     onPlayerLinkRef.current?.({ videoDocId: linkedVideo.id, player: adapter });
     return () => onPlayerLinkRef.current?.(null);
-  }, [src, linkedVideo?.id, clipStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [src, linkedVideo?.id, linedUp, clipStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Playback state ----------------------------------------------------------
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
   const [shuttle, setShuttle] = useState(0);
@@ -389,7 +418,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
   // --- Bookmarks (private to the person; see filmBookmarks.ts) ----------------------
   const bookmarkKey = file ? bookmarkKeyFor(file, fileTag) : null;
-  const marks = useFilmBookmarks(bookmarkKey, uid ?? null, fileTag?.clipStart ?? 0, linkedVideo?.label || file?.name || '');
+  const marks = useFilmBookmarks(bookmarkKey, uid ?? null, fileTag ? (fileStart ?? fileTag.clipStart) : 0, linkedVideo?.label || file?.name || '');
   const bookmarks = marks.bookmarks;
   const addBookmarkRef = useRef<() => void>(() => {});
   addBookmarkRef.current = () => {
@@ -400,7 +429,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   };
   const addBookmark = useCallback(() => addBookmarkRef.current(), []);
 
-  const scoreboard = src && linkedVideo ? renderScoreboard?.() : null;
+  const scoreboard = src && linedUp ? renderScoreboard?.() : null;
 
   // --- Side views -------------------------------------------------------------------
   const views = sideViewsFor('watch');
@@ -422,31 +451,46 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   const renderSideBody = (k: SideViewKey): React.ReactNode => {
     if (k === 'film') {
       return (
-        <FilmSourcePanel
+        <FilmGamePanel
           videos={videos}
-          initialVideoId={initialVideoId}
+          fileName={file?.name}
+          selectedId={file ? linkedId ?? null : pickedId}
+          onPick={pickGame}
           onOpenFile={openFile}
           savedHandleName={savedHandle?.name}
           onReopen={reopen}
+          events={filmEvents}
+          start={fileStart}
+          source={startSource}
+          ready={eventsLoaded && duration > 0}
+          time={time}
+          onSeek={seek}
+          onStart={start => { if (linkedId) setLink(start == null && fileTag?.videoDocId === linkedId ? null : { videoDocId: linkedId, start }); }}
         />
       );
     }
     if (k === 'markup') return renderMarkup();
     if (k === 'bookmarks') return renderBookmarks();
     // The rest are the Track page's own panels, rendered by App against this file's game.
-    if (!src || !linkedVideo) {
+    if (!src || !linedUp) {
       return (
-        <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-gray-400">
-          {src
-            ? 'This file isn’t linked to a game. Download it from the Film panel (the [qr-…] tag in the name links it), and this panel shows that game.'
-            : 'Open a video downloaded from the Film panel to see its game here.'}
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-500">
+          {!src ? 'Open a video and pick its game to use this panel.'
+            : !linkedVideo ? 'Pick which game this file is to use this panel.'
+              : !eventsLoaded || !duration ? 'Lining up the times…'
+                : 'Line up the times once, and this panel follows the video.'}
+          {src && !(linkedVideo && (!eventsLoaded || !duration)) && (
+            <button onClick={() => setSideView('film')} className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-600">
+              {linkedVideo ? 'Line up the times' : 'Pick the game'}
+            </button>
+          )}
         </div>
       );
     }
     return renderAppSideView?.(k) ?? null;
   };
-  // Once there's film to look at, the markup tools are what the coach wants in front of them.
-  useEffect(() => { if (src) setSideView(prev => (prev === 'film' ? 'markup' : prev)); }, [src]);
+  // A file that's ready to use opens on its events; one that isn't stays on the Game panel.
+  useEffect(() => { if (src && linedUp && startSource !== 'set') setSideView(prev => (prev === 'film' ? 'live_events' : prev)); }, [src, linedUp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- Keyboard ------------------------------------------------------------------------
   useEffect(() => {
@@ -689,7 +733,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
               <p className="text-lg font-bold text-white mb-1">Open a video from your computer</p>
               <p className="text-sm text-gray-400 max-w-md mb-6">
                 It plays straight from your disk, so seeking and rewinding are instant. Nothing is uploaded.
-                No file yet? Pick the game in the Film panel to get a download command.
+                Pick its game in the Game panel to follow it with events and players.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button onClick={openFile} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold">
@@ -746,7 +790,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
             <Film className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate" title={file.name}>
               {linkedVideo
-                ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{fileTag!.clipStart > 0 && <> · starts at {formatClock(fileTag!.clipStart)} of the YouTube video</>}</>
+                ? <><span className="font-bold text-gray-700">{linkedVideo.label}</span>{linedUp ? (fileStart! > 0 && <> · starts at {formatClock(fileStart!)} of the online video</>) : eventsLoaded && duration > 0 && <> · times not lined up</>}</>
                 : file.name}
             </span>
             <button onClick={openFile} className="ml-auto shrink-0 font-bold text-red-600 hover:underline">Open another</button>
@@ -787,7 +831,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           style={{ '--panel-w': `${groupWidth}px` } as React.CSSProperties}
           className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
         >
-          <div className="border-b border-gray-200 bg-gray-50/50 shrink-0 flex">
+          <div className={cn('border-b border-gray-200 bg-gray-50/50 shrink-0', groupedViews.length > 4 ? 'grid grid-cols-3' : 'flex')}>
             {groupedViews.map(sv => {
               const isActive = activeView === sv.key;
               return (
@@ -834,93 +878,90 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
   );
 }
 
-// --- Film side view: pick a game, get the command, open the file ------------------------
+// --- Game side view: open the file, pick its game, line up the times ------------------------
 
-const FOLDER_KEY = 'qr_film_folder';
-const QUALITY_KEY = 'qr_film_quality';
-const DEFAULT_FOLDER = '$HOME\\Videos\\Quadball';
-// A little run-up before the first whistle and after the last, so nothing is clipped off.
-const PAD = 15;
+interface FilmEvent { id: string; type: string; t: number }
 
-function FilmSourcePanel({ videos, initialVideoId, onOpenFile, savedHandleName, onReopen }: {
+/** The game's recorded events, in video order. */
+function useFilmEvents(video?: FilmVideoOption): { events: FilmEvent[]; loaded: boolean } {
+  const [state, setState] = useState<{ id: string; events: FilmEvent[] } | null>(null);
+  useEffect(() => {
+    if (!video) return;
+    let cancelled = false;
+    getDoc(doc(db, 'gameEvents', video.gameId))
+      .then(snap => ((snap.data()?.events || []) as { id: string; videoId: string; type: string; videoTime: number; draft?: boolean }[])
+        .filter(e => e.videoId === video.id && Number.isFinite(e.videoTime) && !e.draft)
+        .map(e => ({ id: e.id, type: e.type, t: e.videoTime }))
+        .sort((a, b) => a.t - b.t))
+      .catch(() => [] as FilmEvent[])
+      .then(events => { if (!cancelled) setState({ id: video.id, events }); });
+    return () => { cancelled = true; };
+  }, [video?.id, video?.gameId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loaded = !!video && state?.id === video.id;
+  return { events: loaded ? state!.events : NO_EVENTS, loaded };
+}
+const NO_EVENTS: FilmEvent[] = [];
+
+/** Moments that are easy to spot on film. */
+const LINE_UP_TYPES: Record<string, string> = { gameStart: 'Start Clock', gamePause: 'Pause', goal: 'Goal', flag_catch: 'Flag Catch', gameEnd: 'Game End' };
+
+function FilmGamePanel({ videos, fileName, selectedId, onPick, onOpenFile, savedHandleName, onReopen, events, start, source, ready, time, onSeek, onStart }: {
   videos: FilmVideoOption[];
-  initialVideoId?: string | null;
+  fileName?: string;
+  selectedId: string | null;
+  onPick: (id: string) => void;
   onOpenFile: () => void;
   savedHandleName?: string;
   onReopen: () => void;
+  events: FilmEvent[];
+  /** Where the file starts in the online video; null = not lined up. */
+  start: number | null;
+  source: StartSource;
+  /** The file's length and the game's events are both in. */
+  ready: boolean;
+  /** Current time in the file. */
+  time: number;
+  onSeek: (t: number) => void;
+  /** null goes back to working it out automatically. */
+  onStart: (start: number | null) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(initialVideoId || null);
-  const [startText, setStartText] = useState('');
-  const [endText, setEndText] = useState('');
-  const [whole, setWhole] = useState(false);
-  const [rangeNote, setRangeNote] = useState('');
-  const [quality, setQuality] = useState<FilmQuality>(() => (localStorage.getItem(QUALITY_KEY) as FilmQuality) || '1080');
-  const [folder, setFolder] = useState(() => localStorage.getItem(FOLDER_KEY) || DEFAULT_FOLDER);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => { localStorage.setItem(QUALITY_KEY, quality); }, [quality]);
-  useEffect(() => { localStorage.setItem(FOLDER_KEY, folder); }, [folder]);
-
-  const playable = useMemo(() => videos.filter(v => youtubeIdOf(v.youtubeId)), [videos]);
+  const [eventId, setEventId] = useState('');
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = q ? playable.filter(v => `${v.label} ${v.sub || ''}`.toLowerCase().includes(q)) : playable;
-    return list.slice(0, 60);
-  }, [playable, query]);
-  const selected = playable.find(v => v.id === selectedId);
-
-  // The clip range comes from the game's own clock events: first Start Clock to last Game End.
-  useEffect(() => {
-    if (!selected) return;
-    let cancelled = false;
-    setRangeNote('Reading the game’s clock events…');
-    getDoc(doc(db, 'gameEvents', selected.gameId)).then(snap => {
-      if (cancelled) return;
-      const evs = ((snap.data()?.events || []) as { videoId: string; type: string; videoTime: number }[])
-        .filter(e => e.videoId === selected.id && Number.isFinite(e.videoTime));
-      const starts = evs.filter(e => e.type === 'gameStart').map(e => e.videoTime);
-      const ends = evs.filter(e => e.type === 'gameEnd').map(e => e.videoTime);
-      const last = evs.length ? Math.max(...evs.map(e => e.videoTime)) : null;
-      const start = starts.length ? Math.max(0, Math.min(...starts) - PAD) : null;
-      const end = ends.length ? Math.max(...ends) + PAD : last != null && starts.length ? last + 30 : null;
-      setStartText(start != null ? formatClock(start) : '');
-      setEndText(end != null ? formatClock(end) : '');
-      setWhole(start == null && end == null);
-      setRangeNote(
-        start == null && end == null
-          ? 'No clock events recorded for this game yet, so it downloads the whole video. Type times to clip it.'
-          : ends.length
-            ? `From ${PAD} s before the first Start Clock to ${PAD} s after Game End.`
-            : 'No Game End recorded, so it stops 30 s after the last event. Adjust if needed.',
-      );
-    }).catch(() => { if (!cancelled) setRangeNote('Couldn’t read this game’s events. Type the times, or download the whole video.'); });
-    return () => { cancelled = true; };
-  }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const start = whole ? null : parseClock(startText);
-  const end = whole ? null : parseClock(endText);
-  const badRange = !whole && ((startText && start == null) || (endText && end == null) || (start != null && end != null && end <= start));
-
-  const command = selected && !badRange
-    ? ytDlpCommand({ youtubeId: youtubeIdOf(selected.youtubeId), videoDocId: selected.id, label: selected.label, start, end, quality, folder: folder || DEFAULT_FOLDER })
-    : '';
-
-  const copy = async () => {
-    if (!command) return;
-    await navigator.clipboard.writeText(command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+    return (q ? videos.filter(v => `${v.label} ${v.sub || ''}`.toLowerCase().includes(q)) : videos).slice(0, 60);
+  }, [videos, query]);
+  const selected = videos.find(v => v.id === selectedId);
+  const moments = events.filter(e => LINE_UP_TYPES[e.type]);
+  const moment = moments.find(e => e.id === eventId) || moments[0];
 
   const stepBadge = (n: number) => (
     <span className="flex w-5 h-5 shrink-0 items-center justify-center rounded-full bg-gray-900 text-white text-[10px] font-bold">{n}</span>
+  );
+  const heading = 'flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2';
+  const nudge = (d: number, label: string) => (
+    <button onClick={() => onStart(start! + d)} className="flex-1 rounded-lg border border-gray-200 bg-gray-50 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-100">{label}</button>
   );
 
   return (
     <div className="absolute inset-0 overflow-y-auto p-4 space-y-5 text-sm">
       <section>
-        <h4 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">{stepBadge(1)} Pick the game</h4>
+        <h4 className={heading}>{stepBadge(1)} Open the video</h4>
+        {fileName && <p className="mb-2 truncate text-xs font-bold text-gray-800" title={fileName}>{fileName}</p>}
+        <div className="flex flex-col gap-1.5">
+          <button onClick={onOpenFile} className={cn('flex items-center justify-center gap-2 rounded-lg py-2 font-bold', fileName ? 'border border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100' : 'bg-red-600 text-white hover:bg-red-700')}>
+            <FolderOpen className="w-4 h-4" /> {fileName ? 'Open another file' : 'Open video file'}
+          </button>
+          {savedHandleName && !fileName && (
+            <button onClick={onReopen} className="flex items-center justify-center gap-2 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 text-gray-700 py-2 font-bold min-w-0 px-2" title={savedHandleName}>
+              <Film className="w-4 h-4 shrink-0" /> <span className="truncate">Reopen {savedHandleName}</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h4 className={heading}>{stepBadge(2)} Pick its game</h4>
         <div className="relative mb-2">
           <Search className="w-4 h-4 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
@@ -930,84 +971,59 @@ function FilmSourcePanel({ videos, initialVideoId, onOpenFile, savedHandleName, 
             className="w-full pl-8 pr-2 py-1.5 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:border-gray-400"
           />
         </div>
+        {selected && (
+          <div className="mb-2 flex items-start gap-2 rounded-lg bg-red-50 px-2.5 py-1.5">
+            <Check className="mt-0.5 w-3.5 h-3.5 shrink-0 text-red-700" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold truncate text-red-700">{selected.label}</div>
+              {selected.sub && <div className="text-[11px] text-gray-600 truncate" title={selected.sub}>{selected.sub}</div>}
+            </div>
+          </div>
+        )}
         <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
-          {matches.map(v => (
-            <button
-              key={v.id}
-              onClick={() => setSelectedId(v.id)}
-              className={cn('w-full text-left px-2.5 py-1.5 transition-colors', v.id === selectedId ? 'bg-red-50' : 'hover:bg-gray-50')}
-            >
-              <div className={cn('text-xs font-bold truncate', v.id === selectedId ? 'text-red-700' : 'text-gray-800')}>{v.label}</div>
-              {v.sub && <div className="text-[11px] text-gray-400 truncate">{v.sub}</div>}
+          {matches.filter(v => v.id !== selectedId).map(v => (
+            <button key={v.id} onClick={() => onPick(v.id)} className="w-full text-left px-2.5 py-1.5 transition-colors hover:bg-gray-50">
+              <div className="text-xs font-bold truncate text-gray-800">{v.label}</div>
+              {v.sub && <div className="text-[11px] text-gray-500 truncate" title={v.sub}>{v.sub}</div>}
             </button>
           ))}
-          {matches.length === 0 && <div className="px-2.5 py-3 text-xs text-gray-400">No games with a YouTube video match.</div>}
+          {matches.length === 0 && <div className="px-2.5 py-3 text-xs text-gray-500">No games match.</div>}
         </div>
       </section>
 
-      {selected && (
-        <section>
-          <h4 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">{stepBadge(2)} Clip and download</h4>
-          <div className="grid grid-cols-2 gap-2 mb-1">
-            <label className="text-[11px] font-bold text-gray-500">From
-              <input value={whole ? '' : startText} disabled={whole} onChange={e => setStartText(e.target.value)} placeholder="0:00"
-                className={cn('mt-0.5 w-full px-2 py-1.5 rounded-lg border bg-gray-50 font-mono text-sm text-gray-800 outline-none disabled:opacity-40', startText && start == null && !whole ? 'border-red-400' : 'border-gray-200 focus:border-gray-400')} />
-            </label>
-            <label className="text-[11px] font-bold text-gray-500">To
-              <input value={whole ? '' : endText} disabled={whole} onChange={e => setEndText(e.target.value)} placeholder="end"
-                className={cn('mt-0.5 w-full px-2 py-1.5 rounded-lg border bg-gray-50 font-mono text-sm text-gray-800 outline-none disabled:opacity-40', endText && end == null && !whole ? 'border-red-400' : 'border-gray-200 focus:border-gray-400')} />
-            </label>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none mb-1">
-            <input type="checkbox" checked={whole} onChange={e => setWhole(e.target.checked)} className="accent-red-600" />
-            Whole video
-          </label>
-          {rangeNote && <p className="text-[11px] text-gray-400 mb-3">{rangeNote}</p>}
-          {badRange && <p className="text-[11px] text-red-600 mb-3">Times look like h:mm:ss or m:ss, and To must be after From.</p>}
-
-          <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 mb-3">
-            <span className="text-[11px] font-bold text-gray-500">Quality</span>
-            <select value={quality} onChange={e => setQuality(e.target.value as FilmQuality)} className="px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 text-xs outline-none">
-              <option value="720">720p (smaller, fine for screen share)</option>
-              <option value="1080">1080p</option>
-              <option value="best">Best available</option>
-            </select>
-            <span className="text-[11px] font-bold text-gray-500">Folder</span>
-            <input value={folder} onChange={e => setFolder(e.target.value)} className="px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 font-mono text-xs outline-none focus:border-gray-400" />
-          </div>
-
-          {command && (
+      {fileName && selected && ready && (
+        <section data-film="line-up">
+          <h4 className={heading}>{stepBadge(3)} Line up the times</h4>
+          <p className={cn('mb-3 text-xs', start == null ? 'font-semibold text-amber-800' : 'text-gray-600')}>
+            {source === 'unknown' ? 'This file is only part of the game’s video, so line up one moment by hand. The rest follow.'
+              : source === 'whole' ? 'This is the whole video, so the events already match.'
+                : source === 'tag' ? `Lined up from the file name: it starts at ${formatClock(start!)} of the online video.`
+                  : `Lined up by hand: the file starts at ${formatClockTenths(start!)} of the online video.`}
+          </p>
+          {moment ? (
             <>
-              <div className="relative rounded-lg bg-gray-900 text-gray-100 font-mono text-[11px] leading-relaxed p-2.5 pr-10 break-all select-all">
-                {command}
-                <button onClick={copy} className="absolute top-1.5 right-1.5 p-1.5 rounded-md bg-white/10 hover:bg-white/20" title="Copy">
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
+              <label className="block text-[11px] font-bold text-gray-500">Pause the video on this moment
+                <select value={moment.id} onChange={e => setEventId(e.target.value)} className="mt-0.5 w-full rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs font-medium text-gray-800">
+                  {moments.map(e => <option key={e.id} value={e.id}>{LINE_UP_TYPES[e.type]} · {formatClock(e.t)}</option>)}
+                </select>
+              </label>
+              <div className="mt-2 flex gap-1.5">
+                <button onClick={() => onStart(moment.t - time)} className="flex-1 rounded-lg bg-red-600 py-2 text-xs font-bold text-white hover:bg-red-700">It happens now ({formatClockTenths(time)})</button>
+                {start != null && (
+                  <button onClick={() => onSeek(moment.t - start)} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-100">Check it</button>
+                )}
               </div>
-              <p className="text-[11px] text-gray-400 mt-2 leading-relaxed">
-                Paste it into PowerShell. It needs yt-dlp, ffmpeg and Deno (yt-dlp uses Deno for YouTube). Install them once with{' '}
-                <code className="font-mono text-gray-600">winget install yt-dlp.yt-dlp Gyan.FFmpeg DenoLand.Deno</code>,
-                then <span className="font-bold text-gray-500">open a new PowerShell window</span>: windows that were already open don’t pick up the new programs.
-                Keep the <code className="font-mono text-gray-600">[qr-…]</code> part of the filename: it tells this page which game the file is.
-              </p>
+            </>
+          ) : <p className="text-xs text-gray-500">This game has no events to line up with yet.</p>}
+          {start != null && moment && (
+            <>
+              <p className="mt-4 mb-1 text-[11px] font-bold text-gray-500">Fine-tune: move every event</p>
+              <div className="flex gap-1.5">{nudge(1, '1 s earlier')}{nudge(0.2, '0.2 s earlier')}{nudge(-0.2, '0.2 s later')}{nudge(-1, '1 s later')}</div>
             </>
           )}
+          {source === 'set' && <button onClick={() => onStart(null)} className="mt-3 text-xs font-bold text-red-600 hover:underline">Undo and work it out automatically</button>}
         </section>
       )}
-
-      <section>
-        <h4 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">{stepBadge(selected ? 3 : 2)} Open the file</h4>
-        <div className="flex flex-col gap-1.5">
-          <button onClick={onOpenFile} className="flex items-center justify-center gap-2 rounded-lg bg-red-600 hover:bg-red-700 text-white py-2 font-bold">
-            <FolderOpen className="w-4 h-4" /> Open video file
-          </button>
-          {savedHandleName && (
-            <button onClick={onReopen} className="flex items-center justify-center gap-2 rounded-lg bg-gray-50 border border-gray-200 hover:bg-gray-100 text-gray-700 py-2 font-bold min-w-0 px-2" title={savedHandleName}>
-              <Film className="w-4 h-4 shrink-0" /> <span className="truncate">Reopen {savedHandleName}</span>
-            </button>
-          )}
-        </div>
-      </section>
     </div>
   );
 }

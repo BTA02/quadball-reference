@@ -5,7 +5,7 @@
 // Signed out: kept in this browser's localStorage, and moved into the account on next sign-in.
 //
 // The key is the game's video when the file carries a [qr-…] tag (see filmSource.ts), and times are
-// stored in YouTube-video time. So a re-download with a different clip range, or the same game on
+// stored in YouTube-video time. So a file with a different clip range, or the same game on
 // another computer, finds the same bookmarks. An untagged file is keyed by its name and size.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -43,7 +43,7 @@ function mergeById(a: FilmBookmark[], b: FilmBookmark[]): FilmBookmark[] {
 
 /**
  * @param uid    a signed-in (non-anonymous) uid, or null to keep bookmarks in this browser
- * @param offset seconds to add to file time to get stored time (the tag's clip start, else 0)
+ * @param offset seconds to add to file time to get stored time (where a tagged file starts, else 0)
  */
 export function useFilmBookmarks(key: string | null, uid: string | null, offset: number, label: string) {
   const [stored, setStored] = useState<FilmBookmark[]>([]);
