@@ -8576,6 +8576,11 @@ export default function App() {
     return enrichEventsWithGameTime(filtered);
   }, [statsEvents, events, currentVideo]);
 
+  // Closing a game or leaving Track destroys its YouTube player. Let go of it then: calls to a dead
+  // player throw, and it would use up the next game's jump to its first event. Watch's own adapter
+  // (__film) is handed over and taken back by handleFilmPlayerLink.
+  useEffect(() => () => setPlayer((prev: any) => (prev?.__film ? prev : null)), [view, currentVideo?.id]);
+
   // Reset auto-seek when video changes
   useEffect(() => {
     hasAutoSeekedRef.current = false;
@@ -11149,6 +11154,7 @@ export default function App() {
 
                   return (
                     <YouTube
+                      key={currentVideo.id}
                       videoId={validId}
                       className="w-full h-full"
                       opts={{
