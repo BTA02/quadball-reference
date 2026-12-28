@@ -9,8 +9,6 @@ import Papa from 'papaparse';
 import {
   Play,
   Pause,
-  ClipboardPen,
-  Clapperboard,
   Plus,
   Trophy,
   User,
@@ -21,8 +19,6 @@ import {
   CheckCircle2,
   XCircle,
   Search,
-  LogOut,
-  LogIn,
   ChevronRight,
   ChevronLeft,
   MessageSquare,
@@ -46,7 +42,6 @@ import {
   X,
   Maximize2,
   CornerDownRight,
-  Menu,
   MessageSquarePlus,
   Ban,
   Inbox,
@@ -61,7 +56,6 @@ import {
   Merge,
   Layers,
   PanelRightOpen,
-  Settings,
   ArrowRightLeft
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
@@ -144,6 +138,7 @@ import { fetchHiddenPlayerIds, setPlayerHidden } from './lib/hiddenPlayers';
 import { usePersistentList } from './lib/usePersistentList';
 import { setSignedInHint } from './lib/landingRoute';
 import TutorialOverlay from './components/tutorial/TutorialOverlay';
+import { SiteNav, MobileTabBar } from './components/nav/SiteNav';
 import { useTutorial } from './lib/tutorial/useTutorial';
 import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, taggedLabel, eventTag } from './lib/eventTags';
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
@@ -5661,8 +5656,6 @@ export default function App() {
   const initialRoute = useRef(parseHashRoute(typeof window !== 'undefined' ? window.location.hash : '')).current;
   const initialParams = initialRoute.params;
   const [view, setView] = useState<RouteView>(initialRoute.view || 'stats');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const mobileMenuRef = useRef<HTMLDivElement>(null);
   const [managementActiveTab, setManagementActiveTab] = useState<ManageSection>(DEFAULT_MANAGE_SECTION);
   const [beaterStatsTab, setBeaterStatsTab] = useState<'pairs' | 'solo' | 'team'>('pairs');
   const [activePlayerId, setActivePlayerId] = useState<string | null>(initialRoute.playerId);
@@ -5686,23 +5679,6 @@ export default function App() {
       setPlayerJerseyNumbers(Array.from(numbers).sort((a, b) => Number(a) - Number(b)));
     }).catch(() => setPlayerJerseyNumbers([]));
   }, [activePlayerId]);
-
-  // Close mobile header menu on outside click
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target as Node)) {
-        setMobileMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [mobileMenuOpen]);
-
-  // Close mobile header menu whenever the view changes
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [view]);
 
   type ViewState = typeof view;
   const [navHistory, setNavHistory] = useState<{ view: ViewState, states: { p: string | null, t: string | null, g: string | null } }[]>([]);
@@ -10303,10 +10279,12 @@ export default function App() {
     return { label: 'Momentum', icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" /> };
   };
 
+  const isFullScreenView = (view === 'tracker' && !!currentVideo) || view === 'watch';
+
   if (!isAuthReady) return <div className="min-h-screen bg-white flex items-center justify-center text-gray-900">Loading...</div>;
 
   return (
-    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "h-screen overflow-hidden flex flex-col" : "min-h-screen")}>
+    <div className={cn("bg-white text-gray-900 font-sans selection:bg-red-200/50", isFullScreenView ? "h-[100dvh] overflow-hidden flex flex-col" : "min-h-screen pb-[calc(52px+env(safe-area-inset-bottom))] md:pb-0")}>
       <Toaster position="top-right" richColors />
       {suggestFormState && (
         <SuggestEditForm
@@ -10364,216 +10342,20 @@ export default function App() {
           />
         );
       })()}
-      {/* Header */}
-      <header className={cn("border-b border-gray-200 bg-white/80 backdrop-blur-md z-50", ((view === 'tracker' && currentVideo) || view === 'watch') ? "shrink-0" : "sticky top-0")}>
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-          <a href="#/home" className="flex items-center gap-3 min-w-0 rounded-lg">
-            <img src="/quadball-logo.svg" alt="" className="w-10 h-10 object-contain drop-shadow-sm" />
-            <span className="text-base sm:text-xl font-bold tracking-tight text-red-900 truncate">Quadball Reference</span>
-          </a>
-
-          {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-4">
-            <button
-              onClick={() => setView(view === 'stats' ? 'tracker' : 'stats')}
-              className={cn(
-                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                view === 'stats' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-              )}
-            >
-              <Database className="w-4 h-4" />
-              Stats
-            </button>
-            <button
-              onClick={() => setView('tracker')}
-              className={cn(
-                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                view === 'tracker' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-              )}
-            >
-              <ClipboardPen className="w-4 h-4" />
-              Track
-            </button>
-            <button
-              onClick={() => setView('watch')}
-              className={cn(
-                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                view === 'watch' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-              )}
-            >
-              <Clapperboard className="w-4 h-4" />
-              Watch
-            </button>
-            <button
-              onClick={() => setView('info')}
-              className={cn(
-                "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                view === 'info' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-              )}
-            >
-              <HelpCircle className="w-4 h-4" />
-              Info
-            </button>
-
-            {canSimulateRole && (
-              <select
-                value={simulateRole}
-                onChange={e => setSimulateRole(e.target.value as any)}
-                className="bg-gray-50 border border-gray-200 text-gray-600 text-xs rounded-lg px-3 py-2 outline-none focus:border-red-500 font-bold"
-              >
-                <option value="user">View As: User</option>
-                <option value="author">View As: Author</option>
-                <option value="moderator">View As: Moderator</option>
-                <option value="admin">View As: Admin</option>
-              </select>
-            )}
-
-            {canModerate && (
-              <button
-                onClick={() => setView(view === 'manage' ? 'stats' : 'manage')}
-                className={cn(
-                  "px-4 py-2 rounded-lg font-medium transition-all flex items-center gap-2",
-                  view === 'manage' ? "bg-red-600 text-white" : "bg-gray-50 text-gray-500 hover:text-gray-900 border border-gray-200"
-                )}
-              >
-                <Settings className="w-4 h-4" />
-                Manage
-              </button>
-            )}
-            <div className="flex items-center gap-3">
-              {isSignedIn && voterId && (
-                <button
-                  onClick={handleCopyOwnId}
-                  title="Your ID. Click to copy — share it with a moderator if you need help with something you recorded."
-                  className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 rounded-full border border-gray-200 hover:border-gray-300 transition-colors"
-                >
-                  <User className="w-4 h-4 text-gray-400" />
-                  <span className="text-sm font-medium">{userLabel(voterId)}</span>
-                </button>
-              )}
-              {isSignedIn ? (
-                <button onClick={logOut} title="Sign out" className="p-2 hover:bg-gray-100 rounded-full transition-colors">
-                  <LogOut className="w-5 h-5 text-gray-500" />
-                </button>
-              ) : (
-                <button onClick={signIn} className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-all active:scale-95">
-                  <LogIn className="w-4 h-4" />
-                  Sign In
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Mobile nav: hamburger dropdown */}
-          <div className="md:hidden relative" ref={mobileMenuRef}>
-            <button
-              onClick={() => setMobileMenuOpen(o => !o)}
-              className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-              aria-label="Open menu"
-              aria-expanded={mobileMenuOpen}
-            >
-              <Menu className="w-6 h-6 text-gray-700" />
-            </button>
-
-            {mobileMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-60 bg-white rounded-lg shadow-lg border border-gray-200 py-2 z-50">
-                <button
-                  onClick={() => setView(view === 'stats' ? 'tracker' : 'stats')}
-                  className={cn(
-                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                    view === 'stats' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                  )}
-                >
-                  <Database className="w-4 h-4" />
-                  Stats
-                </button>
-                <button
-                  onClick={() => setView('tracker')}
-                  className={cn(
-                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                    view === 'tracker' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                  )}
-                >
-                  <ClipboardPen className="w-4 h-4" />
-                  Track
-                </button>
-                <button
-                  onClick={() => setView('watch')}
-                  className={cn(
-                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                    view === 'watch' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                  )}
-                >
-                  <Clapperboard className="w-4 h-4" />
-                  Watch
-                </button>
-                <button
-                  onClick={() => setView('info')}
-                  className={cn(
-                    "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                    view === 'info' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                  )}
-                >
-                  <HelpCircle className="w-4 h-4" />
-                  Info
-                </button>
-
-                {canModerate && (
-                  <button
-                    onClick={() => setView(view === 'manage' ? 'stats' : 'manage')}
-                    className={cn(
-                      "w-full px-4 py-2.5 flex items-center gap-2 text-left font-medium transition-colors",
-                      view === 'manage' ? "text-red-600 bg-red-50" : "text-gray-600 hover:bg-gray-50"
-                    )}
-                  >
-                    <Settings className="w-4 h-4" />
-                    Manage
-                  </button>
-                )}
-
-                {canSimulateRole && (
-                  <div className="px-4 py-2">
-                    <select
-                      value={simulateRole}
-                      onChange={e => setSimulateRole(e.target.value as any)}
-                      className="w-full bg-gray-50 border border-gray-200 text-gray-600 text-xs rounded-lg px-3 py-2 outline-none focus:border-red-500 font-bold"
-                    >
-                      <option value="user">View As: User</option>
-                      <option value="author">View As: Author</option>
-                      <option value="moderator">View As: Moderator</option>
-                      <option value="admin">View As: Admin</option>
-                    </select>
-                  </div>
-                )}
-
-                <div className="border-t border-gray-100 mt-2 pt-2 px-4">
-                  <div className="flex items-center justify-between gap-2">
-                    {isSignedIn && voterId && (
-                      <button
-                        onClick={handleCopyOwnId}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 rounded-full border border-gray-200 min-w-0"
-                      >
-                        <User className="w-4 h-4 text-gray-400 shrink-0" />
-                        <span className="text-sm font-medium truncate">{userLabel(voterId)}</span>
-                      </button>
-                    )}
-                    {isSignedIn ? (
-                      <button onClick={logOut} className="p-2 hover:bg-gray-100 rounded-full transition-colors shrink-0">
-                        <LogOut className="w-5 h-5 text-gray-500" />
-                      </button>
-                    ) : (
-                      <button onClick={signIn} className="flex items-center justify-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-all active:scale-95 shrink-0">
-                        <LogIn className="w-4 h-4" />
-                        Sign In
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
+      <SiteNav
+        view={view}
+        onNavigate={v => setView(v)}
+        isSignedIn={isSignedIn}
+        voterId={voterId}
+        canModerate={canModerate}
+        canSimulateRole={canSimulateRole}
+        simulateRole={simulateRole}
+        onSimulateRole={setSimulateRole}
+        onCopyId={handleCopyOwnId}
+        onSignIn={signIn}
+        onSignOut={logOut}
+        fullScreen={isFullScreenView}
+      />
 
       <main className={cn("mx-auto w-full", ((view === 'tracker' && currentVideo) || view === 'watch') ? "max-w-[100vw] px-2 py-2 flex-1 min-h-0 flex flex-col" : view === 'tracker' ? "max-w-[1600px] px-4 py-8" : "max-w-7xl px-4 py-8")}>
         {view === 'watch' ? (
@@ -10681,7 +10463,7 @@ export default function App() {
             <div className="mb-12">
               <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Add A Game</h2>
               <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>After signing in, authors can add videos from the Track tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
+                <p>After signing in, authors can add videos from the Tracker tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
               </div>
             </div>
 
@@ -11281,6 +11063,8 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <MobileTabBar view={view} onNavigate={v => setView(v)} fullScreen={isFullScreenView} />
 
       <style>{`
         .custom-scrollbar::-webkit-scrollbar {
