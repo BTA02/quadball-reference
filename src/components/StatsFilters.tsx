@@ -28,6 +28,8 @@ export interface StatsFiltersProps {
   onSearchChange?: (val: string) => void;
   minGames: number;
   onMinGamesChange: (val: number) => void;
+  minMinutes: number;
+  onMinMinutesChange: (val: number) => void;
 
   // Options Data
   leagues?: { id: string; name: string; divisions?: string[] }[];
@@ -142,6 +144,7 @@ export default function StatsFilters({
   positionFilter, onPositionFilterChange,
   search, onSearchChange,
   minGames, onMinGamesChange,
+  minMinutes, onMinMinutesChange,
   leagues = [], tournaments = [], availableYears, teams,
   viewType
 }: StatsFiltersProps) {
@@ -267,6 +270,13 @@ export default function StatsFilters({
           <span className="text-xs text-gray-400 font-medium">Min GP:</span>
           <input type="number" min="0" value={minGames || ''} onChange={e => onMinGamesChange(parseInt(e.target.value) || 0)}
             className={`w-12 p-0.5 bg-transparent border-none text-xs text-gray-700 outline-none`} />
+        </div>
+
+        <div className="flex items-center gap-1 rounded-lg px-3 py-1.5 bg-white border border-gray-200"
+          title="Total minutes on the field, for players and pairs. Team tables ignore it.">
+          <label htmlFor="stats-min-minutes" className="text-xs text-gray-400 font-medium">Min MIN:</label>
+          <input id="stats-min-minutes" type="number" min="0" value={minMinutes || ''} onChange={e => onMinMinutesChange(Math.max(0, parseInt(e.target.value) || 0))}
+            className="w-12 p-0.5 bg-transparent border-none text-xs text-gray-700 outline-none" />
         </div>
 
         <div className="relative flex-1 min-w-[120px] max-w-[200px]">

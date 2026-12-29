@@ -50,6 +50,8 @@ interface QuadballStatsViewProps {
   teamIds?: string[];
   search?: string;
   minGames?: number;
+  /** Hides players under this many minutes on field. Team rows ignore it. */
+  minMinutes?: number;
   bludgerControlMode?: 'all' | 'separate';
   flagFilter?: 'all' | 'on' | 'off';
   positionFilter?: 'all' | 'chaser' | 'keeper';
@@ -69,7 +71,7 @@ interface QuadballStatsViewProps {
 export default function QuadballStatsView({ 
   players, events, teams, games, seasons, statsFilter = 'public',
   teamIds: teamFilterIds = [], search = '',
-  minGames = 1, bludgerControlMode = 'all', flagFilter = 'all', positionFilter = 'all',
+  minGames = 1, minMinutes = 0, bludgerControlMode = 'all', flagFilter = 'all', positionFilter = 'all',
   hiddenPlayerIds = EMPTY_HIDDEN,
   onPlayerSelect, onTeamSelect, leadersOnly = false, onShowInfo
 }: QuadballStatsViewProps) {
@@ -86,7 +88,7 @@ export default function QuadballStatsView({
   useEffect(() => {
     if (leadersOnly && tab === 'advanced') { setTab('boxscore'); resetSortTo('goals'); }
   }, [leadersOnly, tab]);
-  useEffect(() => { setPage(1); }, [search, teamFilterIds, positionFilter, minGames, bludgerControlMode, flagFilter]);
+  useEffect(() => { setPage(1); }, [search, teamFilterIds, positionFilter, minGames, minMinutes, bludgerControlMode, flagFilter]);
 
   const toggleExpanded = () => {
     const open = !expanded;
@@ -207,9 +209,9 @@ export default function QuadballStatsView({
   // Sorted (but not search-filtered) lists establish each row's ORIGINAL rank,
   // so a search doesn't renumber players/teams relative to their un-searched standing.
   const rankedPlayers = useMemo(() => {
-    const d = mergedPlayers.filter(s => s.gamesPlayed >= minGames && validQuadballPlayerIds.has(s.playerId) && !hiddenPlayerIds.has(s.playerId));
+    const d = mergedPlayers.filter(s => s.gamesPlayed >= minGames && s.minutesPlayed >= minMinutes && validQuadballPlayerIds.has(s.playerId) && !hiddenPlayerIds.has(s.playerId));
     return sortBy(d, sortKey as keyof ExtendedPlayerStats, sortDir);
-  }, [mergedPlayers, minGames, sortKey, sortDir, validQuadballPlayerIds, hiddenPlayerIds]);
+  }, [mergedPlayers, minGames, minMinutes, sortKey, sortDir, validQuadballPlayerIds, hiddenPlayerIds]);
 
   // Everyone below the cut is dropped here, before rank, search or paging — their
   // numbers never reach the rendered table. Teams are a public field of a dozen or
