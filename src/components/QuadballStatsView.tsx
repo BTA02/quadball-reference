@@ -277,7 +277,6 @@ export default function QuadballStatsView({
             )}
             <span>{totalG}G</span>
             <span>{totalA}A</span>
-            <span>{totalG * 10}PTS</span>
           </div>
         </div>
         <div className="flex items-center gap-2">

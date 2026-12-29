@@ -239,7 +239,6 @@ export default function BeaterStatsView({
                   <SortHeader label="+" sortKey="plus" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Plus" />
                   <SortHeader label="−" sortKey="minus" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Minus" />
                   <SortHeader label="+/−" sortKey="plusMinus" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Plus / Minus" />
-                  <SortHeader label="TKO" sortKey="tko" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Team Knockouts (opponent KO'd while on field)" />
                   <SortHeader label="CTRL" sortKey="controlMinutes" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Control Minutes" />
                   <SortHeader label="TOT" sortKey="totalMinutes" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Total Minutes" />
                   <SortHeader label="CTRL%" sortKey="controlPct" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Control % (Percentage of possession time team has active Dodgeball Control)" />
@@ -291,7 +290,6 @@ export default function BeaterStatsView({
                       <Cell value={row.plus} highlight={row.plus > 0 ? 'pos' : undefined} />
                       <Cell value={row.minus} highlight={row.minus > 0 ? 'neg' : undefined} />
                       <Cell value={row.plusMinus > 0 ? `+${row.plusMinus}` : row.plusMinus || 'E'} highlight={row.plusMinus > 0 ? 'pos' : row.plusMinus < 0 ? 'neg' : undefined} bold />
-                      <Cell value={row.tko} highlight={row.tko > 0 ? 'pos' : undefined} />
                       <Cell value={row.controlMinutes} />
                       <Cell value={row.totalMinutes} />
                       <Cell value={`${row.controlPct}%`} highlight={row.controlPct >= 55 ? 'pos' : row.controlPct <= 45 ? 'neg' : undefined} bold />
