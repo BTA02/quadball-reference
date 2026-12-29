@@ -41,6 +41,8 @@ interface BeaterStatsViewProps {
   teamIds?: string[];
   search?: string;
   minGames?: number;
+  /** Hides players under this many minutes on field. Team rows ignore it. */
+  minMinutes?: number;
   bludgerControlMode?: 'all' | 'separate';
   flagFilter?: 'all' | 'on' | 'off';
   /**
@@ -60,7 +62,7 @@ interface BeaterStatsViewProps {
 export default function BeaterStatsView({ 
   players, events, teams, games, seasons, statsFilter = 'public',
   teamIds: teamFilterIds = [], search = '',
-  minGames = 1, bludgerControlMode = 'all', flagFilter = 'all',
+  minGames = 1, minMinutes = 0, bludgerControlMode = 'all', flagFilter = 'all',
   hiddenPlayerIds = EMPTY_HIDDEN,
   onPlayerSelect, onTeamSelect,
   tab: tabProp, onTabChange: onTabChangeProp,
@@ -77,7 +79,7 @@ export default function BeaterStatsView({
   const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('plusMinus', leadersOnly));
   const perPage = 25;
 
-  useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
+  useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, minMinutes, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
     const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
@@ -135,15 +137,15 @@ export default function BeaterStatsView({
   // Sorted (but not search-filtered) lists establish each row's ORIGINAL rank,
   // so a search doesn't renumber players relative to their un-searched standing.
   const rankedSolo = useMemo(() => {
-    const d = soloStats.filter(s => s.gamesPlayed >= minGames && !hiddenPlayerIds.has(s.playerId));
+    const d = soloStats.filter(s => s.gamesPlayed >= minGames && s.totalMinutes >= minMinutes && !hiddenPlayerIds.has(s.playerId));
     return sortBy(d, sortKey as keyof BeaterSoloStats, sortDir);
-  }, [soloStats, minGames, sortKey, sortDir, hiddenPlayerIds]);
+  }, [soloStats, minGames, minMinutes, sortKey, sortDir, hiddenPlayerIds]);
 
   const rankedPairs = useMemo(() => {
     // A pair row names both beaters, so either one opting out hides the row.
-    const d = pairStats.filter(s => s.gamesPlayed >= minGames && !hiddenPlayerIds.has(s.player1Id) && !hiddenPlayerIds.has(s.player2Id));
+    const d = pairStats.filter(s => s.gamesPlayed >= minGames && s.totalMinutes >= minMinutes && !hiddenPlayerIds.has(s.player1Id) && !hiddenPlayerIds.has(s.player2Id));
     return sortBy(d, sortKey as keyof BeaterPairStats, sortDir);
-  }, [pairStats, minGames, sortKey, sortDir, hiddenPlayerIds]);
+  }, [pairStats, minGames, minMinutes, sortKey, sortDir, hiddenPlayerIds]);
 
   const rankedTeam = useMemo(() => {
     const d = teamStats.filter(s => s.gamesPlayed >= minGames);

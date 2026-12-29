@@ -46,6 +46,8 @@ interface SeekerStatsViewProps {
   teamIds?: string[];
   search?: string;
   minGames?: number;
+  /** Hides players under this many minutes on field. Team rows ignore it. */
+  minMinutes?: number;
   bludgerControlMode?: 'all' | 'separate';
   flagFilter?: 'all' | 'on' | 'off';
   /**
@@ -62,7 +64,7 @@ interface SeekerStatsViewProps {
 export default function SeekerStatsView({ 
   players, events, teams, games, seasons, statsFilter = 'public',
   teamIds: teamFilterIds = [], search = '',
-  minGames = 1, bludgerControlMode = 'all', flagFilter = 'all',
+  minGames = 1, minMinutes = 0, bludgerControlMode = 'all', flagFilter = 'all',
   hiddenPlayerIds = EMPTY_HIDDEN,
   onPlayerSelect, leadersOnly = false, onShowInfo
 }: SeekerStatsViewProps) {
@@ -71,7 +73,7 @@ export default function SeekerStatsView({
   const [sortDir, setSortDir] = useState<SortDir>(() => seedSortDir('catches', leadersOnly));
   const perPage = 25;
 
-  useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, bludgerControlMode, flagFilter]);
+  useEffect(() => { setPage(1); }, [search, teamFilterIds, minGames, minMinutes, bludgerControlMode, flagFilter]);
 
   const handleSort = (key: string) => {
     const dir = resolveSortDir(key, sortKey, sortDir, leadersOnly);
@@ -122,9 +124,9 @@ export default function SeekerStatsView({
   // Sorted (but not search-filtered) list establishes each player's ORIGINAL rank,
   // so a search doesn't renumber players relative to their un-searched standing.
   const ranked = useMemo(() => {
-    const d = seekerStats.filter(s => s.gamesPlayed >= minGames && !hiddenPlayerIds.has(s.playerId));
+    const d = seekerStats.filter(s => s.gamesPlayed >= minGames && s.minutesPlayed >= minMinutes && !hiddenPlayerIds.has(s.playerId));
     return sortBy(d, sortKey as keyof SeekerStats, sortDir);
-  }, [seekerStats, minGames, sortKey, sortDir, hiddenPlayerIds]);
+  }, [seekerStats, minGames, minMinutes, sortKey, sortDir, hiddenPlayerIds]);
 
   // Everyone below the cut is dropped here, before rank, search or paging — their
   // numbers never reach the rendered table.

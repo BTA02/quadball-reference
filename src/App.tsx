@@ -5709,6 +5709,7 @@ export default function App() {
   const [statsTeamIds, setStatsTeamIds] = useState<string[]>(splitParam(initialParams, 'teams'));
   const [statsSearch, setStatsSearch] = useState<string>(initialParams.get('q') || '');
   const [statsMinGames, setStatsMinGames] = useState<number>(parseInt(initialParams.get('minGP') || '1') || 1);
+  const [statsMinMinutes, setStatsMinMinutes] = useState<number>(Math.max(0, parseInt(initialParams.get('minMIN') || '0') || 0));
   const [bludgerControlMode, setBludgerControlMode] = useState<'all' | 'separate'>((initialParams.get('bc') as any) || 'all');
   const [statsFlagFilter, setStatsFlagFilter] = useState<'all' | 'on' | 'off'>((initialParams.get('flag') as any) || 'all');
   const [statsPositionFilter, setStatsPositionFilter] = useState<'all' | 'chaser' | 'keeper'>((initialParams.get('pos') as any) || 'all');
@@ -5737,6 +5738,7 @@ export default function App() {
         setBludgerControlMode((params.get('bc') as any) || 'all');
         setStatsFlagFilter((params.get('flag') as any) || 'all');
         setStatsMinGames(parseInt(params.get('minGP') || '1') || 1);
+        setStatsMinMinutes(Math.max(0, parseInt(params.get('minMIN') || '0') || 0));
         setStatsSearch(params.get('q') || '');
       }
 
@@ -5767,6 +5769,7 @@ export default function App() {
       if (bludgerControlMode !== 'all') params.set('bc', bludgerControlMode);
       if (statsFlagFilter !== 'all') params.set('flag', statsFlagFilter);
       if (statsMinGames > 1) params.set('minGP', statsMinGames.toString());
+      if (statsMinMinutes > 0) params.set('minMIN', statsMinMinutes.toString());
       if (statsSearch) params.set('q', statsSearch);
       
       const qs = params.toString();
@@ -5782,7 +5785,7 @@ export default function App() {
         window.history.pushState(null, '', newHash);
       }
     }
-  }, [view, activeGameId, activeTeamId, activePlayerId, statsSubView, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsTeamIds, statsFilter, statsPositionFilter, bludgerControlMode, statsFlagFilter, statsMinGames, statsSearch]);
+  }, [view, activeGameId, activeTeamId, activePlayerId, statsSubView, statsLeagueDivs, statsSelectedYears, statsTournamentIds, statsTeamIds, statsFilter, statsPositionFilter, bludgerControlMode, statsFlagFilter, statsMinGames, statsMinMinutes, statsSearch]);
 
   const handlePlayerProfileClick = (id: string) => { pushProfile('playerProfile', { p: id }); };
   const handleTeamProfileClick = (id: string) => { pushProfile('teamProfile', { t: id }); };
@@ -10714,7 +10717,7 @@ export default function App() {
               {(() => {
                 const activeFilterCount = statsLeagueDivs.length + statsSelectedYears.length + statsTournamentIds.length + statsTeamIds.length
                   + (statsPositionFilter !== 'all' ? 1 : 0) + (bludgerControlMode !== 'all' ? 1 : 0) + (statsFlagFilter !== 'all' ? 1 : 0)
-                  + (statsMinGames > 1 ? 1 : 0) + (statsSearch ? 1 : 0);
+                  + (statsMinGames > 1 ? 1 : 0) + (statsMinMinutes > 0 ? 1 : 0) + (statsSearch ? 1 : 0);
                 return (
                   <button
                     onClick={toggleStatsFiltersExpanded}
@@ -10751,6 +10754,7 @@ export default function App() {
                 teams={filteredDropdownTeams}
                 search={statsSearch} onSearchChange={setStatsSearch}
                 minGames={statsMinGames} onMinGamesChange={setStatsMinGames}
+                minMinutes={statsMinMinutes} onMinMinutesChange={setStatsMinMinutes}
                 bludgerControlMode={bludgerControlMode} onBludgerControlModeChange={setBludgerControlMode}
                 flagFilter={statsFlagFilter} onFlagFilterChange={setStatsFlagFilter}
                 positionFilter={statsSubView === 'quadball' ? statsPositionFilter : undefined}
@@ -10777,6 +10781,7 @@ export default function App() {
                 teamIds={statsTeamIds}
                 search={statsSearch}
                 minGames={statsMinGames}
+                minMinutes={statsMinMinutes}
                 bludgerControlMode={bludgerControlMode}
                 flagFilter={statsFlagFilter}
                 positionFilter={statsPositionFilter}
@@ -10796,6 +10801,7 @@ export default function App() {
                 teamIds={statsTeamIds}
                 search={statsSearch}
                 minGames={statsMinGames}
+                minMinutes={statsMinMinutes}
                 bludgerControlMode={bludgerControlMode}
                 flagFilter={statsFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
@@ -10816,6 +10822,7 @@ export default function App() {
                 teamIds={statsTeamIds}
                 search={statsSearch}
                 minGames={statsMinGames}
+                minMinutes={statsMinMinutes}
                 bludgerControlMode={bludgerControlMode}
                 flagFilter={statsFlagFilter}
                 onPlayerSelect={handlePlayerProfileClick}
