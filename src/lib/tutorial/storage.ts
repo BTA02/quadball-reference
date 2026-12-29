@@ -6,11 +6,19 @@
  * Bump a tour's version below to re-show it to everyone after a redesign.
  */
 
-export type TourId = 'game-tracker' | 'create-tools';
+export type TourId =
+  // Page tours: start on their own the first time you reach the page.
+  | 'game-tracker' | 'film' | 'create-tools'
+  // Task tours: only start from the Info page.
+  | 'add-game' | 'build-roster' | 'wrap-up-game';
 
 const TOUR_VERSIONS: Record<TourId, string> = {
   'game-tracker': 'v1',
+  'film': 'v1',
   'create-tools': 'v1',
+  'add-game': 'v1',
+  'build-roster': 'v1',
+  'wrap-up-game': 'v1',
 };
 
 const seenKey = (tourId: TourId, uid: string) =>

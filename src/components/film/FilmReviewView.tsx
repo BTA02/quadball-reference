@@ -48,6 +48,11 @@ interface Props {
   onPlayerLink?: (link: { videoDocId: string; player: FilmPlayerAdapter } | null) => void;
   /** The Track page's scoreboard, compact, for the linked game. */
   renderScoreboard?: () => React.ReactNode;
+  /**
+   * The Film tutorial asking for a side view to be shown. `n` changes on every request, so asking
+   * for the same panel twice still switches to it. A broken-out panel is already on screen.
+   */
+  showPanel?: { key: SideViewKey; n: number } | null;
   /** Signed-in (non-anonymous) uid. Bookmarks go to this account; without one they stay in the browser. */
   uid?: string | null;
   /** The game open on the Track page, if any, so switching over starts on it. */
@@ -166,7 +171,7 @@ export interface FilmPlayerAdapter {
   getPlayerState: () => number;
 }
 
-export default function FilmReviewView({ videos, initialVideoId, uid, renderAppSideView, onPlayerLink, renderScoreboard }: Props) {
+export default function FilmReviewView({ videos, initialVideoId, uid, renderAppSideView, onPlayerLink, renderScoreboard, showPanel }: Props) {
   // The local <video>, or the YouTube embed dressed up as one.
   const videoRef = useRef<FilmMedia | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -513,6 +518,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
     requestAnimationFrame(() => document.querySelector('[data-film="line-up"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
   const regroupView = (k: SideViewKey) => { setOutViews(prev => prev.filter(x => x !== k)); setSideView(k); };
+  useEffect(() => { if (showPanel) setSideView(showPanel.key); }, [showPanel]);
 
   const pickedVideo = videos.find(v => v.id === pickedId);
   const pickedYoutube = pickedVideo && youtubeIdOf(pickedVideo.youtubeId) ? pickedVideo : undefined;
@@ -798,6 +804,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
       <div className="flex-1 min-w-0 min-h-[50vh] lg:min-h-0 flex flex-col gap-2">
         <div
           ref={stageRef}
+          data-tour="film-stage"
           onDragOver={e => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={onDrop}
@@ -895,7 +902,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
 
         {/* ---- Transport (buttons on the side-panel end, so the mouse travels less), with the linked game's scoreboard right-aligned beside it ---- */}
         <div className="shrink-0 flex flex-wrap items-stretch gap-2">
-        <div className="flex-1 basis-[420px] min-w-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
+        <div data-tour="film-transport" className="flex-1 basis-[420px] min-w-0 flex items-center gap-3 bg-white border border-gray-200 rounded-2xl px-3 py-2">
           {timeBar('flex-1 min-w-0')}
           {timeReadout}
           <button onClick={togglePlay} disabled={!isOpen} className="p-2 rounded-full bg-gray-900 text-white hover:bg-red-600 disabled:opacity-40" title="Play / pause (Space)">
@@ -942,6 +949,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
         return (
           <div
             key={k}
+            data-tour={`film-view-${k}`}
             style={{ '--panel-w': `${SIDE_WIDTH[k] ?? 360}px` } as React.CSSProperties}
             className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
           >
@@ -968,7 +976,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
           style={{ '--panel-w': `${groupWidth}px` } as React.CSSProperties}
           className="shrink-0 w-full lg:w-[var(--panel-w)] h-[70vh] lg:h-full min-h-0 bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col"
         >
-          <div className={cn('border-b border-gray-200 bg-gray-50/50 shrink-0', groupedViews.length > 4 ? 'grid grid-cols-3' : 'flex')}>
+          <div data-tour="film-tabs" className={cn('border-b border-gray-200 bg-gray-50/50 shrink-0', groupedViews.length > 4 ? 'grid grid-cols-3' : 'flex')}>
             {groupedViews.map(sv => {
               const isActive = activeView === sv.key;
               return (
@@ -1000,7 +1008,7 @@ export default function FilmReviewView({ videos, initialVideoId, uid, renderAppS
               );
             })}
           </div>
-          <div className="flex-1 min-h-0 relative">{activeView && renderSideBody(activeView)}</div>
+          <div data-tour={activeView ? `film-view-${activeView}` : undefined} className="flex-1 min-h-0 relative">{activeView && renderSideBody(activeView)}</div>
         </div>
       )}
 

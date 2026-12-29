@@ -157,7 +157,8 @@ export const CREATE_STEPS: TutorialStep[] = [
   },
   {
     id: 'create-quick-add',
-    target: '[data-tour="create-quick-add"]',
+    // The quick-add box only exists once a roster is open.
+    target: ['[data-tour="create-quick-add"]', '[data-tour="create-roster-editor"]'],
     placement: 'left',
     before: ctx => ctx.setCreateTab('rosters'),
     title: 'Filling the roster',
@@ -182,9 +183,9 @@ export const CREATE_STEPS: TutorialStep[] = [
     title: 'Adding a game',
     body: (
       <p>
-        <strong>Add game</strong> takes a YouTube link and the two teams. Once a game exists, any
-        author can open it and start recording events; this is the step that unblocks everyone
-        else.
+        <strong>Add game</strong> takes a YouTube link and the two teams. Anyone signed in can also
+        add a game from the Tracker tab; this list is where you fix one up afterwards with{' '}
+        <strong>Edit</strong>, e.g. a wrong tournament or date.
       </p>
     ),
   },
@@ -197,10 +198,12 @@ export const CREATE_STEPS: TutorialStep[] = [
       <>
         <p>
           Rough order for a new event: add any missing teams, build each roster for the season,
-          then add the games. After that it's authors' work.
+          then add the games. After that it's authors' work, and yours again when a team is done:
+          marking it complete is what publishes its stats.
         </p>
         <p className="text-gray-500">
-          You can replay this any time from the <strong>Help</strong> page.
+          The Info page has this tour plus shorter ones for building a roster and wrapping up a
+          game.
         </p>
       </>
     ),

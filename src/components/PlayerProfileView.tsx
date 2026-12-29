@@ -821,8 +821,8 @@ export default function PlayerProfileView({
                     </>) : quadTab === 'advanced' ? (<>
                       <QuadHeaderCell label="GP" sortKey="gamesPlayed" tooltip="Games Played" />
                       <QuadHeaderCell label="MIN" sortKey="minutesPlayed" tooltip="Minutes Played" />
-                      <QuadHeaderCell label="ORTG" sortKey="oRtg" tooltip="Offensive Rating (Points scored per 25 offensive possessions while on field)" />
-                      <QuadHeaderCell label="DRTG" sortKey="dRtg" tooltip="Defensive Rating (Points conceded per 25 defensive possessions while on field)" />
+                      <QuadHeaderCell label="ORTG" sortKey="oRtg" tooltip="Offensive Rating (Team goals scored per 25 team possessions while on field)" />
+                      <QuadHeaderCell label="DRTG" sortKey="dRtg" tooltip="Defensive Rating (Goals conceded per 25 opponent possessions while on field)" />
                       <QuadHeaderCell label="NET" sortKey="netRtg" tooltip="Net Rating (ORTG - DRTG)" />
                       <QuadHeaderCell label="RAPM" sortKey="rapm" tooltip="Regularized Adjusted Plus-Minus" />
                       <QuadHeaderCell label="CVA" sortKey="cva" tooltip="Chaser Value Added (Overall estimated goals added/saved per 20 minutes vs league average chaser)" />

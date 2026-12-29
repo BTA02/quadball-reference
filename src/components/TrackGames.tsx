@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CircleCheck, CircleDashed, TriangleAlert } from 'lucide-react';
+import { CircleCheck, CircleDashed, Plus, TriangleAlert } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { isPristineComplete, sideCompletion, type CompletionGame } from '../lib/gameCompletion';
 import { matchupName, teamFullName, teamShortName, type GameParts } from '../lib/names';
@@ -27,7 +27,7 @@ const SECTIONS: { key: SectionKey; title: string; hint: string; icon: React.Reac
 const unique = (values: (string | undefined)[]) => [...new Set(values.filter((v): v is string => !!v))];
 
 /** The Track tab's front page: every game with a video, in three sections, grouped by tournament. */
-export function TrackGames<V extends TrackVideo>({ games, videos, teams, describeGame, progress, progressLoaded, filters, onFiltersChange, onOpen }: {
+export function TrackGames<V extends TrackVideo>({ games, videos, teams, describeGame, progress, progressLoaded, filters, onFiltersChange, onOpen, onAddGame, onSignIn }: {
   games: TrackGame[];
   videos: V[];
   teams: TrackTeam[];
@@ -38,6 +38,10 @@ export function TrackGames<V extends TrackVideo>({ games, videos, teams, describ
   filters: TrackFilters;
   onFiltersChange: (f: TrackFilters) => void;
   onOpen: (video: V) => void;
+  /** Signed in: opens the Add a game dialog. */
+  onAddGame?: () => void;
+  /** Signed out: the same button asks them to sign in instead. */
+  onSignIn?: () => void;
 }) {
   // Phones show one section at a time; wider screens show all three.
   const [phoneSection, setPhoneSection] = useState<SectionKey>('complete');
@@ -87,7 +91,21 @@ export function TrackGames<V extends TrackVideo>({ games, videos, teams, describ
 
   return (
     <div className="flex flex-col gap-4 pb-8">
-      <div className="grid grid-cols-2 md:grid-cols-[1fr_1fr_1fr_2fr_auto] gap-3 items-end">
+      {(onAddGame || onSignIn) && (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-gray-500 min-w-0">Pick a game to watch or track. Not here yet? Add it.</p>
+          <button
+            type="button"
+            data-tour="add-game-button"
+            onClick={onAddGame || onSignIn}
+            title={onAddGame ? 'Add a game from its YouTube video' : 'Sign in to add a game'}
+            className="shrink-0 flex items-center gap-1.5 px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-lg transition-colors"
+          >
+            <Plus className="w-4 h-4" /> {onAddGame ? 'Add a game' : 'Sign in to add a game'}
+          </button>
+        </div>
+      )}
+      <div data-tour="track-filters" className="grid grid-cols-2 md:grid-cols-[1fr_1fr_1fr_2fr_auto] gap-3 items-end">
         {select('year', 'Season', 'All seasons', asOptions(optionsFor('year').reverse()))}
         {select('league', 'League', 'All leagues', asOptions(optionsFor('league')))}
         {select('division', 'Division', 'All divisions', asOptions(optionsFor('division')))}
@@ -118,9 +136,9 @@ export function TrackGames<V extends TrackVideo>({ games, videos, teams, describ
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+      <div data-tour="track-sections" className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
         {SECTIONS.map(s => (
-          <section key={s.key} data-section={s.key} className={cn(phoneSection !== s.key && 'max-lg:hidden', 'min-w-0 bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col max-h-[75vh] lg:max-h-none lg:h-[calc(100vh-14rem)] lg:min-h-96')}>
+          <section key={s.key} data-section={s.key} data-tour={`track-section-${s.key}`} className={cn(phoneSection !== s.key && 'max-lg:hidden', 'min-w-0 bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col max-h-[75vh] lg:max-h-none lg:h-[calc(100vh-14rem)] lg:min-h-96')}>
             <header className="px-4 py-3 border-b border-gray-200 shrink-0">
               <h2 className="flex items-center gap-2 text-base font-bold text-gray-900">
                 {s.icon} {s.title}

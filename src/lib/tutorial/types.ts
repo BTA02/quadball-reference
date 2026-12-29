@@ -32,15 +32,28 @@ export interface TutorialContext {
   /** True when the user can record events (i.e. the Record tab is rendered). */
   canRecord: boolean;
 
+  /** Open or fold the Events panel's header (density, suggestions, Tracking Complete). */
+  setEventsHeaderExpanded: (expanded: boolean) => void;
+
+  // --- Film ---
+  /** Show one of the Film page's side panels (a broken-out panel is already showing). */
+  setFilmPanel: (panel: 'film' | 'markup' | 'bookmarks' | 'live_events' | 'rosters' | 'momentum') => void;
+
+  // --- Track tab game list ---
+  /** Open or close the Add a game dialog. */
+  setAddGameOpen: (open: boolean) => void;
+
   // --- Create (moderator tools) ---
   /** Switch the Manage screen's section before a step is shown. */
   setCreateTab: (tab: ManageSection) => void;
-  /** True when the user can reach the Manage tab (moderator or trusted). */
+  /** True when the user can reach the Manage tab (moderator or admin). */
   canCreate: boolean;
 
   // --- Everywhere ---
-  /** The signed-in user's effective role: voter | author | moderator | trusted. */
+  /** The effective role: user | author | moderator | admin. */
   role: string;
+  /** Signed in with Google (an author or above), not just an anonymous visitor. */
+  isSignedIn: boolean;
   /** True below the `lg` breakpoint, where layouts stack into one column. */
   isMobile: boolean;
 }
@@ -58,8 +71,12 @@ export interface TutorialStep {
   /**
    * CSS selector for the element to spotlight, e.g. `[data-tour="record-tab"]`.
    * Use `'body'` together with `placement: 'center'` for a step with no anchor.
+   *
+   * A list means "the first of these that is on screen", for controls that only render in some
+   * states (a roster picked, a file loaded) or on some screen sizes. End the list with something
+   * that is always there, or the step is skipped when none of them are.
    */
-  target: string;
+  target: string | string[];
 
   /** Heading shown at the top of the card. */
   title: string;

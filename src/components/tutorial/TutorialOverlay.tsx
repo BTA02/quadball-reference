@@ -16,6 +16,21 @@ interface TutorialOverlayProps {
   onSkip: () => void;
 }
 
+/** Rendered and taking up space: not display:none, not inside a hidden parent. */
+const isOnScreen = (el: Element) => el.getClientRects().length > 0;
+
+/** A list of selectors becomes "the first one on screen" (see TutorialStep.target). */
+function resolveTarget(target: string | string[]) {
+  if (typeof target === 'string') return target;
+  return () => {
+    for (const selector of target) {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (el && isOnScreen(el)) return el;
+    }
+    return null;
+  };
+}
+
 /** Give React two frames to commit a `before()` state change before measuring. */
 const nextFrame = () =>
   new Promise<void>(resolve => {
@@ -37,7 +52,7 @@ export default function TutorialOverlay({ run, steps, ctx, onFinish, onSkip }: T
         return step.enabled ? step.enabled(ctx) : true;
       })
       .map(step => ({
-        target: step.target,
+        target: resolveTarget(step.target),
         title: step.title,
         content: step.body,
         placement: step.placement ?? 'auto',
