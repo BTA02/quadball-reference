@@ -129,7 +129,8 @@ service cloud.firestore {
 
     // The Manage tab's permission table (src/lib/permissions.ts) is enforced here. A moderator
     // adds and edits games, teams, rosters, tournaments and players; seasons, leagues, roles and
-    // every delete (taking a player off a roster included) are the admin's.
+    // every delete (taking a player off a roster included) are the admin's. The one write below
+    // moderator is adding a new game, which any author may do (isNewAuthorGame).
     //
     // A field only the admin may change: unchanged on update, absent or null on create.
     function adminOnlyFieldUntouched(field) {
@@ -210,6 +211,37 @@ service cloud.firestore {
       return data.get('id', null) is string && data.id.size() > 0;
     }
 
+    // Anyone signed in may add a game from the Track tab. An author's game must be brand new
+    // and untracked, in their own name, and may only claim a team they manage. Editing it, and
+    // marking a side complete, stay moderator actions (see the games update rule).
+    function isNewAuthorGame(data) {
+      return data.get('authorId', null) == request.auth.uid &&
+             data.get('homeCompletion', 'none') == 'none' &&
+             data.get('awayCompletion', 'none') == 'none' &&
+             data.get('isVerified', false) == false &&
+             (data.get('authorTeamId', '') == '' || isTeamManager(data.authorTeamId));
+    }
+
+    function gameExists(gameId) {
+      return gameId is string && exists(/databases/$(database)/documents/games/$(gameId));
+    }
+
+    // The aggregated games/videos lists are what every client reads. An author adding a game
+    // may append exactly one entry to each, nothing else: no edits, no removals.
+    function aggregatedAdded() {
+      return request.resource.data.data.removeAll(resource.data.data);
+    }
+
+    function isAuthorAggregatedAppend(docId) {
+      let added = aggregatedAdded();
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['data']) &&
+             request.resource.data.data.size() == resource.data.data.size() + 1 &&
+             added.size() == 1 &&
+             (docId == 'games'
+               ? (gameExists(added[0].get('id', null)) && isNewAuthorGame(added[0]))
+               : (gameExists(added[0].get('gameId', null)) && added[0].get('authorId', null) == request.auth.uid));
+    }
+
     function isValidVideo(data) {
       return data.videoId is string && data.videoId.size() > 0 &&
              (data.youtubeId == null || data.youtubeId is string) &&
@@ -276,12 +308,14 @@ service cloud.firestore {
     match /aggregated/{docId} {
       allow read: if true;
       allow write: if isModerator();
+      allow update: if isAuthor() && docId in ['games', 'videos'] && isAuthorAggregatedAppend(docId);
     }
 
     // Games
     match /games/{gameId} {
       allow read: if true;
-      allow create: if isModerator() && hasGameId(request.resource.data) && isValidGame(request.resource.data);
+      allow create: if hasGameId(request.resource.data) && isValidGame(request.resource.data) &&
+        (isModerator() || (isAuthor() && request.resource.data.id == gameId && isNewAuthorGame(request.resource.data)));
       allow update: if isModerator() && isValidGame(request.resource.data);
       allow delete: if isAdmin();
     }
@@ -289,7 +323,9 @@ service cloud.firestore {
     // Videos
     match /videos/{videoId} {
       allow read: if true;
-      allow create: if isModerator() && isValidVideo(request.resource.data);
+      allow create: if isValidVideo(request.resource.data) &&
+        (isModerator() || (isAuthor() && request.resource.data.get('authorId', null) == request.auth.uid &&
+                           gameExists(request.resource.data.get('gameId', null))));
       allow update: if isModerator() && isValidVideo(request.resource.data);
       allow delete: if isAdmin();
     }

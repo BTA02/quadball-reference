@@ -142,10 +142,16 @@ export const TRACKER_STEPS: TutorialStep[] = [
     before: ctx => ctx.setRightPanelTab('live_events'),
     title: 'The event log',
     body: (
-      <p>
-        Everything anyone has recorded for this game, in order. Events here are public — you can
-        vote on ones that look wrong.
-      </p>
+      <>
+        <p>
+          Everything anyone has recorded for this game, in video order. Each event's seek button
+          jumps the video there, and <strong>Now</strong> scrolls the log to the current moment.
+        </p>
+        <p>
+          Anyone can check events, no account needed: ✓ and ✕ vote on whether it's right, the
+          speech bubble suggests a fix, and the circle-slash suggests removing it.
+        </p>
+      </>
     ),
   },
   {
@@ -257,10 +263,17 @@ export const TRACKER_STEPS: TutorialStep[] = [
     before: ctx => ctx.setRightPanelTab('record'),
     title: 'Nothing is saved yet',
     body: (
-      <p>
-        New events land here first so you can attach the right player and nudge the timestamp a
-        second either way before they go live.
-      </p>
+      <>
+        <p>
+          New events land here first so you can attach the right player and nudge the timestamp a
+          second either way before they go live.
+        </p>
+        <p className="text-gray-500">
+          Can't tell who it was, or they aren't on the roster? Pick <strong>+ Temp player</strong>{' '}
+          in the player list and name them later. The game shows up under <strong>Needs ID</strong>{' '}
+          until someone does.
+        </p>
+      </>
     ),
   },
   {
@@ -270,11 +283,16 @@ export const TRACKER_STEPS: TutorialStep[] = [
     before: ctx => ctx.setRightPanelTab('rosters'),
     title: 'Who is on the pitch',
     body: (
-      <p>
-        Sub players in before the first whistle and the rest follows. Authors can also click a name
-        here to record an event for that player directly, or drag one player onto another to
-        substitute.
-      </p>
+      <>
+        <p>
+          Each team's players by position, with live goals, assists and plus/minus. Sub players in
+          before the first whistle and the rest follows.
+        </p>
+        <p className="text-gray-500">
+          On a game you added (and for moderators), you can also click a name to record an event
+          for that player, or drag players between positions and the bench to sub.
+        </p>
+      </>
     ),
   },
   {
@@ -298,12 +316,12 @@ export const TRACKER_STEPS: TutorialStep[] = [
     body: (
       <>
         <p>
-          Add as much or as little as you like — partial data is fine, wrong data isn't. Every
-          event you add is checked by other authors.
+          Add as much or as little as you like. Partial data is fine, wrong data isn't. Everyone
+          watching can vote on and suggest fixes to what you add.
         </p>
         <p className="text-gray-500">
-          Full write-ups and the stat glossary live under <strong>Help</strong>, along with a button
-          to replay this tutorial.
+          Full write-ups and the stat glossary live on the <strong>Info</strong> page, along with a
+          button to replay this tutorial.
         </p>
       </>
     ),

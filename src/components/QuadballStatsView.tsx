@@ -341,8 +341,8 @@ export default function QuadballStatsView({
             <ul className="list-disc pl-4 space-y-1 opacity-90">
               <li><strong>GP</strong> — Games Played.</li>
               <li><strong>MIN</strong> — Minutes Played.</li>
-              <li><strong>ORTG</strong> — Offensive Rating. Points scored per 25 offensive possessions while on the field.</li>
-              <li><strong>DRTG</strong> — Defensive Rating. Points conceded per 25 defensive possessions while on the field.</li>
+              <li><strong>ORTG</strong> — Offensive Rating. Team goals scored per 25 team possessions while on the field.</li>
+              <li><strong>DRTG</strong> — Defensive Rating. Goals conceded per 25 opponent possessions while on the field.</li>
               <li><strong>NET</strong> — Net Rating. ORTG minus DRTG. Positive values indicate outscoring opponents.</li>
               <li><strong>RAPM</strong> — Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact by controlling for teammates and opponents on the field simultaneously.</li>
               <li><strong>EPR</strong> — Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot or drive taken during that possession.</li>
@@ -409,8 +409,8 @@ export default function QuadballStatsView({
                 </>) : tab === 'advanced' ? (<>
                   <HeaderCell label="GP" sortKey="gamesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Games Played" />
                   <HeaderCell label="MIN" sortKey="minutesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Minutes Played" />
-                  <HeaderCell label="ORTG" sortKey="oRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Offensive Rating (Points scored per 25 offensive possessions while on field)" />
-                  <HeaderCell label="DRTG" sortKey="dRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Defensive Rating (Points conceded per 25 defensive possessions while on field)" />
+                  <HeaderCell label="ORTG" sortKey="oRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Offensive Rating (Team goals scored per 25 team possessions while on field)" />
+                  <HeaderCell label="DRTG" sortKey="dRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Defensive Rating (Goals conceded per 25 opponent possessions while on field)" />
                   <HeaderCell label="NET" sortKey="netRtg" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Net Rating (ORTG - DRTG)" />
                   <HeaderCell label="RAPM" sortKey="rapm" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Regularized Adjusted Plus-Minus" />
                   <HeaderCell label="CVA" sortKey="cva" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} tooltip="Chaser Value Added (Overall estimated goals added/saved per 20 minutes vs league average chaser)" />

@@ -23,6 +23,11 @@ interface UseTutorialArgs {
   ready: boolean;
   /** Current app state the steps can read and drive. */
   app: TutorialAppState;
+  /**
+   * Start by itself the first time the user reaches the screen. Defaults to true (page tours).
+   * Task tours pass false: they only run when asked for from the Info page.
+   */
+  autoStart?: boolean;
 }
 
 /** Let the screen settle before spotlighting anything. */
@@ -36,7 +41,7 @@ const MOBILE_QUERY = '(max-width: 1023px)'; // Tailwind's `lg` breakpoint
  * Auto-starts once per session the first time a signed-in user reaches the
  * tour's screen, and exposes `replay()` for the Info page.
  */
-export function useTutorial({ tourId, uid, ready, app }: UseTutorialArgs) {
+export function useTutorial({ tourId, uid, ready, app, autoStart = true }: UseTutorialArgs) {
   const [run, setRun] = useState(false);
 
   // Everything the steps read goes through refs so `ctx` keeps a stable
@@ -65,11 +70,17 @@ export function useTutorial({ tourId, uid, ready, app }: UseTutorialArgs) {
       setRightPanelTab: tab => appRef.current.setRightPanelTab(tab),
       setIsExpandedLayout: expanded => appRef.current.setIsExpandedLayout(expanded),
       setCreateTab: tab => appRef.current.setCreateTab(tab),
+      setEventsHeaderExpanded: expanded => appRef.current.setEventsHeaderExpanded(expanded),
+      setAddGameOpen: open => appRef.current.setAddGameOpen(open),
+      setFilmPanel: panel => appRef.current.setFilmPanel(panel),
       get isExpandedLayout() {
         return appRef.current.isExpandedLayout;
       },
       get role() {
         return appRef.current.role;
+      },
+      get isSignedIn() {
+        return appRef.current.isSignedIn;
       },
       get canRecord() {
         return appRef.current.canRecord;
@@ -90,17 +101,23 @@ export function useTutorial({ tourId, uid, ready, app }: UseTutorialArgs) {
     window.setTimeout(() => setRun(true), 0);
   }, []);
 
-  // Leaving the screen ends the run — the tour's targets are gone.
-  useEffect(() => {
-    if (!ready) setRun(false);
-  }, [ready]);
-
   const autoStartedRef = useRef(false);
+  const runRef = useRef(run);
+  runRef.current = run;
+
+  // Leaving the screen ends the run — the tour's targets are gone. A tour cut short this way
+  // (not finished, not skipped) is still due, so it starts again once the screen is back. That
+  // is also how a page tour waits behind a task tour that started at the same moment.
+  useEffect(() => {
+    if (ready) return;
+    if (runRef.current) autoStartedRef.current = false;
+    setRun(false);
+  }, [ready]);
 
   useEffect(() => {
     if (!ready || !uid || autoStartedRef.current) return;
 
-    const shouldStart = isTourForced(tourId) || isTourPending(tourId, uid) || !hasSeenTour(tourId, uid);
+    const shouldStart = isTourForced(tourId) || isTourPending(tourId, uid) || (autoStart && !hasSeenTour(tourId, uid));
     if (!shouldStart) return;
 
     const timer = window.setTimeout(() => {
@@ -110,7 +127,7 @@ export function useTutorial({ tourId, uid, ready, app }: UseTutorialArgs) {
     }, AUTO_START_DELAY_MS);
 
     return () => window.clearTimeout(timer);
-  }, [tourId, ready, uid]);
+  }, [tourId, ready, uid, autoStart]);
 
   const finish = useCallback(() => {
     setRun(false);

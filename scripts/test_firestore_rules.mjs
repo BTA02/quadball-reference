@@ -10,7 +10,7 @@ import {
   assertSucceeds,
   assertFails,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc, deleteDoc, getDoc, deleteField } from 'firebase/firestore';
+import { doc, setDoc, updateDoc, deleteDoc, getDoc, deleteField, arrayUnion, arrayRemove } from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-rules-check';
 const ADMIN_EMAIL = 'andrew.axtell@gmail.com';
@@ -350,6 +350,89 @@ await it('a game may NOT be created without an id', async () => {
 
 await it('an author may NOT write aggregated data', async () => {
   await assertFails(setDoc(doc(asAuthor(), 'aggregated', 'games'), { data: [] }));
+});
+
+console.log('\nauthors adding a game (Track tab)');
+
+const authorGame = (id, overrides = {}) => ({
+  id, seasonId: 's1', homeTeamId: 'team1', awayTeamId: 'team2', isVerified: false,
+  homeCompletion: 'none', awayCompletion: 'none', authorId: AUTHOR_UID, authorTeamId: '', ...overrides,
+});
+
+await it('an author may create a new, untracked game in their own name', async () => {
+  await assertSucceeds(setDoc(doc(asAuthor(), 'games', 'author-game'), authorGame('author-game')));
+});
+
+await it('an anonymous session may NOT create a game', async () => {
+  await assertFails(setDoc(doc(asAnon(), 'games', 'anon-game'), authorGame('anon-game', { authorId: ANON_UID })));
+});
+
+await it('an author may NOT create a game in someone else\'s name', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'games', 'other-game'), authorGame('other-game', { authorId: OTHER_UID })));
+});
+
+await it('an author may NOT create a game already marked complete', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'games', 'done-game'), authorGame('done-game', { homeCompletion: 'complete' })));
+  await assertFails(setDoc(doc(asAuthor(), 'games', 'done-game'), authorGame('done-game', { isVerified: true })));
+});
+
+await it('an author may NOT claim a team they do not manage', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'games', 'team-game'), authorGame('team-game', { authorTeamId: 'team1' })));
+});
+
+await it('an author may NOT create a game whose id does not match its document', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'games', 'doc-a'), authorGame('doc-b')));
+});
+
+await it('an author may NOT edit a game, even their own', async () => {
+  await assertFails(updateDoc(doc(asAuthor(), 'games', 'author-game'), { tag: 'Final' }));
+});
+
+await it('an author may create a video, in their own name, for a game that exists', async () => {
+  await assertSucceeds(setDoc(doc(asAuthor(), 'videos', 'author-video'), { videoId: 'author-video', gameId: 'author-game', authorId: AUTHOR_UID, youtubeId: 'yt-author', title: 'T', createdAt: null }));
+});
+
+await it('an author may NOT create a video in someone else\'s name', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'videos', 'stolen-video'), { videoId: 'stolen-video', gameId: 'author-game', authorId: OTHER_UID, youtubeId: 'yt-s', title: 'T', createdAt: null }));
+});
+
+await it('an author may NOT create a video for a game that does not exist', async () => {
+  await assertFails(setDoc(doc(asAuthor(), 'videos', 'orphan-video'), { videoId: 'orphan-video', gameId: 'no-such-game', authorId: AUTHOR_UID, youtubeId: 'yt-x', title: 'T', createdAt: null }));
+});
+
+const existingAgg = { id: 'old-game', homeTeamId: 'team1', awayTeamId: 'team2', homeCompletion: 'complete', awayCompletion: 'complete' };
+await testEnv.withSecurityRulesDisabled(async ctx => {
+  await setDoc(doc(ctx.firestore(), 'aggregated', 'games'), { data: [existingAgg] });
+  await setDoc(doc(ctx.firestore(), 'aggregated', 'videos'), { data: [{ id: 'old-video', gameId: 'old-game' }] });
+});
+
+await it('an author may append their new game to the aggregated games list', async () => {
+  await assertSucceeds(updateDoc(doc(asAuthor(), 'aggregated', 'games'), { data: arrayUnion(authorGame('author-game')) }));
+});
+
+await it('an author may append a video for an existing game to the aggregated videos list', async () => {
+  await assertSucceeds(updateDoc(doc(asAuthor(), 'aggregated', 'videos'), { data: arrayUnion({ id: 'author-video', gameId: 'author-game', authorId: AUTHOR_UID }) }));
+});
+
+await it('an author may NOT append a video in someone else\'s name', async () => {
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'videos'), { data: arrayUnion({ id: 'v-other', gameId: 'author-game', authorId: OTHER_UID }) }));
+});
+
+await it('an author may NOT append a game that does not exist, or one marked complete', async () => {
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'games'), { data: arrayUnion(authorGame('ghost-game')) }));
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'games'), { data: arrayUnion(authorGame('author-game', { homeCompletion: 'complete' })) }));
+});
+
+await it('an author may NOT remove or rewrite aggregated entries', async () => {
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'games'), { data: arrayRemove(existingAgg) }));
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'games'), { data: [authorGame('author-game'), { ...existingAgg, homeCompletion: 'none' }] }));
+});
+
+await it('an author may NOT append to any other aggregated doc', async () => {
+  await testEnv.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'aggregated', 'players'), { data: [] });
+  });
+  await assertFails(updateDoc(doc(asAuthor(), 'aggregated', 'players'), { data: arrayUnion({ id: 'p-new' }) }));
 });
 
 console.log('\nroles');

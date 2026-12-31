@@ -15,7 +15,6 @@ import {
   Target,
   Clock,
   HelpCircle,
-  PlayCircle,
   CheckCircle2,
   XCircle,
   Search,
@@ -118,7 +117,6 @@ import SuggestionCard from './components/SuggestionCard';
 import SuggestEditForm from './components/SuggestEditForm';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import QuadballStatsView from './components/QuadballStatsView';
-import { BoxScoreHelpList } from './components/ui/BoxScore';
 import BeaterStatsView from './components/BeaterStatsView';
 import SeekerStatsView from './components/SeekerStatsView';
 import MatchMomentumView from './components/MatchMomentumView';
@@ -143,10 +141,14 @@ import { type EventTag, GOAL_TAGS, SHOT_TAGS, isTaggedType, tagsFor, toTagged, t
 import { EventIcon, EVENT_ICONS, eventImpact } from './components/ui/EventIcon';
 import { TagPill } from './components/ui/TagPill';
 import { TempPlayerDialog } from './components/TempPlayerDialog';
+import { AddGameDialog, type NewGameInput } from './components/AddGameDialog';
+import { InfoPage } from './components/InfoPage';
 import { isTempPlayerId, needsPlayer, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
 import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
+import { FILM_STEPS } from './lib/tutorial/filmSteps';
+import { ADD_GAME_STEPS, BUILD_ROSTER_STEPS, WRAP_UP_STEPS } from './lib/tutorial/taskSteps';
 import { NEEDS_PLAYER, needsUpdate } from './lib/eventTags';
 import { bySeason, gameFullName, gameParts, leagueDivisionName, matchupName, playerFullName, playerShortName, seasonName, teamFullName, teamShortName, tournamentOptions, type GameParts } from './lib/names';
 import { NeedsPlayerAlert } from './components/ui/NeedsPlayerAlert';
@@ -1852,7 +1854,7 @@ function UnifiedRosterEditor({
       </div>
 
       {/* Right Column: Editor & Players */}
-      <div className="lg:col-span-2 flex flex-col gap-6 max-h-[calc(100vh-200px)]">
+      <div data-tour="create-roster-editor" className="lg:col-span-2 flex flex-col gap-6 max-h-[calc(100vh-200px)]">
         {selectedRoster ? (
           <>
             {/* Keyboard Upsert Flow */}
@@ -1948,7 +1950,7 @@ function UnifiedRosterEditor({
             </div>
 
             {/* Current Roster */}
-            <div className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col flex-1">
+            <div data-tour="create-roster-players" className="bg-gray-50 border border-gray-200 rounded-2xl overflow-hidden flex flex-col flex-1">
               <div className="p-4 bg-gray-100 font-bold border-b border-gray-200 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2">
                   <span>Players in Roster</span>
@@ -5611,6 +5613,8 @@ export default function App() {
   const [currentVideo, setCurrentVideo] = useState<Video | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddingGame, setIsAddingGame] = useState(false);
+  // The Track tab's "Add a game" dialog (anyone signed in).
+  const [addGameOpen, setAddGameOpen] = useState(false);
   const [events, setEvents] = useState<GameEvent[]>([]);
   const [suggestions, setSuggestions] = useState<EventSuggestion[]>([]);
   // The suggest-fix / suggest-delete / suggest-missing-event modal. Reuses one piece of state
@@ -5837,7 +5841,8 @@ export default function App() {
   // same table (lib/permissions).
   const requirePermission = (action: ManageAction) => {
     if (can(effectiveRole, action)) return true;
-    toast.error(requiredRole(action) === 'admin' ? 'Only the admin can do that.' : 'Only a moderator can do that.');
+    const needed = requiredRole(action);
+    toast.error(needed === 'admin' ? 'Only the admin can do that.' : needed === 'author' ? 'Sign in with Google to do that.' : 'Only a moderator can do that.');
     return false;
   };
 
@@ -6370,7 +6375,7 @@ export default function App() {
   };
 
   // --- Guided tutorials -----------------------------------------------------
-  // Steps and copy live in src/lib/tutorial/trackerSteps.tsx and createSteps.tsx.
+  // Steps and copy live in src/lib/tutorial/*Steps.tsx; the Info page lists them all.
   const canRecordEvents = effectiveRole !== 'user';
   const canUseCreateTools = canModerate;
 
@@ -6456,47 +6461,112 @@ export default function App() {
     isWatchUngroupedAll ? [] : watchTabDefs.map(t => t.key as WatchPanelKey)
   );
 
+  // The Film tutorial asks FilmReviewView to show a side panel through this.
+  const [filmPanelRequest, setFilmPanelRequest] = useState<{ key: 'film' | 'markup' | 'bookmarks' | 'live_events' | 'rosters' | 'momentum'; n: number } | null>(null);
+  // True while the Add a game dialog is open because the tutorial opened it, so ending the
+  // tutorial early closes it again instead of leaving a form the user never asked for.
+  const addGameOpenedByTourRef = useRef(false);
+
   const tutorialApp = {
     setRightPanelTab,
     // The old Cinema Mode is now "every panel gets its own view".
     setIsExpandedLayout: (expanded: boolean) => setOutWatchPanels(expanded ? watchTabDefs.map(t => t.key as WatchPanelKey) : []),
     isExpandedLayout: isWatchUngroupedAll,
+    setEventsHeaderExpanded: (expanded: boolean) => setEventsHeaderExpandedOverride(expanded),
+    setFilmPanel: (key: NonNullable<typeof filmPanelRequest>['key']) => setFilmPanelRequest(prev => ({ key, n: (prev?.n ?? 0) + 1 })),
+    setAddGameOpen: (open: boolean) => {
+      if (open && !addGameOpen) addGameOpenedByTourRef.current = true;
+      if (!open) addGameOpenedByTourRef.current = false;
+      setAddGameOpen(open);
+    },
     setCreateTab: setManagementActiveTab,
     role: effectiveRole,
+    isSignedIn,
     canRecord: canRecordEvents,
     canCreate: canUseCreateTools,
   };
 
-  const trackerTutorial = useTutorial({
-    tourId: 'game-tracker',
-    uid: user?.uid ?? null,
-    ready: isAuthReady && view === 'tracker' && !!currentVideo && !!currentGame,
-    app: tutorialApp,
-  });
+  const uidForTours = user?.uid ?? null;
+  const onTrackGame = isAuthReady && view === 'tracker' && !!currentVideo && !!currentGame;
 
-  const createTutorial = useTutorial({
-    tourId: 'create-tools',
-    uid: user?.uid ?? null,
+  // Task tours: only from the Info page.
+  const addGameTutorial = useTutorial({
+    tourId: 'add-game', uid: uidForTours, autoStart: false, app: tutorialApp,
+    ready: isAuthReady && view === 'tracker' && !currentVideo && can(effectiveRole, 'game.add'),
+  });
+  const rosterTutorial = useTutorial({
+    tourId: 'build-roster', uid: uidForTours, autoStart: false, app: tutorialApp,
     ready: isAuthReady && view === 'manage' && canUseCreateTools,
-    app: tutorialApp,
+  });
+  const wrapUpTutorial = useTutorial({
+    tourId: 'wrap-up-game', uid: uidForTours, autoStart: false, app: tutorialApp,
+    ready: onTrackGame && canModerate,
   });
 
-  const handleReplayTutorial = () => {
-    const result = trackerTutorial.replay();
-    if (result === 'started') return;
-    if (currentVideo) {
-      // A game is loaded but we're on another view — go back to it and the
-      // pending flag picks it up from there.
-      setView('tracker');
-      return;
+  // Page tours: start by themselves the first time the page is opened. One that is due while a
+  // task tour on the same page runs waits for it to end, then starts.
+  const trackerTutorial = useTutorial({ tourId: 'game-tracker', uid: uidForTours, ready: onTrackGame && !wrapUpTutorial.isRunning, app: tutorialApp });
+  const filmTutorial = useTutorial({ tourId: 'film', uid: uidForTours, ready: isAuthReady && view === 'watch', app: tutorialApp });
+  const createTutorial = useTutorial({ tourId: 'create-tools', uid: uidForTours, ready: isAuthReady && view === 'manage' && canUseCreateTools && !rosterTutorial.isRunning, app: tutorialApp });
+
+  useEffect(() => {
+    if (!addGameTutorial.isRunning && addGameOpenedByTourRef.current) {
+      addGameOpenedByTourRef.current = false;
+      setAddGameOpen(false);
     }
-    toast.success('Tutorial will start the next time you open a game.');
+  }, [addGameTutorial.isRunning]);
+
+  // Tours for an open game: replay now if one is open, otherwise start when one is.
+  const replayGameTour = (tour: typeof trackerTutorial) => {
+    if (tour.replay() === 'started') return;
+    if (currentVideo) { setView('tracker'); return; }
+    setView('tracker');
+    toast.success('Open any game and the tutorial will start.');
   };
+
+  const handleReplayTutorial = () => replayGameTour(trackerTutorial);
 
   const handleReplayCreateTutorial = () => {
     // Unlike the tracker, we can just take them straight there.
     if (createTutorial.replay() === 'pending') { setManagementActiveTab(DEFAULT_MANAGE_SECTION); setView('manage'); }
   };
+
+  /** Every tutorial the Info page offers, in the order it lists them. */
+  const tutorialCatalog: {
+    id: string; title: string; where: string; description: string;
+    audience: 'everyone' | 'signedIn' | 'moderator'; play: () => void;
+  }[] = [
+    {
+      id: 'game-tracker', audience: 'everyone', title: 'Watching and tracking a game', where: 'Tracker, with a game open',
+      description: 'The video, the live score, the event log and how to vote or suggest fixes, and (signed in) recording events and subs.',
+      play: handleReplayTutorial,
+    },
+    {
+      id: 'film', audience: 'everyone', title: 'Reviewing film', where: 'Film',
+      description: 'Playing a file or a game’s YouTube video, matching it to the game, drawing, frame steps and bookmarks.',
+      play: () => { if (filmTutorial.replay() === 'pending') setView('watch'); },
+    },
+    {
+      id: 'add-game', audience: 'signedIn', title: 'Adding a game to track', where: 'Tracker',
+      description: 'Checking it isn’t already there, adding it from its YouTube link, and what Needs ID means.',
+      play: () => { setCurrentVideo(null); if (addGameTutorial.replay() === 'pending') setView('tracker'); },
+    },
+    {
+      id: 'create-tools', audience: 'moderator', title: 'The Manage tab', where: 'Manage',
+      description: 'How games, teams, rosters, tournaments and players fit together, and the order to add them in.',
+      play: handleReplayCreateTutorial,
+    },
+    {
+      id: 'build-roster', audience: 'moderator', title: 'Building a roster', where: 'Manage › Rosters',
+      description: 'Adding a team’s roster for a season, copying last season’s, and adding players with their numbers.',
+      play: () => { setManagementActiveTab('rosters'); if (rosterTutorial.replay() === 'pending') setView('manage'); },
+    },
+    {
+      id: 'wrap-up-game', audience: 'moderator', title: 'Wrapping up a game', where: 'Tracker, with a game open',
+      description: 'Clearing Needs Updates, settling suggestions, and marking each team complete so its stats publish.',
+      play: () => replayGameTour(wrapUpTutorial),
+    },
+  ];
 
   // Roster Listeners for current video
   useEffect(() => {
@@ -8375,17 +8445,38 @@ export default function App() {
     }
   };
 
+  // Manage > Games submits through here, with the form's state.
   const handleSearchVideo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requirePermission('game.add')) return;
     if (!searchQuery) return;
-    setIsAddingGame(true);
+    await addGame({
+      youtube: searchQuery,
+      homeTeamId: newVideoData.homeTeamId,
+      awayTeamId: newVideoData.awayTeamId,
+      seasonId: newVideoData.seasonId || '',
+      tournamentId: newVideoData.tournamentId || '',
+      leagueId: newVideoData.leagueId || '',
+      division: newVideoData.division || '',
+      date: newVideoData.date || '',
+      tag: newVideoData.tag || '',
+      gameId: newVideoData.gameId,
+    });
+  };
+
+  /**
+   * Make a game and its video, then open it on the Track tab. Anyone signed in may (game.add);
+   * firestore.rules lets an author create only a new, untracked game in their own name.
+   * Resolves true when the game was added or an existing copy was opened instead.
+   */
+  const addGame = async (input: NewGameInput & { gameId?: string }): Promise<boolean> => {
+    if (!requirePermission('game.add')) return false;
 
     // Robust YouTube ID extraction
     const extractYoutubeId = (url: string) => {
+      url = url.trim();
       if (url.length === 11 && /^[a-zA-Z0-9_-]{11}$/.test(url)) return url;
       const patterns = [
-        /(?:v=|\/v\/|embed\/|youtu\.be\/|shorts\/|\/u\/\w\/|watch\?v=)([^#&?]*)/,
+        /(?:v=|\/v\/|embed\/|youtu\.be\/|shorts\/|live\/|\/u\/\w\/|watch\?v=)([^#&?]*)/,
         /youtube\.com\/watch\?.*v=([^#&?]*)/,
         /youtu\.be\/([^#&?]*)/
       ];
@@ -8396,33 +8487,47 @@ export default function App() {
       return null;
     };
 
-    const youtubeId = extractYoutubeId(searchQuery);
+    const youtubeId = extractYoutubeId(input.youtube);
     if (!youtubeId) {
       toast.error("Please enter a valid YouTube URL or 11-character Video ID.");
-      setIsAddingGame(false);
-      return;
+      return false;
     }
 
-    const homeId = newVideoData.homeTeamId;
-    const awayId = newVideoData.awayTeamId;
-    const seasonId = newVideoData.seasonId;
-    const gameDate = newVideoData.date || null;
-    const leagueId = newVideoData.leagueId || null;
-    const division = newVideoData.division || null;
-    const tournamentId = newVideoData.tournamentId || null;
+    const homeId = input.homeTeamId;
+    const awayId = input.awayTeamId;
+    const seasonId = input.seasonId;
+    const gameDate = input.date || null;
+    const leagueId = input.leagueId || null;
+    const division = input.division || null;
+    const tournamentId = input.tournamentId || null;
+    const tag = input.tag.trim() || null;
 
     if (!homeId || !awayId || (!seasonId && !tournamentId && !leagueId)) {
       toast.error("Please select Home Team, Away Team, and Event/Season/League constraints.");
-      setIsAddingGame(false);
-      return;
+      return false;
     }
+
+    // The same video twice splits one game's events across two copies. An author is sent to the
+    // existing one; a moderator may go ahead, since one stream can hold several games.
+    const existing = videos.find(v => extractYoutubeId(v.youtubeId || '') === youtubeId && games.some(g => g.id === v.gameId));
+    if (existing) {
+      if (!canModerate) {
+        toast.info('That video is already on the site, so we opened it for you.');
+        setCurrentVideo(existing);
+        setView('tracker');
+        return true;
+      }
+      if (!confirm('A game already uses this video. Add another game for it anyway?')) return false;
+    }
+
+    setIsAddingGame(true);
 
     const homeTeam = teams.find(t => t.id === homeId);
     const awayTeam = teams.find(t => t.id === awayId);
     const homeName = homeTeam?.nickname || homeTeam?.name || 'Home';
     const awayName = awayTeam?.nickname || awayTeam?.name || 'Away';
 
-    const gId = newVideoData.gameId?.trim() || `game_${crypto.randomUUID()}`;
+    const gId = input.gameId?.trim() || `game_${crypto.randomUUID()}`;
     const vId = crypto.randomUUID();
 
     const normalizedSeasonId = tournamentId ? null : seasonId || null;
@@ -8430,8 +8535,10 @@ export default function App() {
     const normalizedDivision = (tournamentId || seasonId) ? null : division || null;
 
     // SET VIDEO LOCALLY FIRST — so the embed renders immediately regardless of Firestore
+    // authorId gives whoever added the video the Players panel's click-to-record and drag-to-sub.
+    const authorId = user?.uid || '';
     const localVideo: Video = {
-      id: vId, youtubeId, videoId: vId, gameId: gId,
+      id: vId, youtubeId, videoId: vId, gameId: gId, authorId,
       title: `${homeName} vs ${awayName}`, createdAt: new Date()
     } as Video;
     setCurrentVideo(localVideo);
@@ -8441,7 +8548,7 @@ export default function App() {
 
     // Also inject local game + teams into state so scoreboard shows names immediately
     if (!games.find(g => g.id === gId)) {
-      setGames(prev => [...prev, { id: gId, seasonId: normalizedSeasonId, homeTeamId: homeId, awayTeamId: awayId, tag: newVideoData.tag, date: gameDate, leagueId: normalizedLeagueId, division: normalizedDivision, tournamentId, createdAt: new Date() } as any]);
+      setGames(prev => [...prev, { id: gId, seasonId: normalizedSeasonId, homeTeamId: homeId, awayTeamId: awayId, tag, date: gameDate, leagueId: normalizedLeagueId, division: normalizedDivision, tournamentId, createdAt: new Date() } as any]);
     }
 
     // Background Firestore sync (best-effort)
@@ -8453,7 +8560,7 @@ export default function App() {
 
       if (!gameSnap.exists()) {
         await setDoc(gameRef, {
-          id: gId, homeTeamId: homeId, awayTeamId: awayId, isVerified: false, homeCompletion: 'none', awayCompletion: 'none', createdAt: serverTimestamp(), tag: newVideoData.tag || null, date: gameDate, 
+          id: gId, homeTeamId: homeId, awayTeamId: awayId, isVerified: false, homeCompletion: 'none', awayCompletion: 'none', createdAt: serverTimestamp(), tag, date: gameDate, 
           tournamentId: tournamentId || null, 
           seasonId: normalizedSeasonId, 
           leagueId: normalizedLeagueId, 
@@ -8467,7 +8574,7 @@ export default function App() {
 
       // Auto-heal the Games cache safely without string duplication
       await updateDoc(doc(db, 'aggregated', 'games'), {
-        data: arrayUnion({ id: gId, homeTeamId: homeId, awayTeamId: awayId, isVerified: false, homeCompletion: 'none', awayCompletion: 'none', createdAt: gCreatedAt, tag: newVideoData.tag || null, date: gameDate, 
+        data: arrayUnion({ id: gId, homeTeamId: homeId, awayTeamId: awayId, isVerified: false, homeCompletion: 'none', awayCompletion: 'none', createdAt: gCreatedAt, tag, date: gameDate, 
           tournamentId: tournamentId || null, 
           seasonId: normalizedSeasonId, 
           leagueId: normalizedLeagueId, 
@@ -8479,22 +8586,23 @@ export default function App() {
       // Always Provision Unique Video Document 1:1 Mapping to Game
       const vCreatedAt = new Date().toISOString();
       await setDoc(doc(db, 'videos', vId), {
-        youtubeId, videoId: vId, gameId: gId,
+        youtubeId, videoId: vId, gameId: gId, authorId,
         title: `${homeName} vs ${awayName}`, createdAt: serverTimestamp()
       });
 
       // Safely Update Video cache tracking
       await updateDoc(doc(db, 'aggregated', 'videos'), {
-        data: arrayUnion({ id: vId, videoId: vId, youtubeId, gameId: gId, title: `${homeName} vs ${awayName}`, createdAt: vCreatedAt })
+        data: arrayUnion({ id: vId, videoId: vId, youtubeId, gameId: gId, authorId, title: `${homeName} vs ${awayName}`, createdAt: vCreatedAt })
       }).catch(() => { });
 
       // Fetch latest arrays so the UI reacts instantly
       loadGlobalData();
-      toast.success('Game and Stream initialized successfully!');
+      toast.success('Game added. You can start recording.');
     } catch (error) {
       console.warn('Firestore sync failed (video still loaded locally):', error);
       toast.error('Warning: Backend sync failed. Game only saved locally for this session.');
     }
+    return true;
   };
 
   const formatTime = (seconds: number) => {
@@ -8772,7 +8880,7 @@ export default function App() {
                             <RefreshCcw className="w-3 h-3" />
                           </button>
                         )}
-                        <select value={eventsFilter} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
+                        <select data-tour="events-filter" value={eventsFilter} onChange={e => setEventsFilterSet(e.target.value)} className="flex-1 min-w-0 text-[10px] font-bold text-gray-600 bg-white border border-gray-200 rounded-md py-1.5 px-2 outline-none focus:border-red-300 focus:ring-1 focus:ring-red-200 shadow-sm appearance-none">
                           <option value="all">All Events</option>
                           <option value="all_no_subs">All (No Subs)</option>
                           {currentGame?.homeTeamId && <option value="home_focused">Home Focused</option>}
@@ -8790,7 +8898,7 @@ export default function App() {
                       </div>
                       {eventsHeaderExpanded && (
                         <>
-                          <div className="flex items-center gap-2">
+                          <div data-tour="events-tools" className="flex items-center gap-2">
                             <div className="flex-1 flex bg-white border border-gray-200 rounded-md p-0.5 shadow-sm">
                               {([
                                 { key: 'full' as const, icon: <Eye className="w-3 h-3" />, label: 'Full' },
@@ -8853,7 +8961,7 @@ export default function App() {
                             </div>
                           )}
                           {!eventsViewOnly && canModerate && currentGame && (
-                            <div className="flex flex-col gap-1.5">
+                            <div data-tour="tracking-complete" className="flex flex-col gap-1.5">
                               <p className="text-[9px] font-bold uppercase tracking-widest text-gray-400">Tracking Complete</p>
                               {/* Completion is per team, so whoever tracked one side can publish that
                                   side's stats without waiting for anyone to cover the other. Both rows
@@ -9950,6 +10058,7 @@ export default function App() {
                       );
                       const addTempButton = (teamId?: string) => teamId ? (
                         <button
+                          data-tour="temp-player"
                           onClick={() => setTempDialog({ teamId })}
                           className="py-1 text-[10px] font-semibold text-gray-400 hover:text-gray-700 rounded border border-dashed border-gray-200 hover:border-gray-400"
                         >+ Temp player</button>
@@ -10346,6 +10455,17 @@ export default function App() {
           />
         );
       })()}
+      {addGameOpen && (
+        <AddGameDialog
+          teams={[...teams].sort((a, b) => a.name.localeCompare(b.name)).map(t => ({ value: t.id, label: t.name }))}
+          tournaments={tournamentOptions(tournaments, seasons, leagues)}
+          seasons={[...seasons].sort(bySeason(leagues)).map((s: any) => ({ value: s.id, label: seasonName(s, leagues) }))}
+          leagues={leagues}
+          saving={isAddingGame}
+          onSubmit={addGame}
+          onClose={() => setAddGameOpen(false)}
+        />
+      )}
       <SiteNav
         view={view}
         onNavigate={v => setView(v)}
@@ -10370,233 +10490,10 @@ export default function App() {
             onPlayerLink={handleFilmPlayerLink}
             renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : k === 'rosters' ? renderRostersBody(['home', 'away']) : k === 'momentum' ? renderMomentumBody() : null)}
             renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
+            showPanel={filmPanelRequest}
           />
         ) : view === 'info' ? (
-          <div className="max-w-4xl mx-auto space-y-8">
-            <div className="bg-white rounded-xl shadow-sm border p-8 space-y-10">
-            {user && (
-              <div className="p-5 bg-red-50/60 border border-red-100 rounded-xl space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
-                    <h3 className="text-lg font-extrabold text-gray-900">Game tracker tutorial</h3>
-                    <p className="text-sm text-gray-600 mt-1">
-                      A guided walkthrough of watching and recording a game, pointing at the real buttons as you go.
-                    </p>
-                  </div>
-                  <button
-                    onClick={handleReplayTutorial}
-                    className="shrink-0 flex items-center justify-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-bold transition-all active:scale-95"
-                  >
-                    <PlayCircle className="w-4 h-4" />
-                    Replay
-                  </button>
-                </div>
-
-                {canUseCreateTools && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-red-100 pt-4">
-                    <div>
-                      <h3 className="text-lg font-extrabold text-gray-900">Create tools tutorial</h3>
-                      <p className="text-sm text-gray-600 mt-1">
-                        The moderator walkthrough for building teams, players, rosters and games.
-                      </p>
-                    </div>
-                    <button
-                      onClick={handleReplayCreateTutorial}
-                      className="shrink-0 flex items-center justify-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-bold transition-all active:scale-95"
-                    >
-                      <PlayCircle className="w-4 h-4" />
-                      Replay
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">How to Track a Game</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>While watching a video, <strong>Events</strong> show the events that happen during the game. For spectators, that's where they can upvote and downvote events. For signed-in users, they will have a <strong>Record</strong> tab where they can (optionally) record the various game events that happen. Adding events to the proper timestamp of the video will ensure stats are calculated accurately.</p>
-                <p>Anyone can add any amount of events, and they will be accessible globally. It isn't important to get everything done, just that any event added is accurate.</p>
-                <p>The <strong>GameCast</strong> tab shows the various events in a more condensed format. The <strong>Players</strong> tab shows the players on each team. Each player's basic performance is shown under their name.</p>
-                <p>For authors, the Players tab also allows for a different way to add stats. Clicking on a name pops up a quick access to recording an event. Dragging and dropping allows for substitutions as well.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Reviewing Film</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>The <strong>Watch</strong> tab is for film sessions: a coach shares their screen and walks the team through a game. It plays the game's YouTube video, or a file on your own computer. A file makes rewinding, frame stepping and seeking instant, and nothing is uploaded.</p>
-                <p>Pick a game in the <strong>Game</strong> panel to play its YouTube video, which already matches the game's events. A file works without a game too, for plain film study. To add the game's events to it, pick its game and say when the first whistle is in your video, and the event times are converted to match it. That only lasts for your session and never changes the game's events. After that <strong>Events</strong>, <strong>Players</strong>, <strong>Momentum</strong> and the scoreboard follow the file, the same way they do on Track.</p>
-                <p>The <strong>Markup</strong> panel has skip and frame buttons, a shuttle slider for smooth rewinding, playback speed, and pen, circle, arrow and Q and B marker tools for drawing on the picture. Drawing, frame steps and the shuttle need a file. <strong>Bookmarks</strong> keeps a list of moments to come back to.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Suggesting an Edit</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Every event has two extra icons next to the up/down vote buttons: a speech-bubble icon to <strong>suggest a fix</strong>, and a circle-slash icon to <strong>suggest a removal</strong>. Both are open to everyone, signed in or not.</p>
-                <p>A downvote is a quick "something's off here." A suggestion is the fix itself: what the event should actually say. A removal suggestion asks you to pick the closest reason from a short list.</p>
-                <p>There's also a "+" button near the top of the Events tab to <strong>suggest a missing event</strong>: a goal, assist, or anything else that wasn't tracked. Team and player choices are limited to whoever's actually in the game.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become an Author</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Just... sign in. That's it. Any event you author counts immediately — nothing waits on approval. If an event is wrong, votes and suggested edits are how it gets corrected, not hidden.</p>
-                <p>Where those events show up on the Stats page depends on tracking being finished. Completeness is tracked per team, so once one team's events are all in, that team's stats publish on the <strong>With Partial Games</strong> tab even if nobody has covered the other side yet. Games with both teams finished appear under <strong>Complete Games</strong>, which is what the Stats page shows by default. The <strong>All Stats</strong> tab skips the wait: it counts every game with any events recorded, finished or not, so you can see your entries as soon as you save them.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Become a Moderator</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>Moderators get the <strong>Manage</strong> tab, which is where games, teams, rosters, tournaments and players are made. Authors can only pick from what already exists, so when something is missing, a moderator has to add it.</p>
-                <p>Moderator access is granted by hand. To be added, email <a href="mailto:quadballreference@gmail.com" className="text-red-600 font-bold hover:underline">quadballreference@gmail.com</a> or message <a href="https://www.reddit.com/user/quadballreference" target="_blank" rel="noopener noreferrer" className="text-red-600 font-bold hover:underline">u/quadballreference</a> on Reddit.</p>
-                <p>Either way, include the email address you sign in with — the role is attached to that address, so we can't grant it without one.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Keeping Your Stats Off the Site</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>If you'd rather not be listed on the stat pages, we'll take you off them. Email <a href="mailto:quadballreference@gmail.com" className="text-red-600 font-bold hover:underline">quadballreference@gmail.com</a> or message <a href="https://www.reddit.com/user/quadballreference" target="_blank" rel="noopener noreferrer" className="text-red-600 font-bold hover:underline">u/quadballreference</a> on Reddit with the name you play under and the team you played for, so we take the right person off.</p>
-                <p>Once you're hidden, your name stops appearing on the leaderboards, in the Lists, and in search, and your player page is no longer viewable. Your events stay in the games they belong to, so box scores and every team and league total still read correctly — nothing has to be re-tracked, and asking to be put back is just as easy.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Add A Game</h2>
-              <div className="space-y-4 text-gray-700 leading-relaxed text-sm">
-                <p>After signing in, authors can add videos from the Tracker tab. Adding a new video is the first step in tracking stats for a game. Once added, any author can start recording events — and you only have to do one team's worth: a moderator marks that team complete and its stats go live on their own.</p>
-              </div>
-            </div>
-
-            <div className="mb-12">
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Appendix</h2>
-              <div className="space-y-6 text-gray-700 leading-relaxed text-sm">
-                <div>
-                  <h3 className="font-bold text-gray-900 border-b pb-1 mb-2">Quadball Possessions</h3>
-                  <p>Every possession ends in either a <strong>shot</strong>, <strong>goal</strong>, or <strong>turnover</strong> by the offense. Shots and goals are assigned to individuals. Turnovers <em>can</em> be assigned to individuals, but that should be reserved for turnover-worthy plays. It is too difficult to truly assign a turnover, so leaving it to the team in general will still allow it to be used in some stats (TOV%, for example).</p>
-                </div>
-                <div>
-                  <h3 className="font-bold text-gray-900 border-b pb-1 mb-2">Subbing</h3>
-                  <p>Sub In players before the first whistle, and that's enough. As players sub in and out, you can use the sub out option to replace players on pitch more quickly. You can also sub players on the Players tab.</p>
-                </div>
-                <div>
-                  <h3 className="font-bold text-gray-900 border-b pb-1 mb-2">Control</h3>
-                  <p>Marking dodgeball control between home and away teams helps track beater and team-wide contextual stats. Control changes do not have a player associated with it. It is too difficult to discern who is "responsible" in the complex interplay of the game.</p>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <h2 className="text-3xl font-extrabold border-b pb-4 text-gray-900 mb-6">Statistics Glossary</h2>
-              <p className="text-gray-500">Definitions for all statistics recorded and calculated in Quadball Reference.</p>
-            </div>
-
-            <section>
-              <h3 className="text-2xl font-bold mb-4 text-red-800 flex items-center gap-2"><Trophy className="w-6 h-6" /> Quadball (Chasers & Keepers)</h3>
-
-              <div className="space-y-6">
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Box Score — Counting Stats</h4>
-                  <BoxScoreHelpList className="space-y-3 text-sm text-gray-700" labelClassName="text-gray-900 w-16 inline-block" sep=" " />
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Rate Score — Per-Game &amp; Pace-Adjusted Rates</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-16 inline-block">G/G</strong> Goals per Game.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">A/G</strong> Assists per Game.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">PTS/G</strong> Points (Goals + Assists) per Game.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">G/20</strong> Goals per 20 minutes played. Normalizes for different playing times.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">A/20</strong> Assists per 20 minutes played.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">PTS/20</strong> Points per 20 minutes played.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">G/25</strong> Goals per 25 possessions. Adjusts for pace differences between games.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">A/25</strong> Assists per 25 possessions.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">PTS/25</strong> Points per 25 possessions.</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Plus/Minus — On-Field Impact</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-16 inline-block">+</strong> Plus. Total goals scored by the player's team while they are on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">−</strong> Minus. Total goals conceded by the player's team while they are on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">+:−</strong> Plus-to-Minus Ratio. Team goals scored ÷ Team goals conceded while on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">Off+:−</strong> Off-Field Ratio. The team's plus-to-minus ratio when this player is NOT on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">REL +:−</strong> Relative Value. The player's on-field ratio divided by the off-field ratio. Values above 1.0 indicate the team performs better with the player on the field.</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Advanced — Efficiency &amp; Impact Metrics</h4>
-                  <p className="text-xs text-gray-500 mb-1">Possessions are inferred dynamically — a team possession ends when a Goal, Shot, or Turnover occurs while a player is on the field.</p>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-16 inline-block">ORTG</strong> Offensive Rating. Points scored per 25 offensive possessions while on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">DRTG</strong> Defensive Rating. Points conceded per 25 defensive possessions while on the field.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">NET</strong> Net Rating. ORTG minus DRTG. Positive values indicate outscoring opponents.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">RAPM</strong> Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact by controlling for teammates and opponents on the field simultaneously.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">CVA</strong> Chaser Value Added. Overall estimated goals added/saved per 20 minutes vs. league average chaser.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">EPR</strong> Empty Possession Rate. Percentage of offensive possessions that are "empty" — ending in a turnover with no shot or drive taken during that possession.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">fEPR</strong> Forced Empty Possession Rate. Percentage of defensive possessions where the opponent's possession was "empty" — they turned the ball over without getting off a shot or drive.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">USG%</strong> Usage Rate. Estimates the percentage of team possessions a player is directly involved in (Goals + Assists + Shots + Turnovers ÷ Team Possessions while on field).</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">GmSc</strong> Game Score. A composite single-number rating of overall productivity based on counting stats.</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Team Aggregates</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-16 inline-block">G</strong> Total Goals scored by the team.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">A</strong> Total Assists recorded by the team.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">Ms</strong> Misses, Shot. Thrown shots that did not score.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">Md</strong> Misses, Drive. Drives that did not score.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">M</strong> Misses. Every missed chance, tagged or not.</li>
-                    <li><strong className="text-gray-900 w-16 inline-block">TO</strong> Turnovers.</li>
-                  </ul>
-                </div>
-              </div>
-            </section>
-
-            <section>
-              <h3 className="text-2xl font-bold mb-4 text-purple-800 flex items-center gap-2"><Target className="w-6 h-6" /> Beaters (Pairs & Solo)</h3>
-              <div className="space-y-6">
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Team Aggregates</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-20 inline-block">GP</strong> Games Played.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">CTRL</strong> Control Minutes. Minutes the team held dodgeball control while on field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">TOT</strong> Total Minutes. Total game-clock minutes played for this pair or individual.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">CTRL%</strong> Control %. Percentage of possession time the team has active dodgeball control.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">CTRL/G</strong> Control Minutes per Game.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">Opp CTRL%</strong> Opponent Control %. Percentage of possession time the opponent has active dodgeball control.</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h4 className="font-bold text-gray-900 uppercase tracking-widest text-sm mb-2 opacity-70 border-b pb-1">Pairs &amp; Solo</h4>
-                  <ul className="space-y-3 text-sm text-gray-700">
-                    <li><strong className="text-gray-900 w-20 inline-block">GP</strong> Games Played.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">+</strong> Plus. Goals scored by the team while this beater/pair was active.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">−</strong> Minus. Goals conceded by the team while this beater/pair was active.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">+/−</strong> Plus/Minus. Point differential while this beater/pair was active.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">CTRL</strong> Control Minutes. Minutes the team held dodgeball control while on field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">TOT</strong> Total game-clock minutes played for this pair or individual.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">CTRL%</strong> Percentage of possession time the team maintained dodgeball control.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">+:−</strong> Ratio of Plus to Minus.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">Off+:−</strong> Ratio of Plus to Minus while this beater/pair is off the field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">REL +:−</strong> Relative Value (The plus-minus ratio compared to the off-field ratio).</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">RAPM</strong> Regularized Adjusted Plus-Minus. A ridge-regression model that isolates individual impact controlling for teammates and opponents on field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">EPR</strong> Empty Possession Rate while on field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">fEPR</strong> Forced Empty Possession Rate while on field.</li>
-                    <li><strong className="text-gray-900 w-20 inline-block">BVA</strong> Beater Value Added. Overall estimated goals added/saved per 20 minutes of possession vs. league average beater.</li>
-                  </ul>
-                </div>
-              </div>
-            </section>
-            </div>
-          </div>
+          <InfoPage tutorials={tutorialCatalog} isSignedIn={effectiveRole !== 'user'} canModerate={canModerate} onSignIn={signIn} />
         ) : view === 'manage' && canModerate ? (
           <ManagementView
             leagues={leagues}
@@ -10908,6 +10805,8 @@ export default function App() {
             filters={trackFilters}
             onFiltersChange={setTrackFilters}
             onOpen={v => setCurrentVideo(v)}
+            onAddGame={can(effectiveRole, 'game.add') ? () => setAddGameOpen(true) : undefined}
+            onSignIn={can(effectiveRole, 'game.add') ? undefined : signIn}
           />
         ) : (
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 overflow-y-auto lg:overflow-y-hidden lg:overflow-x-auto">
@@ -11087,12 +10986,26 @@ export default function App() {
       `}</style>
 
       {/* Global Command Palette (Cmd+K) */}
+      {/* One tour on screen at a time: a task tour asked for from Info goes first, and a page
+          tour that was also due waits until it's done. */}
       {view === 'tracker' && currentVideo && (
-        <TutorialOverlay steps={TRACKER_STEPS} {...trackerTutorial.tourProps} />
+        wrapUpTutorial.isRunning
+          ? <TutorialOverlay steps={WRAP_UP_STEPS} {...wrapUpTutorial.tourProps} />
+          : <TutorialOverlay steps={TRACKER_STEPS} {...trackerTutorial.tourProps} />
+      )}
+
+      {view === 'tracker' && !currentVideo && (
+        <TutorialOverlay steps={ADD_GAME_STEPS} {...addGameTutorial.tourProps} />
+      )}
+
+      {view === 'watch' && (
+        <TutorialOverlay steps={FILM_STEPS} {...filmTutorial.tourProps} />
       )}
 
       {view === 'manage' && canUseCreateTools && (
-        <TutorialOverlay steps={CREATE_STEPS} {...createTutorial.tourProps} />
+        rosterTutorial.isRunning
+          ? <TutorialOverlay steps={BUILD_ROSTER_STEPS} {...rosterTutorial.tourProps} />
+          : <TutorialOverlay steps={CREATE_STEPS} {...createTutorial.tourProps} />
       )}
 
       {isCommandPaletteOpen && (
