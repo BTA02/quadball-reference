@@ -20,7 +20,6 @@ export type NavSection = 'stats' | 'tracker' | 'watch' | 'info';
 export function sectionForView(view: string): NavSection | null {
   switch (view) {
     case 'stats':
-    case 'review':
     case 'lists':
     case 'playerProfile':
     case 'teamProfile':

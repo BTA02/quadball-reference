@@ -130,7 +130,6 @@ import StatsFilters from './components/StatsFilters';
 import {
   LEADERS_ONLY_FORCED,
 } from './lib/leadersOnly';
-import GameCastView from './components/GameCastView';
 import RecentEventsView from './components/RecentEventsView';
 import { StatsTabSelector, StatsTabButton } from './components/ui/StatsTable';
 import { enrichEventsWithGameTime, getScoreboardName } from './lib/statsComputations';
@@ -5538,9 +5537,9 @@ const WATCH_PANEL_WIDTH: Record<WatchPanelKey, number> = {
   momentum: 340,
 };
 
-type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'review' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
+type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
 
-const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'review', 'info', 'lists'];
+const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'info', 'lists'];
 
 // Parses a location hash into the routing/filter state it represents.
 //
@@ -5596,6 +5595,8 @@ function parseHashRoute(hashFull: string): {
     if (route === 'help') return { ...base, view: 'info' };
     // Create was folded into Manage; keep old links working.
     if (route === 'create') return { ...base, view: 'manage' };
+    // The GameCast page (#/review) was removed; old links land on Stats.
+    if (route === 'review') return { ...base, view: 'stats', isStats: true };
     // 'lists' is intentionally excluded from any nav UI — it's a hidden page,
     // reachable only by navigating directly to #/lists.
     if (SIMPLE_ROUTES.includes(route)) return { ...base, view: route as RouteView };
@@ -6325,7 +6326,7 @@ export default function App() {
   // Profile and lists views read off the same registry, so they must be listed here too — otherwise a direct
   // link to e.g. #/player/<id> lands on a view that never triggers the load and renders with no stats.
   // 'manage' is here for the Activity section's leaderboard, which is built from the same registry.
-  const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'review', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'manage'];
+  const EVENT_BACKED_VIEWS: ViewState[] = ['stats', 'lists', 'playerProfile', 'teamProfile', 'gameProfile', 'manage'];
   useEffect(() => {
     // The Track tab's front page sorts games by what their events still need.
     if (EVENT_BACKED_VIEWS.includes(view) || (view === 'tracker' && !currentVideo)) {
@@ -10654,10 +10655,6 @@ export default function App() {
             events={statsEventsRaw}
             onOpenGame={handleOpenGameForReview}
           />
-        ) : view === 'review' ? (
-          <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
-            <GameCastView players={statsPlayers} events={statsEvents} teams={statsTeams} games={statsGames} describeGame={describeGame} />
-          </div>
         ) : view === 'stats' ? (
           <div className="-mx-4 px-4 -mt-8 pt-6 pb-8 min-h-[80vh]">
             {/* Data source indicator */}
@@ -10671,7 +10668,7 @@ export default function App() {
               <button
                 onClick={() => {
                   loadGlobalData();
-                  if (view === 'stats' || view === 'review') {
+                  if (view === 'stats') {
                     setEventsLoaded(false);
                     loadAllEvents();
                   }
