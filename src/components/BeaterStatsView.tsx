@@ -213,9 +213,9 @@ export default function BeaterStatsView({
         </div>
         <div className="flex items-center gap-2">
           <StatsTabSelector>
-            <StatsTabButton isFirst active={tab === 'pairs'} onClick={() => { setTab('pairs'); resetSortTo('plusMinus'); }} label="Pairs" activeClass="bg-purple-600 text-white" />
-            <StatsTabButton active={tab === 'solo'} onClick={() => { setTab('solo'); resetSortTo('plusMinus'); }} label="Solo" activeClass="bg-purple-600 text-white" />
-            <StatsTabButton active={tab === 'team'} onClick={() => { setTab('team'); resetSortTo('controlPct'); }} label="Team" activeClass="bg-purple-600 text-white" />
+            <StatsTabButton isFirst active={tab === 'pairs'} onClick={() => { setTab('pairs'); resetSortTo('plusMinus'); }} label="Pairs" activeClass="bg-neutral-900 text-white" />
+            <StatsTabButton active={tab === 'solo'} onClick={() => { setTab('solo'); resetSortTo('plusMinus'); }} label="Solo" activeClass="bg-neutral-900 text-white" />
+            <StatsTabButton active={tab === 'team'} onClick={() => { setTab('team'); resetSortTo('controlPct'); }} label="Team" activeClass="bg-neutral-900 text-white" />
           </StatsTabSelector>
         </div>
       </div>

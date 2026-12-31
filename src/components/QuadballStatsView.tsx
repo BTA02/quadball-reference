@@ -283,13 +283,13 @@ export default function QuadballStatsView({
         </div>
         <div className="flex items-center gap-2">
           <StatsTabSelector>
-            <StatsTabButton isFirst active={tab === 'boxscore'} onClick={() => { setTab('boxscore'); resetSortTo('goals'); }} label="Box Score" />
-            <StatsTabButton active={tab === 'rates'} onClick={() => { setTab('rates'); resetSortTo('goalsPerGame'); }} label="Rate Score" />
-            <StatsTabButton active={tab === 'plusminus'} onClick={() => { setTab('plusminus'); resetSortTo('plusMinus'); }} label="Plus/Minus" />
+            <StatsTabButton isFirst active={tab === 'boxscore'} onClick={() => { setTab('boxscore'); resetSortTo('goals'); }} label="Box Score" activeClass="bg-emerald-600 text-white" />
+            <StatsTabButton active={tab === 'rates'} onClick={() => { setTab('rates'); resetSortTo('goalsPerGame'); }} label="Rate Score" activeClass="bg-emerald-600 text-white" />
+            <StatsTabButton active={tab === 'plusminus'} onClick={() => { setTab('plusminus'); resetSortTo('plusMinus'); }} label="Plus/Minus" activeClass="bg-emerald-600 text-white" />
             {!leadersOnly && (
-              <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" />
+              <StatsTabButton active={tab === 'advanced'} onClick={() => { setTab('advanced'); resetSortTo('gameScore'); }} label="Advanced" activeClass="bg-emerald-600 text-white" />
             )}
-            <StatsTabButton active={tab === 'team'} onClick={() => { setTab('team'); resetSortTo('netRtg'); }} label="Team" />
+            <StatsTabButton active={tab === 'team'} onClick={() => { setTab('team'); resetSortTo('netRtg'); }} label="Team" activeClass="bg-emerald-600 text-white" />
           </StatsTabSelector>
           <button onClick={() => setShowHelp(!showHelp)} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors ml-1 bg-white border border-gray-200 rounded-md" title="How stats are calculated">
             <Info className="w-4 h-4" />

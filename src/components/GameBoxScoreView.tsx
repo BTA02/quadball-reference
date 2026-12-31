@@ -81,6 +81,7 @@ export default function GameBoxScoreView({
       s.shotMadeTaken = formatMadeTaken(sp.shotGoals, sp.shotMisses);
       s.dunkGoals = sp.dunkGoals;
       s.driveMisses = sp.driveMisses;
+      s.driveMadeTaken = formatMadeTaken(sp.dunkGoals, sp.driveMisses);
     }
 
     const hStats = sortBy(activeStats.filter(s => (s as any).teamId === game.homeTeamId), sortKeyHome, sortDirHome);
@@ -157,11 +158,10 @@ export default function GameBoxScoreView({
     <tr className="border-b border-gray-200 bg-gray-100">
       <th className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-left text-gray-500 sticky left-0 bg-gray-100 z-10 min-w-48">Player</th>
       <SortHeader label="MIN" sortKey="minutesPlayed" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
-      <SortHeader label="S" sortKey="shots" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Total Attempts" />
+      <SortHeader label="M" sortKey="missTotal" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Misses. Every missed chance, tagged or not." />
       <SortHeader label="G" sortKey="goals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="SHOT" sortKey="shotGoals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Shooting goals / shooting chances (goals tagged Shot + misses tagged Shot)" />
-      <SortHeader label="DUNK" sortKey="dunkGoals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Goals tagged Dunk" />
-      <SortHeader label="DRV MISS" sortKey="driveMisses" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Misses tagged Drive (incl. older Attempt events)" />
+      <SortHeader label="DRV" sortKey="dunkGoals" currentSort={sortKey} currentDir={sortDir} onSort={onSort} tooltip="Drive goals / drive chances (goals tagged Dunk + misses tagged Drive, incl. older Attempt events)" />
       <SortHeader label="A" sortKey="assists" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="PTS" sortKey="points" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
       <SortHeader label="TO" sortKey="turnovers" currentSort={sortKey} currentDir={sortDir} onSort={onSort} />
@@ -180,11 +180,10 @@ export default function GameBoxScoreView({
         </button>
       </td>
       <Cell value={row.minutesPlayed} />
-      <Cell value={row.shots} />
+      <Cell value={row.missTotal} />
       <Cell value={row.goals} />
       <Cell value={row.shotMadeTaken} />
-      <Cell value={row.dunkGoals} />
-      <Cell value={row.driveMisses} />
+      <Cell value={row.driveMadeTaken} />
       <Cell value={row.assists} />
       <Cell value={row.points} />
       <Cell value={row.turnovers} />

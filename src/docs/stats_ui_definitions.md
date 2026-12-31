@@ -6,7 +6,7 @@ This document defines the standard views used across the YouTube Sports Stats Tr
 Quadball stats are tracked for Chasers and Keepers. The stats are separated into the following views:
 
 *   **Box Score**: Basic counting stats (Goals, Assists, Shots, Attempts, Turnovers, etc.) and basic percentages (Shooting %).
-*   **Tags (game box score only)**: `SHOT` = shooting goals / shooting chances (goals tagged Shot + misses tagged Shot). `DUNK` = goals tagged Dunk. `DRV MISS` = misses tagged Drive (older Attempt events count here). Goals take Shot/Dunk, misses Shot/Drive/KO, in `specificEventType`; Dunk and Drive are kept separate on purpose. See `src/lib/eventTags.ts`.
+*   **Game box score**: `G` = goals, `M` = misses (every missed chance, tagged or not), same as the main box score. `SHOT` = shooting goals / shooting chances (goals tagged Shot + misses tagged Shot). `DRV` = drive goals / drive chances (goals tagged Dunk + misses tagged Drive; older Attempt events count as misses). Goals take Shot/Dunk, misses Shot/Drive/KO, in `specificEventType`; Dunk and Drive are kept separate on purpose. See `src/lib/eventTags.ts`.
 *   **Rate Score**: Stats normalized per game, per 20 minutes, and per 100 possessions to provide a pace-adjusted view of player productivity.
 *   **Advanced Ratings**: Advanced efficiency and possession models, including Offensive/Defensive Ratings (ORTG/DRTG), Net Rating (NET), Expected Offense/Defense (eOff/eDef), Empty Possession Rates (EPR), Usage Percentage (USG%), and overall Game Score (GmSc).
 *   **Plus/Minus**: Impact analysis showing point differentials when a player is on the field vs. off the field, including Relative Plus/Minus and Plus/Minus ratios.

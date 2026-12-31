@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { bySeason, gameEventName, leagueDivisionName, seasonName, teamShortName, type GameParts } from '../lib/names';
 import { isTempPlayerId } from '../lib/tempPlayers';
 import { ChevronLeft } from 'lucide-react';
@@ -54,7 +54,7 @@ export default function PlayerProfileView({
 }) {
   const leaguesList = leagues || [];
   const player = players.find(p => p.id === activePlayerId);
-  const [positionTab, setPositionTab] = useState<'quadball' | 'dodgeball' | 'flag'>('quadball');
+  const baseFilters = useMemo(() => ({ skipRapm: false, outlierFilter: 'include' as const }), [statsFilter]);
   const [quadTab, setQuadTab] = useState<'boxscore' | 'rates' | 'advanced' | 'plusminus'>('boxscore');
   // Whether the Box Score shows every breakdown column (the one "+" at the end of the table).
   const [boxExpanded, setBoxExpanded] = useState(false);
@@ -70,13 +70,29 @@ export default function PlayerProfileView({
     return { playedGames: played, validSeasons: pSeasons };
   }, [events, games, activePlayerId, seasons]);
 
+  // Open on the position this player has played the most games at (career), so beaters/seeker
+  // profiles don't start on an empty Quadball table. Ties and players with no games stay on Quadball.
+  const primaryPosition = useMemo<'quadball' | 'dodgeball' | 'flag'>(() => {
+    if (playedGames.length === 0) return 'quadball';
+    const playedEvents = events.filter(e => playedGames.some(g => g.id === e.gameId));
+    const count = (rows: any[]) => rows.find(r => r.playerId === activePlayerId)?.gamesPlayed || 0;
+    const quad = count(computeExtendedStats(playedEvents, players, playedGames, { outlierFilter: 'include' }));
+    const dodge = count(computeBeaterSoloStats(playedEvents, players, playedGames, { outlierFilter: 'include' }));
+    const flag = count(computeSeekerStats(playedEvents, players, playedGames, { outlierFilter: 'include' }));
+    if (dodge > quad && dodge >= flag) return 'dodgeball';
+    if (flag > quad && flag > dodge) return 'flag';
+    return 'quadball';
+  }, [playedGames, events, players, activePlayerId]);
+  const [positionTab, setPositionTab] = useState<'quadball' | 'dodgeball' | 'flag'>(primaryPosition);
+  // Follow the player's main position when the profile switches to another player, while still
+  // letting the user pick a different tab afterwards.
+  useEffect(() => { setPositionTab(primaryPosition); }, [activePlayerId, primaryPosition]);
+
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>(initialSeasonId || 'auto');
   const activeSeasonId = selectedSeasonId === 'auto' ? (validSeasons[0]?.id || '') : selectedSeasonId;
 
   const [sortKey, setSortKey] = useState('minutesPlayed');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-
-  const baseFilters = useMemo(() => ({ skipRapm: false, outlierFilter: 'include' as const }), [statsFilter]);
 
   const activeGames = activeSeasonId === 'all' ? playedGames : playedGames.filter(g => g.seasonId === activeSeasonId);
   const activeEvents = events.filter(e => activeGames.some(g => g.id === e.gameId));
@@ -775,16 +791,16 @@ export default function PlayerProfileView({
             <h3 className="font-bold text-gray-800">Season Stats</h3>
             {positionTab === 'quadball' && (
               <StatsTabSelector>
-                <StatsTabButton isFirst active={quadTab === 'boxscore'} onClick={() => setQuadTab('boxscore')} label="Box Score" />
-                <StatsTabButton active={quadTab === 'rates'} onClick={() => setQuadTab('rates')} label="Rate Score" />
-                <StatsTabButton active={quadTab === 'plusminus'} onClick={() => setQuadTab('plusminus')} label="Plus/Minus" />
-                <StatsTabButton active={quadTab === 'advanced'} onClick={() => setQuadTab('advanced')} label="Advanced" />
+                <StatsTabButton isFirst active={quadTab === 'boxscore'} onClick={() => setQuadTab('boxscore')} label="Box Score" activeClass="bg-emerald-600 text-white" />
+                <StatsTabButton active={quadTab === 'rates'} onClick={() => setQuadTab('rates')} label="Rate Score" activeClass="bg-emerald-600 text-white" />
+                <StatsTabButton active={quadTab === 'plusminus'} onClick={() => setQuadTab('plusminus')} label="Plus/Minus" activeClass="bg-emerald-600 text-white" />
+                <StatsTabButton active={quadTab === 'advanced'} onClick={() => setQuadTab('advanced')} label="Advanced" activeClass="bg-emerald-600 text-white" />
               </StatsTabSelector>
             )}
             {positionTab === 'dodgeball' && (
               <StatsTabSelector>
-                <StatsTabButton isFirst active={dodgeTab === 'solo'} onClick={() => setDodgeTab('solo')} label="Solo" />
-                <StatsTabButton active={dodgeTab === 'pairs'} onClick={() => setDodgeTab('pairs')} label="Pairs" />
+                <StatsTabButton isFirst active={dodgeTab === 'solo'} onClick={() => setDodgeTab('solo')} label="Solo" activeClass="bg-neutral-900 text-white" />
+                <StatsTabButton active={dodgeTab === 'pairs'} onClick={() => setDodgeTab('pairs')} label="Pairs" activeClass="bg-neutral-900 text-white" />
               </StatsTabSelector>
             )}
           </div>
