@@ -1518,7 +1518,9 @@ export function computeExtendedStats(
       a.plusMinus +             // Core scoreboard impact
       (a.goals * 0.5) +         // Individual goal weight
       (a.assists * 0.4) +       // Individual assist weight
-      ((a.goals - a.shots) * 0.2) + // Penalty for missed shots (a.shots is total, goals are made)
+      (- (a.shots + a.attempts + a.missKo) * 0.2) + // Penalty per miss. a.shots is misses only (not
+                                // total attempts), so the old (goals - shots) * 0.2 rewarded goals
+                                // and ignored missed drives.
       (- a.turnovers * 0.7) +   // Turnover penalty
       (- a.fouls * 0.5)        // Foul penalty
     );
@@ -2221,7 +2223,6 @@ export interface BeaterSoloStats {
   fEpr: number;
   bcl: number;                 // Bludger Control Leverage rating
   bva: number;                 // Beater Value Added (GA/20)
-  tko: number;                 // Team Knockouts (opponent KO'd while this beater was on field)
 }
 
 export function computeBeaterSoloStats(
@@ -2253,7 +2254,6 @@ export function computeBeaterSoloStats(
     verifiedGoalsScoredWithoutControl: number;
     verifiedGoalsConcededWithoutControl: number;
     gameIds: Set<string>;
-    tko: number;
   }>();
 
   const getAcc = (pid: string) => {
@@ -2276,7 +2276,6 @@ export function computeBeaterSoloStats(
         verifiedGoalsScoredWithoutControl: 0,
         verifiedGoalsConcededWithoutControl: 0,
         gameIds: new Set(),
-        tko: 0,
       });
     }
     return accum.get(pid)!;
@@ -2436,7 +2435,6 @@ export function computeBeaterSoloStats(
             if (isTeamEv) acc.attempts++;
             else acc.oppAttemptsOn++;
           }
-          if (isMissKo && !isTeamEv) acc.tko++;
           if (isTurnover) {
             if (isTeamEv) {
               acc.turnovers++;
@@ -2581,7 +2579,6 @@ export function computeBeaterSoloStats(
       fEpr: a.oppPoss > 0 ? Math.round((a.oppEmptyTurnovers / a.oppPoss) * 1000) / 10 : 0,
       bcl,
       bva: Math.round(bva * 100) / 100,
-      tko: a.tko,
     });
   }
 
@@ -2616,7 +2613,6 @@ export interface BeaterPairStats {
   fEpr: number;
   bcl: number;              // Bludger Control Leverage rating
   bva: number;              // Beater Value Added (GA/20)
-  tko: number;              // Team Knockouts (opponent KO'd while this pair was on field together)
 }
 
 /**
@@ -2685,7 +2681,6 @@ export function computeBeaterPairStats(
     verifiedGoalsScoredWithoutControl: number;
     verifiedGoalsConcededWithoutControl: number;
     gameIds: Set<string>;
-    tko: number;
   }>();
 
   const getPairAcc = (p1: string, p2: string, teamId: string) => {
@@ -2702,7 +2697,6 @@ export function computeBeaterPairStats(
         goalsScoredWithControl: 0, goalsConcededWithControl: 0, goalsScoredWithoutControl: 0, goalsConcededWithoutControl: 0,
         verifiedControlSeconds: 0, verifiedTotalSeconds: 0, verifiedGoalsScoredWithControl: 0, verifiedGoalsConcededWithControl: 0, verifiedGoalsScoredWithoutControl: 0, verifiedGoalsConcededWithoutControl: 0,
         gameIds: new Set(),
-        tko: 0,
       });
     }
     return accum.get(key)!;
@@ -2863,7 +2857,6 @@ export function computeBeaterPairStats(
             if (isTeamEv) acc.attempts++;
             else acc.oppAttemptsOn++;
           }
-          if (isMissKo && !isTeamEv) acc.tko++;
           if (isTurnover) {
             if (isTeamEv) {
               acc.turnovers++;
@@ -2934,8 +2927,8 @@ export function computeBeaterPairStats(
       totalMinWithCtrl += minWithControl;
     }
     if (minWithoutControl > 0) {
-      totalGoalsScoredWithoutCtrl += a.goalsScoredWithoutControl;
-      totalGoalsConcededWithoutCtrl += a.goalsConcededWithoutControl;
+      totalGoalsScoredWithoutCtrl += a.verifiedGoalsScoredWithoutControl;
+      totalGoalsConcededWithoutCtrl += a.verifiedGoalsConcededWithoutControl;
       totalMinWithoutCtrl += minWithoutControl;
     }
   }
@@ -3017,7 +3010,6 @@ export function computeBeaterPairStats(
       fEpr: a.oppPoss > 0 ? Math.round((a.oppEmptyTurnovers / a.oppPoss) * 1000) / 10 : 0,
       bcl,
       bva: Math.round(bva * 100) / 100,
-      tko: a.tko,
     });
   }
 

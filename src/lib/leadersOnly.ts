@@ -41,7 +41,7 @@ export const LEADERS_LOCK_SORT = false;
  */
 export const LEADERS_HIDDEN_COLUMNS: ReadonlySet<string> = new Set([
   // Box Score
-  'missTotal', 'shotMisses', 'attempts', 'missKo', 'turnovers',
+  'missTotal', 'shotMisses', 'attempts', 'missKo', 'turnovers', 'turnoverValue',
   'shotPct', 'shotPctShot', 'shotPctDunk', // S%, Ss%, Sd%
   // Rate Score
   'turnoversPerGame', 'turnoversPerTwenty', 'turnoversPer25Possessions',
