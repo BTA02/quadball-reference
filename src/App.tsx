@@ -8,6 +8,7 @@ import YouTube, { YouTubeProps } from 'react-youtube';
 import Papa from 'papaparse';
 import {
   Play,
+  Check,
   Pause,
   Plus,
   Trophy,
@@ -143,7 +144,7 @@ import { TagPill } from './components/ui/TagPill';
 import { TempPlayerDialog } from './components/TempPlayerDialog';
 import { AddGameDialog, type NewGameInput } from './components/AddGameDialog';
 import { InfoPage } from './components/InfoPage';
-import { isTempPlayerId, needsPlayer, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, type TempPlayer } from './lib/tempPlayers';
+import { isTempPlayerId, needsPlayer, newTempPlayer, nextTempLabel, reassignPlayer, refersTo, tempPlayerName, tempPlayersInEvents, withoutUnusedAutoTemps, type TempPlayer } from './lib/tempPlayers';
 import { PlayerPicker, type PlayerPickerOption } from './components/ui/PlayerPicker';
 import { TRACKER_STEPS } from './lib/tutorial/trackerSteps';
 import { CREATE_STEPS } from './lib/tutorial/createSteps';
@@ -153,6 +154,10 @@ import { NEEDS_PLAYER, needsUpdate } from './lib/eventTags';
 import { bySeason, gameFullName, gameParts, leagueDivisionName, matchupName, playerFullName, playerShortName, seasonName, teamFullName, teamShortName, tournamentOptions, type GameParts } from './lib/names';
 import { NeedsPlayerAlert } from './components/ui/NeedsPlayerAlert';
 import { NO_TRACK_FILTERS, TrackGames, type GameProgress, type TrackFilters } from './components/TrackGames';
+import { confirmBlocker, confirmed, isDraftEvent, subPartner, withoutDrafts, type DraftInfo } from './lib/draftEvents';
+import DraftImportPanel from './components/DraftImportPanel';
+import { OnfieldView } from './components/OnfieldView';
+import type { DraftImport, GameEventsDoc } from './lib/draftImport';
 // --- Types ---
 
 export type EventType = 'goal' | 'assist' | 'shot' | 'attempt' | 'miss_ko' | 'gameStart' | 'gamePause' | 'gameEnd' | 'foul' | 'card' | 'sub_in' | 'sub_out' | 'control_change' | 'turnover' | 'flag_released' | 'flag_catch' | 'control_start' | 'quadball_start';
@@ -277,6 +282,10 @@ export interface GameEvent {
   // Tag refining the type: goal -> 'shot' | 'dunk' (optional); shot -> 'shot' | 'drive' (stored 'ko' reads as 'drive').
   // Legacy 'attempt' / 'miss_ko' events have none; read every event through toTagged().
   specificEventType?: EventTag | null;
+  // A machine-proposed event nobody has checked yet (lib/draftEvents): stored in the array, but
+  // left out of everything except the game feed until an author confirms it.
+  draft?: boolean;
+  draftInfo?: DraftInfo;
 }
 
 export interface DraftEvent {
@@ -300,6 +309,8 @@ export interface DraftEvent {
   editingLinkedId?: string | null;
   // Editing a temp player into a real one moves all of the temp's events; true limits it to this one.
   keepTemp?: boolean;
+  // Editing a draft (and its linked half): saving it confirms them.
+  editingDraft?: boolean;
 }
 
 export type PinType = 'sub' | 'control' | 'possession' | 'general';
@@ -5539,9 +5550,10 @@ const WATCH_PANEL_WIDTH: Record<WatchPanelKey, number> = {
   momentum: 340,
 };
 
-type RouteView = 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
+type RouteView = 'onfield' | 'tracker' | 'watch' | 'video' | 'manage' | 'stats' | 'info' | 'playerProfile' | 'teamProfile' | 'gameProfile' | 'lists';
 
-const SIMPLE_ROUTES = ['tracker', 'watch', 'video', 'manage', 'info', 'lists'];
+// 'onfield' has no nav entry: the onfield app on someone's PC opens it to fetch rosters and send drafts.
+const SIMPLE_ROUTES = ['onfield', 'tracker', 'watch', 'video', 'manage', 'info', 'lists'];
 
 // Parses a location hash into the routing/filter state it represents.
 //
@@ -5616,6 +5628,8 @@ export default function App() {
   // The Track tab's "Add a game" dialog (anyone signed in).
   const [addGameOpen, setAddGameOpen] = useState(false);
   const [events, setEvents] = useState<GameEvent[]>([]);
+  // This game's unconfirmed machine drafts. Never mixed into `events`, so nothing that counts reads them.
+  const [gameDrafts, setGameDrafts] = useState<GameEvent[]>([]);
   const [suggestions, setSuggestions] = useState<EventSuggestion[]>([]);
   // The suggest-fix / suggest-delete / suggest-missing-event modal. Reuses one piece of state
   // for all three since only one can be open at a time.
@@ -6193,7 +6207,8 @@ export default function App() {
       const newEvents = gameEvs
         .filter(e => e.videoId === currentVideo.id)
         .sort((a, b) => a.videoTime - b.videoTime);
-      setEvents(newEvents);
+      setEvents(withoutDrafts(newEvents));
+      setGameDrafts(newEvents.filter(isDraftEvent));
       setTempPlayers((docSnap.data()?.tempPlayers || []) as TempPlayer[]);
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, `gameEvents/${currentVideo.gameId}`);
@@ -6205,7 +6220,7 @@ export default function App() {
       setTempDialog(null);
       // The all-games list is loaded once, so hand it what was recorded here before leaving.
       const recorded = latest;
-      if (recorded) setAllEvents(prev => [...prev.filter(e => e.gameId !== gameId), ...recorded]);
+      if (recorded) setAllEvents(prev => [...prev.filter(e => e.gameId !== gameId), ...withoutDrafts(recorded)]);
     };
   }, [currentVideo]);
 
@@ -6313,7 +6328,7 @@ export default function App() {
       const eventsSnap = await getDocs(collection(db, 'gameEvents'));
       let flatEvents: GameEvent[] = [];
       eventsSnap.forEach(doc => {
-        flatEvents = flatEvents.concat(doc.data().events || []);
+        flatEvents = flatEvents.concat(withoutDrafts(doc.data().events || []));
       });
       setAllEvents(flatEvents);
       setEventsLoaded(true);
@@ -6965,7 +6980,10 @@ export default function App() {
       const ref = doc(db, 'gameEvents', gameId);
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error('This game has no recorded events.');
-      tx.update(ref, { events: change((snap.data().events || []) as GameEvent[]) });
+      const next = change((snap.data().events || []) as GameEvent[]);
+      const temps = (snap.data().tempPlayers || []) as TempPlayer[];
+      const used = withoutUnusedAutoTemps(temps, next);
+      tx.update(ref, { events: next, ...(used.length < temps.length ? { tempPlayers: used } : {}) });
     });
 
   // --- Temp players (lib/tempPlayers.ts) ---
@@ -7089,7 +7107,7 @@ export default function App() {
     if (!draft.editingEventId) return null;
     const linkedPick = draft.type === 'goal' ? draft.assistedByPlayerId : draft.type === 'sub_out' ? draft.subPlayerId : null;
     for (const [id, pick] of [[draft.editingEventId, draft.playerId], [draft.editingLinkedId, linkedPick]]) {
-      const was = id ? events.find(e => e.id === id)?.playerId : null;
+      const was = id ? [...events, ...gameDrafts].find(e => e.id === id)?.playerId : null;
       if (isTempPlayerId(was) && pick && !isTempPlayerId(pick)) return { tempId: was, realId: pick };
     }
     return null;
@@ -7097,7 +7115,7 @@ export default function App() {
 
   const handleDeleteRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
-    const exactDbEvent = events.find(e => e.id === eventId);
+    const exactDbEvent = [...events, ...gameDrafts].find(e => e.id === eventId);
     if (!exactDbEvent) {
       toast.error('Event not found in live scope.');
       return;
@@ -7109,12 +7127,82 @@ export default function App() {
     }
 
     try {
-      await mutateEvents(currentVideo.gameId, evs => evs.filter(ev => ev.id !== eventId));
-      toast.success('Event permanently deleted');
+      // Rejecting a drafted sub rejects both halves: one alone would be a sub nobody proposed.
+      const partner = isDraftEvent(exactDbEvent) ? subPartner(exactDbEvent, gameDrafts) : undefined;
+      await mutateEvents(currentVideo.gameId, evs => evs.filter(ev => ev.id !== eventId && ev.id !== partner?.id));
+      toast.success(isDraftEvent(exactDbEvent) ? (partner ? 'Draft sub removed (out and in)' : 'Draft removed') : 'Event permanently deleted');
     } catch (error) {
       toast.error('Failed to delete event');
       console.error("Delete Error:", error);
     }
+  };
+
+  /**
+   * Confirms a machine draft (and the other half of its sub), making it an ordinary event that
+   * counts everywhere. A sub_in with no position takes the position its sub_out partner was
+   * playing, as recording a sub by hand does.
+   */
+  const handleConfirmDraft = async (eventId: string) => {
+    if (!currentVideo || !user) return;
+    const evt = gameDrafts.find(e => e.id === eventId);
+    if (!evt) { toast.error('That draft is gone (confirmed or removed elsewhere).'); return; }
+    const partner = subPartner(evt, gameDrafts);
+    const blocked = confirmBlocker(evt, partner) || (partner && confirmBlocker(partner));
+    if (blocked) { toast.error(blocked); return; }
+    const out = evt.type === 'sub_out' ? evt : partner?.type === 'sub_out' ? partner : undefined;
+    const lastIn = out?.playerId ? events
+      .filter(e => e.type === 'sub_in' && e.playerId === out.playerId && e.videoTime <= out.videoTime)
+      .sort((a, b) => b.videoTime - a.videoTime)[0] : undefined;
+    const ids = new Set([evt.id, ...(partner ? [partner.id] : [])]);
+    try {
+      await mutateEvents(currentVideo.gameId, evs => evs.map(e => {
+        if (!ids.has(e.id)) return e;
+        const c = confirmed(e);
+        return c.type === 'sub_in' && !c.position && lastIn?.position ? { ...c, position: lastIn.position } : c;
+      }));
+      toast.success(partner ? 'Sub confirmed (out and in)' : 'Draft confirmed');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `gameEvents/${currentVideo.gameId}`);
+    }
+  };
+
+  /**
+   * Writes the tracker's subs into a game as drafts. `plan` runs on the document as it is at
+   * that moment, so nothing tagged since the preview is lost or doubled. Resolves to what was
+   * written, or null if it failed (the reason has been shown).
+   */
+  const writeDraftImport = async (gameId: string, plan: (now: GameEventsDoc) => DraftImport): Promise<DraftImport | null> => {
+    const ref = doc(db, 'gameEvents', gameId);
+    const read = (data: any): GameEventsDoc => ({ events: (data?.events || []) as GameEvent[], temps: (data?.tempPlayers || []) as TempPlayer[] });
+    try {
+      const made = await runTransaction(db, async tx => {
+        const snap = await tx.get(ref);
+        const r = plan(read(snap.data()));
+        if (snap.exists()) tx.update(ref, { events: r.next.events, tempPlayers: r.next.temps });
+        else tx.set(ref, { events: r.next.events, tempPlayers: r.next.temps });
+        return r;
+      });
+      const added = new Set(made.added.map(e => e.id)), newTemps = new Set(made.newTemps.map(t => t.id));
+      toast.success(`Added ${made.added.length} draft events. Find them under Needs Updates.`, {
+        duration: 10000,
+        action: {
+          label: 'Undo',
+          onClick: () => void runTransaction(db, async tx => {
+            const now = read((await tx.get(ref)).data());
+            const events = [...now.events.filter(e => !added.has(e.id)), ...made.replaced];
+            tx.update(ref, { events, tempPlayers: [...now.temps.filter(t => !newTemps.has(t.id) || events.some(e => refersTo(e, t.id))), ...made.droppedTemps] });
+          }).catch(() => toast.error("Couldn't undo that.")),
+        },
+      });
+      return made;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `gameEvents/${gameId}`);
+      return null;
+    }
+  };
+
+  const handleImportDrafts = async (plan: (now: GameEventsDoc) => DraftImport) => {
+    if (currentVideo && await writeDraftImport(currentVideo.gameId, plan)) setEventsFilterSet('needs_updates');
   };
 
   // How far before an event the Edit button seeks the video.
@@ -7122,7 +7210,9 @@ export default function App() {
 
   const handleEditRecordedEvent = async (eventId: string) => {
     if (!currentVideo || !user) return;
-    const exactDbEvent = events.find(e => e.id === eventId);
+    // A draft is edited with its draft partner; a confirmed event with confirmed ones.
+    const scope = gameDrafts.some(e => e.id === eventId) ? gameDrafts : events;
+    const exactDbEvent = scope.find(e => e.id === eventId);
     if (!exactDbEvent) {
       toast.error('Event not found in live scope.');
       return;
@@ -7140,8 +7230,8 @@ export default function App() {
     const importedPairId = exactDbEvent.type === 'sub_out' && exactDbEvent.id.endsWith('_out')
       ? exactDbEvent.id.slice(0, -4) + '_in' : null;
     const linkedEvent = linkedType
-      ? (events.find(e => e.type === linkedType && e.relatedEventId === exactDbEvent.id)
-        || (importedPairId ? events.find(e => e.id === importedPairId && e.type === 'sub_in') : undefined))
+      ? (scope.find(e => e.type === linkedType && e.relatedEventId === exactDbEvent.id)
+        || (importedPairId ? scope.find(e => e.id === importedPairId && e.type === 'sub_in') : undefined))
       : undefined;
 
     // Create a draft pre-populated with the existing event's data
@@ -7161,6 +7251,7 @@ export default function App() {
       type: toTagged(exactDbEvent).type as EventType,
       specificEventType: toTagged(exactDbEvent).specificEventType,
       editingEventId: exactDbEvent.id,
+      ...(isDraftEvent(exactDbEvent) ? { editingDraft: true } : {}),
     };
 
     // The original stays on the timeline until the edit is saved, so discarding the draft
@@ -7254,7 +7345,7 @@ export default function App() {
     const { gameId } = currentVideo;
     const tempSwap = draft.keepTemp ? null : tempSwapInDraft(draft);
     const editedTempIds = tempSwap
-      ? events.filter(e => (e.id === draft.editingEventId || e.id === draft.editingLinkedId) && refersTo(e, tempSwap.tempId)).map(e => e.id)
+      ? [...events, ...gameDrafts].filter(e => (e.id === draft.editingEventId || e.id === draft.editingLinkedId) && refersTo(e, tempSwap.tempId)).map(e => e.id)
       : [];
     try {
       // The linked event the draft loaded (a goal's assist, a sub out's sub in) changes in the
@@ -7276,7 +7367,7 @@ export default function App() {
           .map(e => {
             if (linkedId && e.id === linkedId) {
               return {
-                ...e,
+                ...(draft.editingDraft ? confirmed(e) : e),
                 playerId: linkedPlayerId!,
                 teamId: draft.teamId || null,
                 videoTime: draft.videoTime,
@@ -7285,7 +7376,7 @@ export default function App() {
             }
             if (e.id !== draft.editingEventId) return e;
             return {
-              ...e,
+              ...(draft.editingDraft ? confirmed(e) : e),
               type: draft.type!,
               videoTime: draft.videoTime,
               teamId: draft.teamId || null,
@@ -7297,7 +7388,8 @@ export default function App() {
           });
       });
       setDraftEvents(prev => prev.filter(d => d.id !== draft.id));
-      if (!tempSwap) toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed` : 'Event updated');
+      if (!tempSwap) toast.success(linkedFound && !linkedPlayerId ? `Event updated; its ${linkedName} was removed`
+        : draft.editingDraft ? 'Draft confirmed' : 'Event updated');
       // Extras picked during the edit are new events in their own right. An event whose linked
       // assist / sub in was updated above gets nothing new; one that had none gets it here.
       if (draft.type === 'goal' && draft.assistedByPlayerId && !linkedFound) {
@@ -8669,6 +8761,13 @@ export default function App() {
   // (__film) is handed over and taken back by handleFilmPlayerLink.
   useEffect(() => () => setPlayer((prev: any) => (prev?.__film ? prev : null)), [view, currentVideo?.id]);
 
+  // Drafts for the feed only (authors): game time worked out against the real events' clock.
+  const feedDrafts = useMemo(() => {
+    if (!currentVideo || effectiveRole === 'user' || !gameDrafts.length) return [];
+    const mine = gameDrafts.filter(e => e.videoId === currentVideo.id);
+    return enrichEventsWithGameTime([...activeTrackingEvents, ...mine]).filter(isDraftEvent);
+  }, [gameDrafts, activeTrackingEvents, currentVideo, effectiveRole]);
+
   // Reset auto-seek when video changes
   useEffect(() => {
     hasAutoSeekedRef.current = false;
@@ -9025,7 +9124,7 @@ export default function App() {
                         playerId: null,
                         status: 'recorded'
                       } as any));
-                      let displayEvents = [...activeTrackingEvents, ...pinEvents].sort((a,b) => a.videoTime - b.videoTime);
+                      let displayEvents = [...activeTrackingEvents, ...feedDrafts, ...pinEvents].sort((a,b) => a.videoTime - b.videoTime);
                       
                       switch (eventsFilter) {
                         case 'all_no_subs':
@@ -9102,13 +9201,13 @@ export default function App() {
                         return (
                           <>
                             <div className="flex items-start justify-between mb-2">
-                              <div className="flex items-center gap-2">
+                              <div className="min-w-0 flex items-center gap-2">
                                 <EventIcon type={evt.type} cardColor={evt.color} />
                                 <div className="flex flex-col items-center">
                                   <p className="font-mono text-xs font-bold text-gray-800 w-12 text-center">{formatTime(evt.gameTime || 0)}</p>
                                   <p className="font-mono text-[9px] text-gray-400 w-12 text-center">({formatTime(evt.videoTime)})</p>
                                 </div>
-                                <div className="flex flex-col justify-center gap-0.5 ml-1">
+                                <div className="flex flex-col justify-center gap-0.5 ml-1 min-w-0">
                                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                     <p className={cn('text-sm capitalize whitespace-nowrap', isMinor ? 'font-semibold text-gray-500' : 'font-bold')}>
                                       {label}
@@ -9121,7 +9220,20 @@ export default function App() {
                                             : () => handleEditRecordedEvent(evt.id)}
                                       />
                                     )}
-                                    {eventsFilter === 'needs_updates' && effectiveRole !== 'user' && (() => {
+                                    {isDraftEvent(evt) && (
+                                      <span
+                                        className="rounded border border-dashed border-amber-500 bg-amber-50 px-1 text-[9px] font-bold uppercase tracking-wide text-amber-700"
+                                        title={[
+                                          'Proposed by the auto-tracker. Not counted in any stats until you confirm it.',
+                                          evt.draftInfo?.number ? `Shirt number read: #${evt.draftInfo.number} (no roster player has it)` : '',
+                                          evt.draftInfo?.window && evt.draftInfo.window[1] - evt.draftInfo.window[0] > 2.5 ? `Happened somewhere in ${formatTime(evt.draftInfo.window[0])}–${formatTime(evt.draftInfo.window[1])}` : '',
+                                          evt.draftInfo?.confidence !== undefined ? `Tracker ${Math.round(evt.draftInfo.confidence * 100)}% sure` : '',
+                                        ].filter(Boolean).join('\n')}
+                                      >
+                                        Draft{evt.draftInfo?.number && !evt.playerId ? ` #${evt.draftInfo.number}` : ''}
+                                      </span>
+                                    )}
+                                    {eventsFilter === 'needs_updates' && effectiveRole !== 'user' && !isDraftEvent(evt) && (() => {
                                       const why = needsUpdate(evt);
                                       return why && why !== NEEDS_PLAYER ? <span className="text-[9px] font-bold uppercase tracking-wide text-amber-600">{why}</span> : null;
                                     })()}
@@ -9146,9 +9258,23 @@ export default function App() {
                                   )}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-2">
+                              <div className={cn('flex shrink-0 gap-2', isDraftEvent(evt) ? 'flex-col items-end gap-1' : 'items-center')}>
+                                {isDraftEvent(evt) && (canModerate || evt.userId === user?.uid) && (() => {
+                                  const partner = subPartner(evt, gameDrafts);
+                                  const blocked = confirmBlocker(evt, partner) || (partner ? confirmBlocker(partner) : null);
+                                  return (
+                                    <button
+                                      onClick={() => void handleConfirmDraft(evt.id)}
+                                      disabled={!!blocked}
+                                      className="flex items-center gap-1 text-[10px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-gray-200 disabled:text-gray-500 px-2 py-1 rounded transition-colors"
+                                      title={blocked || (partner ? 'Confirm this sub (out and in): it counts from now on' : 'Confirm: it counts from now on')}
+                                    >
+                                      <Check className="w-3 h-3" /> Confirm
+                                    </button>
+                                  );
+                                })()}
                                 <button
-                                  onClick={() => player?.seekTo(evt.videoTime)}
+                                  onClick={() => player?.seekTo(Math.max(0, (isDraftEvent(evt) && evt.draftInfo?.window ? evt.draftInfo.window[0] : evt.videoTime) - (isDraftEvent(evt) ? 3 : 0)))}
                                   className="text-[10px] font-mono bg-gray-100 hover:bg-red-600 px-2 py-1 rounded whitespace-nowrap transition-colors"
                                 >
                                   Seek {formatTime(evt.videoTime)}
@@ -9350,7 +9476,8 @@ export default function App() {
                                   "group border rounded-lg p-2 transition-all w-full max-w-[92%] sm:max-w-[86%]",
                                   !event.teamId && "bg-white border-gray-200 hover:border-gray-300",
                                   event.status === 'rejected' && "opacity-50 grayscale",
-                                  hasOpenSuggestions && "border-l-4"
+                                  hasOpenSuggestions && "border-l-4",
+                                  isDraftEvent(event) && "border-dashed"
                                 )}
                                 style={{
                                   // A team-colored card sets borderColor (all four sides) via inline style, which
@@ -9361,6 +9488,8 @@ export default function App() {
                                     isAway ? { backgroundColor: hexToRgba(feedAwayColor, 0.06), borderColor: hexToRgba(feedAwayColor, 0.25) } :
                                       {}),
                                   ...(hasOpenSuggestions ? { borderLeftColor: '#f59e0b', borderLeftWidth: '4px' } : {}),
+                                  // Drafts: dashed amber outline on a plain card, so they never pass for recorded events.
+                                  ...(isDraftEvent(event) ? { backgroundColor: '#fffbeb', borderColor: '#f59e0b', borderWidth: '1.5px' } : {}),
                                 }}
                               >
                                 {renderTrackingEventBody(event)}
@@ -9427,6 +9556,27 @@ export default function App() {
 
   const renderRecordBody = () => (
     <div data-tour="record-panel" className="absolute inset-0 overflow-y-auto custom-scrollbar p-4 bg-white">
+
+                    {isAdmin && user && currentVideo && currentGame && (
+                      <DraftImportPanel
+                        key={currentVideo.id}
+                        video={{ id: currentVideo.id, gameId: currentVideo.gameId }}
+                        userId={user.uid}
+                        home={{
+                          id: currentGame.homeTeamId, name: teams.find(t => t.id === currentGame.homeTeamId)?.name || 'Home',
+                          subsComplete: (currentGame as Game).homeCompletion === 'complete',
+                          roster: homeRealRoster.map(r => ({ playerId: r.playerId, number: r.number })),
+                        }}
+                        away={{
+                          id: currentGame.awayTeamId, name: teams.find(t => t.id === currentGame.awayTeamId)?.name || 'Away',
+                          subsComplete: (currentGame as Game).awayCompletion === 'complete',
+                          roster: awayRealRoster.map(r => ({ playerId: r.playerId, number: r.number })),
+                        }}
+                        now={{ events: [...events, ...gameDrafts], temps: tempPlayers }}
+                        formatTime={formatTime}
+                        onImport={handleImportDrafts}
+                      />
+                    )}
 
                     {/* Event Type Grid ALWAYS visible because Player Actions are now local popups */}
                     <div data-tour="event-grid" className="flex flex-col gap-3 mb-2">
@@ -10430,7 +10580,7 @@ export default function App() {
         const isHome = teamId === currentGame?.homeTeamId;
         const team = teams.find(t => t.id === teamId);
         const roster = isHome ? homeRealRoster : awayRealRoster;
-        const eventCount = temp ? events.filter(e => refersTo(e, temp.id)).length : 0;
+        const eventCount = temp ? [...events, ...gameDrafts].filter(e => refersTo(e, temp.id)).length : 0;
         const inDraft = !!temp && draftEvents.some(d => refersTo(d, temp.id) || d.assistedByPlayerId === temp.id || d.swapPlayerId === temp.id);
         const close = () => setTempDialog(null);
         return (
@@ -10491,6 +10641,16 @@ export default function App() {
             renderAppSideView={(k) => (k === 'live_events' ? renderEventsBody() : k === 'rosters' ? renderRostersBody(['home', 'away']) : k === 'momentum' ? renderMomentumBody() : null)}
             renderScoreboard={() => (currentGame ? renderWatchScoreboard(true) : null)}
             showPanel={filmPanelRequest}
+          />
+        ) : view === 'onfield' ? (
+          <OnfieldView
+            games={games} videos={videos} teams={teams} players={allPlayers} loaded={dataLoaded && isAuthReady}
+            describeGame={describeGame}
+            allowed={canModerate}
+            userId={user?.uid || ''}
+            onSignIn={signIn}
+            onImport={writeDraftImport}
+            onOpenGame={video => { setCurrentVideo(videos.find(v => v.id === video.id) || null); setEventsFilterSet('needs_updates'); setView('tracker'); }}
           />
         ) : view === 'info' ? (
           <InfoPage tutorials={tutorialCatalog} isSignedIn={effectiveRole !== 'user'} canModerate={canModerate} onSignIn={signIn} />

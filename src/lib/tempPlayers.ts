@@ -16,6 +16,8 @@ export interface TempPlayer {
   teamId: string;
   label: string; // A, B, C...
   number: string;
+  /** Made by a tracker import rather than by hand: goes away by itself once no event uses it. */
+  auto?: boolean;
 }
 
 const PREFIX = 'temp:';
@@ -43,6 +45,10 @@ export const newTempPlayer = (temps: TempPlayer[], teamId: string, number: strin
 interface PlayerRefs { playerId?: string | null; subPlayerId?: string | null }
 
 export const refersTo = (e: PlayerRefs, id: string) => e.playerId === id || e.subPlayerId === id;
+
+/** The list without imported temps that none of these events use any more. */
+export const withoutUnusedAutoTemps = (temps: TempPlayer[], events: PlayerRefs[]) =>
+  temps.filter(t => !t.auto || events.some(e => refersTo(e, t.id)));
 
 /** The same event with every reference to `from` pointing at `to`. */
 export function reassignPlayer<T extends PlayerRefs>(e: T, from: string, to: string): T {
